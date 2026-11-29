@@ -1,9 +1,24 @@
-// x-markdown-tiny — 紧凑对话场景的 Markdown 调优。
+// x-markdown-tiny — assistant 正文的 Markdown 排版。
 // 纯原生 CSS + var(--token)，不使用 @apply：Tailwind 的 Vite 插件不处理 .scss 入口。
+//
+// 间距从哪来（改之前先读这段）：x-markdown 基础层用
+// `.x-markdown:not(.x-md-disable-all):not(.x-md-disable-<x>) <el> { margin: var(--…) }`
+// 这类规则（特异度 0,3,1）给 p / ul / ol / li / pre / table / img / hr / 行内 code
+// 设 margin 与 padding，主题里同名的元素规则压不过它。所以——
+// - 块级间距一律改下面那组变量，不要再写 `p { margin: … }`（写了也不生效）；
+// - 基础层没管的（标题、引用块、表格外观、代码块外观）才写元素规则；
+// - 确需覆盖基础层设过的属性时，把选择器写到它的特异度之上（见文件末尾三条）。
+//
+// 纵向节奏：同级块（段落、列表、表格、代码块、引用、图片）的下外边距都是
+// $gap-block，上外边距为 0——相邻块的间距就是上一个块的下外边距，首尾块由基础层
+// 归零；标题上方比下方留得多。正文与列表项共用一个行高。
 
 $font-size: 14px;
 $font-size-sm: 12px;
-$line-height: 22px;
+$line-height: 22px; // 正文 / 列表项 / h2 以下
+$gap-block: 12px; // 同级块之间
+$gap-list-item: 8px; // 列表项之间（各嵌套层级相同）
+$list-indent: 20px; // 列表缩进
 
 .x-markdown-tiny {
   font-size: $font-size;
@@ -11,7 +26,24 @@ $line-height: 22px;
   color: var(--grey-9);
   overflow: hidden;
 
-  // 首尾 margin 归零
+  // 基础层的间距变量：段落下 12px、列表下 12px、列表项下 8px、代码块 / 表格 / 图片下
+  // 12px；分隔线上下 16px。基础层默认值带 1em 级别的外边距，全部换成上面的节奏。
+  --margin-block: 0 0 #{$gap-block} 0;
+  --margin-ul-ol: 0 0 #{$gap-block} 0;
+  --padding-ul-ol: 0 0 0 #{$list-indent};
+  --margin-li: 0 0 #{$gap-list-item} 0;
+  --margin-pre: 0 0 #{$gap-block} 0;
+  --table-margin: 0 0 #{$gap-block} 0;
+  --image-margin: 0 0 #{$gap-block} 0;
+  --hr-margin: 16px 0;
+  // 行内 code 的字号与内边距同样由基础层变量控制（主题里的元素规则压不过）。
+  --code-inline-text: #{$font-size-sm};
+  --padding-code-inline: 2px 4px;
+  --margin-code-inline: 0 2px;
+  --border-radius-middle: 6px;
+  --border-radius-small: 4px;
+
+  // 首尾 margin 归零（基础层只归零它管的那几种块，这里兜住其余元素）。
   * {
     &:first-child {
       margin-top: 0 !important;
@@ -22,26 +54,29 @@ $line-height: 22px;
     }
   }
 
-  h1 {
+  // 标题：h2 起与正文同字号，靠字重和上下留白区分；上方比下方留得多。
+  h1,
+  h2,
+  h3 {
     font-weight: 500;
+  }
+
+  h1 {
     font-size: 16px;
-    line-height: 20px;
-    margin-top: 32px;
-    margin-bottom: 12px;
+    line-height: 24px;
+    margin: 24px 0 8px;
   }
 
   h2 {
-    font-weight: 500;
-    font-size: 14px;
-    line-height: 18px;
-    margin: 24px 0 12px;
+    font-size: $font-size;
+    line-height: $line-height;
+    margin: 20px 0 8px;
   }
 
   h3 {
-    font-weight: 500;
     font-size: $font-size;
-    line-height: 16px;
-    margin: 12px 0 8px;
+    line-height: $line-height;
+    margin: 16px 0 8px;
   }
 
   h4,
@@ -49,19 +84,8 @@ $line-height: 22px;
   h6 {
     font-weight: 400;
     font-size: $font-size;
-    line-height: 16px;
-    margin: 12px 0 8px;
-  }
-
-  p {
-    font-weight: 400;
-    font-size: $font-size;
     line-height: $line-height;
-    margin: 8px 0;
-
-    & + p {
-      margin-top: 0;
-    }
+    margin: 12px 0 4px;
   }
 
   strong {
@@ -70,33 +94,20 @@ $line-height: 22px;
 
   blockquote {
     border-left: 4px solid var(--border);
-    padding: 4px 8px;
-    margin: 8px 0;
+    padding: 8px 12px;
+    margin: $gap-block 0;
     background-color: var(--grey-1);
     border-radius: 0 var(--border-radius-middle) var(--border-radius-middle) 0;
     max-width: 100%;
     width: fit-content;
-
-    p {
-      margin: 0;
-
-      &::before,
-      &::after {
-        content: '';
-      }
-    }
   }
 
+  // 行内 code 的「药丸」外观；字号 / 内边距 / 外边距走上面的基础层变量。
   code:not(pre code) {
-    font-weight: 400;
-    font-size: $font-size-sm;
-    line-height: 20px;
     background-color: var(--grey-2);
-    padding: 2px 4px;
     border-radius: 4px;
     vertical-align: middle;
     display: inline;
-    margin: 0 2px;
 
     &::before,
     &::after {
@@ -104,129 +115,42 @@ $line-height: 22px;
     }
   }
 
-  pre:has(code) {
-    background-color: var(--grey-2);
-    border: 1px solid var(--grey-3);
-    border-radius: 8px;
-    width: fit-content;
-    max-width: 100%;
-    overflow-x: auto;
-
-    code {
-      white-space: pre;
-      line-height: 1.5;
-      padding: 4px 8px;
-    }
-  }
-
-  // 列表：无序 / 有序及嵌套层级的标记样式。
-  ul {
-    margin: 12px 0;
-    padding-left: 20px;
-    list-style: outside;
+  // 列表标记：按所属列表的类型与嵌套深度换样式（基础层默认全部 disc / decimal）。
+  ul > li {
     list-style-type: disc !important;
-
-    li {
-      font-weight: 400;
-      font-size: $font-size;
-      line-height: 20px;
-      margin-bottom: 8px;
-      padding-left: 0;
-
-      ul {
-        margin: 8px 0;
-        padding-left: 20px;
-        list-style-type: circle !important;
-
-        li {
-          margin-bottom: 4px;
-
-          ul {
-            margin: 4px 0;
-            padding-left: 16px;
-            list-style-type: square !important;
-
-            li {
-              margin-bottom: 2px;
-
-              ul {
-                list-style-type: disc !important;
-              }
-            }
-          }
-        }
-      }
-    }
   }
 
-  ol {
-    margin: 20px 0;
-    padding-left: 20px;
-    list-style: outside;
+  // 浅色主题（themes/light.css）把圆点 / 序号设成 16px / 28px 行高，比正文大，
+  // 每个列表项的首行都会被它撑高 4px——让标记跟随列表项自己的字号与行高。
+  li::marker {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  ul ul > li {
+    list-style-type: circle !important;
+  }
+
+  ul ul ul > li {
+    list-style-type: square !important;
+  }
+
+  ol > li {
     list-style-type: decimal !important;
-
-    li {
-      font-weight: 400;
-      font-size: $font-size;
-      line-height: $line-height;
-      margin-bottom: 8px;
-      padding-left: 0;
-
-      ol {
-        margin: 8px 0;
-        padding-left: 20px;
-        list-style-type: lower-alpha !important;
-
-        li {
-          margin-bottom: 4px;
-
-          ol {
-            margin: 4px 0;
-            padding-left: 16px;
-            list-style-type: lower-roman !important;
-
-            li {
-              margin-bottom: 2px;
-
-              ol {
-                list-style-type: decimal !important;
-              }
-            }
-          }
-        }
-      }
-
-      ul {
-        margin: 8px 0;
-        padding-left: 20px;
-        list-style-type: disc !important;
-
-        li {
-          margin-bottom: 4px;
-        }
-      }
-    }
   }
 
-  li {
-    list-style: inherit;
+  ol ol > li {
+    list-style-type: lower-alpha !important;
   }
 
-  ul li ol {
-    margin: 8px 0;
-    padding-left: 20px;
-    list-style-type: decimal !important;
-
-    li {
-      margin-bottom: 4px;
-    }
+  ol ol ol > li {
+    list-style-type: lower-roman !important;
   }
 
+  // 表格：外边距走 --table-margin；这里只管外观。
   table {
     max-width: 100%;
     width: fit-content;
-    overflow: auto;
-    margin: 0;
     border-collapse: separate;
     border-spacing: 0;
     border: 1px solid var(--border);
@@ -271,28 +195,14 @@ $line-height: 22px;
     }
   }
 
+  // 图片：外边距走 --image-margin。
   img {
     max-width: 100%;
     height: auto;
     display: block;
     border-radius: 8px;
-    margin: 20px 0;
     cursor: pointer;
   }
-}
-
-// x-markdown 基础层的变量覆盖与链接色，限定在 .x-markdown 内。
-.x-markdown {
-  --border-radius-middle: 6px;
-  --border-radius-small: 4px;
-  --margin-block: 0 0 4px 0;
-  --padding-ul-ol: 0 0 0 8px;
-  --margin-ul-ol: 0 0 8px 12px;
-  --margin-li: 0 0 4px 0;
-  --hr-margin: 12px 0;
-  --table-margin: 0 0 26px 0;
-  --margin-pre: 0 0 8px 0;
-  --padding-code: 8px;
 
   a {
     color: var(--sky);
@@ -310,4 +220,24 @@ $line-height: 22px;
       opacity: 0.7;
     }
   }
+}
+
+// --- 覆盖基础层设过的属性：选择器特异度要高于它的 `.x-markdown:not(…):not(…) <el>`（0,3,1）---
+
+// 松散列表（项之间空了行）的每一项里是 <p>，基础层会给它 --margin-block 的下外边距，
+// 列表因此比紧凑列表松出一截。归零后列表项的间距只由 --margin-li 决定。
+.x-markdown.x-markdown-tiny:not(.x-md-disable-all):not(.x-md-disable-p) li > p {
+  margin: 0;
+}
+
+// 代码块组件（markdown-content.tsx 的 CodeBlock）：x-markdown 把它整个包在一层 <pre> 里，
+// 块与外界的间距由那一层的 --margin-pre 决定。组件内部自己的 <pre> 不再吃基础层的
+// pre 规则（否则卡片底下多出一截空白），行高也不跟基础层的 `pre code { line-height: 2 }`。
+.x-markdown.x-markdown-tiny:not(.x-md-disable-all):not(.x-md-disable-pre) .wayang-code-block pre {
+  margin: 0;
+}
+
+.x-markdown.x-markdown-tiny .wayang-code-block pre code {
+  line-height: 20px;
+  white-space: pre;
 }
