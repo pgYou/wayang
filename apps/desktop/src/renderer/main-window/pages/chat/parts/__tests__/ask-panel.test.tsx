@@ -16,7 +16,7 @@ import { byTestId, allByTestId } from '@/renderer/shared/lib/__tests__/anchors';
  * 输入）」、default 是主按钮并获得焦点、跳过与关闭、进度 n/m。
  *
  * UI shim 约定同向导测试：Button / IconButton / Textarea / Badge 是「能用」的
- * 原生替身（测试锚点照常透传；Button 的 variant 记到 data-variant 上，用来认主按钮）。
+ * 原生替身（测试锚点照常透传；Button 的 variant 记到 data-variant 上，默认项另带 data-default）。
  * MarkdownContent 替身只回显源文本——这里钉的是「问题原文交给了 Markdown 渲染」。
  */
 
@@ -120,11 +120,13 @@ describe('AskPanel', () => {
     expect(answers).toEqual(['灰度分批']);
   });
 
-  it('the option named by default is the primary button and takes focus', () => {
+  it('the option named by default is marked (grey background) and takes focus — none is a filled primary button', () => {
     render(pending([select({ default: '灰度分批' })]));
-    const variants = allByTestId('ask-option', container).map((option) => option.getAttribute('data-variant'));
-    expect(variants).toEqual(['outline', 'default', 'outline']);
-    expect(document.activeElement).toBe(allByTestId('ask-option', container)[1]);
+    const options = allByTestId('ask-option', container);
+    expect(options.map((option) => option.hasAttribute('data-default'))).toEqual([false, true, false]);
+    // 实心主色在一竖排选项里太重：所有选项同一变体，默认项只靠灰底区分。
+    expect(options.every((option) => option.getAttribute('data-variant') === 'outline')).toBe(true);
+    expect(document.activeElement).toBe(options[1]);
   });
 
   it('Other switches to free input; the answer goes back with the Other prefix', () => {
@@ -150,11 +152,11 @@ describe('AskPanel', () => {
     expect(allByTestId('ask-option', container).map((option) => option.textContent)).toEqual(['一次性迁移', '灰度分批']);
   });
 
-  it('confirm answers Yes / No (界面写「是 / 否」); default picks the primary one', () => {
+  it('confirm answers Yes / No (界面写「是 / 否」); default marks the one it names', () => {
     render(pending([{ message: '继续？', type: 'confirm', default: 'No' }]));
     const [yes, no] = allByTestId('ask-option', container);
     expect([yes.textContent, no.textContent]).toEqual(['是', '否']);
-    expect([yes.getAttribute('data-variant'), no.getAttribute('data-variant')]).toEqual(['outline', 'default']);
+    expect([yes.hasAttribute('data-default'), no.hasAttribute('data-default')]).toEqual([false, true]);
     click(no);
     click(yes);
     expect(answers).toEqual(['No', 'Yes']);

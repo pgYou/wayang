@@ -13,6 +13,7 @@ import { Badge } from '@/renderer/shared/components/ui/badge';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Textarea } from '@/renderer/shared/components/ui/textarea';
+import { cn } from '@/renderer/shared/lib/cn';
 import { MarkdownContent } from '../markdown/markdown-content';
 
 interface AskPanelProps {
@@ -107,7 +108,7 @@ function AskQuestion({ question, onAnswer, onSkip }: { question: InquireQuestion
   );
 }
 
-/** 一竖排选项行：点一行即作答；`default` 指向的那行是主按钮并获得焦点（Enter 即选）。 */
+/** 一竖排选项行：点一行即作答；`default` 指向的那行用灰底标出并获得焦点（Enter 即选）。 */
 function OptionList({
   values,
   defaultValue,
@@ -125,11 +126,13 @@ function OptionList({
       {values.map((value, i) => (
         <Button
           key={value}
-          variant={i === defaultIndex ? 'default' : 'outline'}
+          variant="outline"
           autoFocus={i === defaultIndex}
           data-testid="ask-option"
           data-option={value}
-          className="h-8 w-full justify-start px-3 font-normal"
+          data-default={i === defaultIndex ? 'true' : undefined}
+          // default 那行只用灰底标出（实心主色在一竖排选项里太重）；Enter 即选靠的是焦点。
+          className={cn('h-8 w-full justify-start px-3 font-normal', i === defaultIndex && 'bg-grey-2 hover:bg-grey-3')}
           onClick={() => onPick(value)}
         >
           {children(value)}
@@ -171,6 +174,8 @@ function FreeInput({ submit, initial, label }: { submit: (text: string) => void;
   return (
     <div className="flex flex-col gap-2">
       {label && <span className="text-xs text-muted-foreground">{label}</span>}
+      {/* 底边对齐：按钮和输入框的一行等高（36px，Textarea 的 min-h-9），输入框长高时
+          按钮跟着最后一行走。 */}
       <div className="flex items-end gap-2">
         <Textarea
           data-testid="ask-input"
@@ -181,7 +186,7 @@ function FreeInput({ submit, initial, label }: { submit: (text: string) => void;
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <Button data-testid="ask-submit" size="sm" onClick={send} disabled={!text.trim()}>
+        <Button data-testid="ask-submit" className="h-9" onClick={send} disabled={!text.trim()}>
           回答
         </Button>
       </div>
