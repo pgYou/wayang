@@ -89,7 +89,11 @@ export function Composer({
         )}
         <Sender
           loading={busy}
-          placeholder="输入任务或指令，Enter 发送，Shift+Enter 换行…"
+          // 忙碌时也能发：消息排进时间线的待处理段，等 controller 这轮结束再处理（同 TUI）。
+          submitWhileLoading
+          placeholder={
+            busy ? 'controller 正忙，Enter 发送的消息会先排进待处理区…' : '输入任务或指令，Enter 发送，Shift+Enter 换行…'
+          }
           prefix={status}
           suffix={<ContextRing usage={contextUsage} />}
           onSubmit={onSubmit}

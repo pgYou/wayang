@@ -25,10 +25,11 @@ vi.mock('ai', () => ({
 }));
 
 import { streamText } from 'ai';
+import { asParts } from './stream-parts';
 
 function mockStreamResponse(text: string, toolResults?: any[], stepsCount?: number) {
   vi.mocked(streamText).mockReturnValue({
-    textStream: (async function* () { yield text; })(),
+    fullStream: asParts((async function* () { yield text; })()),
     text: Promise.resolve(text),
     toolResults: Promise.resolve(toolResults ?? []),
     usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -202,9 +203,9 @@ describe('WorkerAgent', () => {
       // Simulate the done tool callback being triggered during streaming
       worker.complete('Task finished');
       return {
-        textStream: (async function* () {
+        fullStream: asParts((async function* () {
           yield 'partial text';
-        })(),
+        })()),
         text: Promise.resolve('partial text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -229,7 +230,7 @@ describe('WorkerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final'; })(),
+        fullStream: asParts((async function* () { yield 'final'; })()),
         text: Promise.resolve('final'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -269,7 +270,7 @@ describe('WorkerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final text'; })(),
+        fullStream: asParts((async function* () { yield 'final text'; })()),
         text: Promise.resolve('final text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -357,7 +358,7 @@ describe('WorkerAgent controller-message injection', () => {
       }
       const last = opts.replies[opts.replies.length - 1] ?? '';
       return {
-        textStream: (async function* () { yield last; })(),
+        fullStream: asParts((async function* () { yield last; })()),
         text: Promise.resolve(last),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),

@@ -31,6 +31,7 @@ vi.mock('ai', () => ({
   hasToolCall: vi.fn((name: string) => name),
 }));
 import { streamText } from 'ai';
+import { asParts } from './stream-parts';
 
 const config: WayangConfig = {
   providers: {
@@ -46,9 +47,9 @@ const SECRET_IN_PROMPT = 'apiKey=sk-test-0123456789abcdef';
 
 function mockStreamResponse(text: string) {
   vi.mocked(streamText).mockReturnValue({
-    textStream: (async function* () {
+    fullStream: asParts((async function* () {
       yield text;
-    })(),
+    })()),
     text: Promise.resolve(text),
     reasoningText: Promise.resolve(undefined),
     toolResults: Promise.resolve([]),

@@ -30,6 +30,7 @@ vi.mock('ai', () => ({
 }));
 
 import { streamText, generateText } from 'ai';
+import { asParts } from './stream-parts';
 
 function createMockState(): any {
   const data: Record<string, any> = {
@@ -47,9 +48,9 @@ function createMockState(): any {
 }
 
 function mockStreamResponse(text: string) {
-  // streamText returns synchronously — an object with textStream, text (Promise), etc.
+  // streamText returns synchronously — an object with fullStream, text (Promise), etc.
   vi.mocked(streamText).mockReturnValue({
-    textStream: (async function* () { yield text; })(),
+    fullStream: asParts((async function* () { yield text; })()),
     text: Promise.resolve(text),
     toolResults: Promise.resolve([]),
     usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -336,7 +337,7 @@ describe('ControllerAgent', () => {
           finishReason: 'stop',
         });
         return {
-          textStream: (async function* () { yield 'reply'; })(),
+          fullStream: asParts((async function* () { yield 'reply'; })()),
           text: Promise.resolve('reply'),
           toolResults: Promise.resolve([]),
           usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -382,7 +383,7 @@ describe('ControllerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final text'; })(),
+        fullStream: asParts((async function* () { yield 'final text'; })()),
         text: Promise.resolve('final text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
@@ -741,7 +742,7 @@ describe('ControllerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final text'; })(),
+        fullStream: asParts((async function* () { yield 'final text'; })()),
         text: Promise.resolve('final text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 25_000, outputTokens: 100 }),
@@ -776,7 +777,7 @@ describe('ControllerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final text'; })(),
+        fullStream: asParts((async function* () { yield 'final text'; })()),
         text: Promise.resolve('final text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve(undefined),
@@ -948,7 +949,7 @@ describe('ControllerAgent', () => {
         finishReason: 'stop',
       });
       return {
-        textStream: (async function* () { yield 'final text'; })(),
+        fullStream: asParts((async function* () { yield 'final text'; })()),
         text: Promise.resolve('final text'),
         toolResults: Promise.resolve([]),
         usage: Promise.resolve({ inputTokens: 25_000, outputTokens: 100, cachedInputTokens: 20_000 }),
@@ -1040,14 +1041,14 @@ describe('ControllerAgent: user abort (ESC)', () => {
   /** Mock stream that mimics the SDK on abort: chunks, then abort + AbortError. */
   const mockAbortingStream = (chunksBeforeAbort: string[], onStepFinish?: (opts: any) => void) => {
     vi.mocked(streamText).mockImplementation(((opts: any) => ({
-      textStream: (async function* () {
+      fullStream: asParts((async function* () {
         for (const chunk of chunksBeforeAbort) {
           yield chunk;
         }
         onStepFinish?.(opts);
         agent.abort(); // user presses ESC mid-stream
         throw new Error('AbortError'); // what the real SDK does once the signal fires
-      })(),
+      })()),
       text: Promise.resolve(''),
       toolResults: Promise.resolve([]),
       usage: Promise.resolve(undefined),
@@ -1061,16 +1062,17 @@ describe('ControllerAgent: user abort (ESC)', () => {
 
   it('appends a truncated assistant entry and an interrupted marker when aborted mid-stream', async () => {
     // Realistic interleaving: step one completes (onStepFinish records it),
-    // step two streams a partial, THEN the user aborts.
+    // step two thinks, starts its text, THEN the user aborts.
     vi.mocked(streamText).mockImplementation(((opts: any) => ({
-      textStream: (async function* () {
-        yield 'step one full';
+      fullStream: (async function* () {
+        yield { type: 'text-delta', text: 'step one full' };
         opts.onStepFinish?.({
           text: 'step one full',
           usage: { inputTokens: 10, outputTokens: 5 },
           finishReason: 'stop',
         });
-        yield 'partial two';
+        yield { type: 'reasoning-delta', text: 'thinking about step two ' };
+        yield { type: 'text-delta', text: 'partial two' };
         agent.abort(); // user presses ESC mid-stream
         throw new Error('AbortError'); // what the real SDK does once the signal fires
       })(),
@@ -1091,10 +1093,11 @@ describe('ControllerAgent: user abort (ESC)', () => {
     expect(complete).toBeDefined();
     expect(complete.message.content).toBe('step one full');
 
-    // Step two's partial survives as a truncated entry.
+    // Step two's partial survives as a truncated entry — text and thinking alike.
     const truncated = entries.find((e: any) => e?.type === 'assistant' && e.interrupted === true);
     expect(truncated).toBeDefined();
     expect(truncated.message.content).toBe('partial two');
+    expect(truncated.message.reasoning).toBe('thinking about step two ');
     expect(truncated.turnId).toEqual(expect.any(String));
     expect(truncated.finishReason).toBeUndefined();
 
@@ -1109,6 +1112,75 @@ describe('ControllerAgent: user abort (ESC)', () => {
 
     // Live streaming region is cleared.
     expect(state.get('dynamicState.streamingEntries')).toEqual([]);
+  });
+
+  it('keeps the thinking of a step the user cut off while it was still thinking', async () => {
+    // Thinking models spend most of their time before the first text token: an
+    // abort there used to drop the whole step although the user watched it think.
+    vi.mocked(streamText).mockImplementation(((opts: any) => ({
+      fullStream: (async function* () {
+        yield { type: 'reasoning-delta', text: 'first, ' };
+        yield { type: 'reasoning-delta', text: 'then' };
+        agent.abort(); // user presses ESC mid-think
+        throw new Error('AbortError');
+      })(),
+      text: Promise.resolve(''),
+      reasoningText: Promise.resolve('first, then'),
+      toolResults: Promise.resolve([]),
+      usage: Promise.resolve(undefined),
+    })) as any);
+
+    await agent.run([inputSignal('sig-abort-think')]);
+
+    const entries = appendedEntries();
+    const truncated = entries.find((e: any) => e?.type === 'assistant') as any;
+    // An interrupted step with no text, carrying the thinking that had streamed.
+    expect(truncated).toMatchObject({ interrupted: true, message: { content: '', reasoning: 'first, then' } });
+    expect(truncated.timing).toEqual({ startedAt: truncated.timestamp, endedAt: expect.any(String) });
+    expect(truncated.finishReason).toBeUndefined();
+
+    // …and the marker right behind it.
+    const marker = entries.find((e: any) => e?.type === 'system' && e.subtype === 'interrupted');
+    expect(entries.indexOf(truncated)).toBe(entries.indexOf(marker) - 1);
+    expect(state.get('dynamicState.streamingEntries')).toEqual([]);
+  });
+
+  it('streams the thinking into the live entry before any text exists', async () => {
+    let doneThinking!: () => void;
+    const thought = new Promise<void>((resolve) => {
+      doneThinking = resolve;
+    });
+    vi.mocked(streamText).mockImplementation(((opts: any) => ({
+      fullStream: (async function* () {
+        yield { type: 'reasoning-delta', text: 'first, ' };
+        yield { type: 'reasoning-delta', text: 'then' };
+        await thought; // still thinking — the text has not started
+        yield { type: 'text-delta', text: 'the answer' };
+        opts.onStepFinish?.({
+          text: 'the answer',
+          reasoningText: 'first, then',
+          usage: { inputTokens: 10, outputTokens: 5 },
+          finishReason: 'stop',
+        });
+      })(),
+      text: Promise.resolve('the answer'),
+      reasoningText: Promise.resolve('first, then'),
+      toolResults: Promise.resolve([]),
+      usage: Promise.resolve(undefined),
+    })) as any);
+
+    const run = agent.run([inputSignal('sig-reasoning')]);
+    // Mid-think: the live entry carries the reasoning so far and no text.
+    await vi.waitFor(() => {
+      expect(state.get('dynamicState.streamingEntries')?.[0]?.message).toMatchObject({ content: '', reasoning: 'first, then' });
+    });
+    doneThinking();
+    expect((await run).text).toBe('the answer');
+
+    // The finished step is recorded whole, thinking attached.
+    const recorded = appendedEntries().at(-1);
+    expect(recorded.message).toMatchObject({ content: 'the answer', reasoning: 'first, then' });
+    expect(recorded.uuid).toEqual(expect.stringMatching(/^s-/));
   });
 
   it('writes only the interrupt marker when aborted before any output', async () => {
@@ -1148,7 +1220,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
 
   it('persists a complete late step finish that lands after the abort', async () => {
     vi.mocked(streamText).mockImplementation(((opts: any) => ({
-      textStream: (async function* () {
+      fullStream: asParts((async function* () {
         yield 'partial';
         agent.abort();
         // Late step finish after the abort: its tools already ran to
@@ -1160,7 +1232,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
           finishReason: 'stop',
         });
         throw new Error('AbortError');
-      })(),
+      })()),
       text: Promise.resolve(''),
       toolResults: Promise.resolve([]),
       usage: Promise.resolve(undefined),
@@ -1201,7 +1273,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     );
 
     vi.mocked(streamText).mockImplementation(((opts: any) => ({
-      textStream: (async function* () {
+      fullStream: asParts((async function* () {
         yield 'dispatching task';
         recorder.start('tc-add-1', 'add_task');
         taskAgent.abort(); // user presses ESC while add_task is executing
@@ -1214,7 +1286,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
           finishReason: 'tool-calls',
         });
         throw new Error('AbortError');
-      })(),
+      })()),
       text: Promise.resolve(''),
       toolResults: Promise.resolve([]),
       usage: Promise.resolve(undefined),
@@ -1256,13 +1328,13 @@ describe('ControllerAgent: user abort (ESC)', () => {
     );
 
     vi.mocked(streamText).mockImplementation(((opts: any) => ({
-      textStream: (async function* () {
+      fullStream: asParts((async function* () {
         yield 'partial';
         logAgent.abort();
         // The real SDK reports the abort through onError before the throw.
         opts.onError?.({ error: new Error('AbortError') });
         throw new Error('AbortError');
-      })(),
+      })()),
       text: Promise.resolve(''),
       toolResults: Promise.resolve([]),
       usage: Promise.resolve(undefined),

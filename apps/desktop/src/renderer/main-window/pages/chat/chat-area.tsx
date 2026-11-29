@@ -9,11 +9,13 @@ import {
 } from '@/renderer/shared/lib/store';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
+import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
 import { UserRow } from './rows/user-row';
 import { SystemRow } from './rows/system-row';
 import { AssistantRow } from './rows/assistant-row';
 import { SignalRow } from './rows/signal-row';
 import { buildPairLookups, type PairLookups } from './rows/paired-events-model';
+import { PendingDivider } from './parts/pending-divider';
 import { TurnNav } from './parts/turn-nav';
 
 interface ChatAreaProps {
@@ -243,16 +245,24 @@ export function ChatArea({ busy }: ChatAreaProps) {
                 />
               ) : null,
             )}
-            {unreadSignalItems.map((item) => renderRow(item, false, false, pairs))}
+            {/* 实时的忙碌指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
+                只画 Thinking 组件那套跳动圆点，不带文案。 */}
             {busy && streamingItems.length === 0 && (
-              <div className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <span className="size-1.5 animate-pulse rounded-full bg-sky" />
-                  <span className="size-1.5 animate-pulse rounded-full bg-sky/70" />
-                  <span className="size-1.5 animate-pulse rounded-full bg-sky/40" />
-                </span>
-                <span>思考中…</span>
+              <div data-testid="busy-indicator">
+                <LoadingDots />
               </div>
+            )}
+            {/* 待处理段：controller 还没消费的 signal——worker 的，也有它在忙时用户发出的
+                消息（Enter 照常可发）。分界线之下整体置灰，消费后移到线上恢复（同 TUI）。 */}
+            {unreadSignalItems.length > 0 && (
+              <>
+                <PendingDivider count={unreadSignalItems.length} />
+                {unreadSignalItems.map((item) => (
+                  <div key={item.id} data-testid="pending-item" className="opacity-60">
+                    {renderRow(item, false, false, pairs)}
+                  </div>
+                ))}
+              </>
             )}
             <div ref={bottomRef} />
           </div>

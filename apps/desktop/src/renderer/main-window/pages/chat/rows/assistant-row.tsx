@@ -159,7 +159,9 @@ export const AssistantRow = memo(function AssistantRow({
 
       {item.interrupted && (
         <div className="mt-2">
-          <Badge variant="destructive">已被中断</Badge>
+          <Badge variant="destructive" data-testid="interrupted-badge">
+            已被中断
+          </Badge>
         </div>
       )}
 

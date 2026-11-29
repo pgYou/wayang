@@ -71,6 +71,10 @@ assistant 行按步骤里真实发生的顺序排——思考 → 正文 → 工
 
 worker 发起 ⇄ controller 回应的成对事件（提问 ⇄ `respond_inquiry`、权限申请 ⇄ `respond_permission`）统一在 `rows/paired-events.tsx` 定义，由信号行（`signal-row.tsx`：`worker_inquiry` / `inquiry_timeout` / `permission_request`）和工具行（`assistant-row.tsx`）两个入口分发，其余信号与工具调用走原来的两种默认行。样式以 controller 工具行为母版——行头按钮、折叠、展开卡抽成 `rows/line-parts.tsx` 共用：24px 的 hover 胶囊行，行头是「语义图标 + 胶囊标签 + 一句摘要」。图标成对（气泡问号 → 气泡回复，盾牌感叹号 → 盾牌对勾 / 叉），状态只用这个图标的颜色说：等待中 sky、办成 success、拒绝 / 失败 destructive、超时未答复灰。胶囊透明、只留一圈细边框，比正文小一档（16px 高、10px 字），写明是哪条消息（🧸 提问、回复 🧸 提问、🧸 权限申请、批准 / 拒绝 🧸 权限申请）；胶囊与其后的文字保持中性，失败 / 拒绝也不变红。两半靠 ChatArea 建的双向索引（`rows/paired-events-model.ts` 的 `buildPairLookups`，会话 → 流式 → 未读信号都收）互相找到对方：回应行据此带出 worker 的 emoji，请求行的状态色跟着回应变；重试的回应以最后一次送达的为准，提问超时压过之后的回应。展开卡只摆这一行自己的正文：请求行是问题 / 申请（次要信息——背景、原始调用——默认折叠），回应行是答复 / 决定，并带一个跳转锚点（`rows/paired-event-line.tsx` 的 `locatePair`）回到被回应的那一行——那一行在视线外才滚动过去（居中），行头底色闪一下作提示；底部一行小字是任务 · worker · `#短号`。另一半的内容在它自己的行里，不重复。普通信号行仍是细边框小卡，事件类型用一枚同样小一档的标签表示（完成 / 失败带语义色），不再另放状态圆点。
 
+**流式渲染**：core 的流式循环（`base-agent.ts` 的 `streamLoop`）读 AI SDK 的 `fullStream`，推理增量（reasoning-delta）与正文增量一起推进 `dynamicState.streamingEntries`（流式条目的 `message.reasoning` / `message.content`）。桌面的思考框因此在推理阶段就逐字出现（`ui/thinking.tsx`：进行中自动展开，内容区限高 240px、超出在框内滚动，跟着最新一行走，用户上翻后不打扰，结束后归零），正文一开始就自动收起——此前只读 `textStream`，推理要等整段流结束、随完整条目一次性出现。推理增量计入空闲看门狗的进度；CLI TUI 的实时区只渲染正文，显示不变。中途被打断（「停止」）时，正在输出的那一步只要已经有正文或思考，就落盘成 `interrupted` 条目并带上已输出的思考（什么都没输出则只留中断标记）；回放时被中断的条目不带思考、正文为空的回放成占位文本 `[GENERATION INTERRUPTED]`，所以残缺的思考不会被当作结论喂回模型。界面上这样的条目是折叠的思考块加「已被中断」标识。
+
+**待处理段**（对齐 TUI 的 pending block）：时间线末尾、分界线「待处理」（`parts/pending-divider.tsx`，多于一条带计数）之下是 controller 还没消费的 signal——有 worker 的，也有它在忙时用户发出的消息——整体置灰，被消费后移到线上恢复正常；实时的忙碌指示（`LoadingDots`，不带文案）属于当前这一轮，排在分界线之上。输入框在忙碌时照常可发：`Sender` 的 `submitWhileLoading`——Enter 提交，「停止」保留，写了内容时同时显示「发送」（占位文字提示消息会先进待处理区）。消息照旧 `sendInput` 进 core 的信号队列，桌面只是把未读 signal 画在分界线之下。
+
 ### 2.3 与 core / protocol 的接缝
 
 - **serverMain 可选 io 注入**：core 的 `serverMain(options, io?)` 接收 `ServerIo { stdin, stdout }`；非纯 stdio 的宿主传自己的流对，默认 `process` 保持 CLI 行为不变。desktop 的 utility 入口即以此接入，异常即 `process.exit(1)`；
