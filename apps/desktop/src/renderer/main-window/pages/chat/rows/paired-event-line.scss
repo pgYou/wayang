@@ -1,0 +1,24 @@
+// 成对事件的请求行被回应行的跳转锚点点到时的闪烁（paired-event-line.tsx 的 locatePair）：
+// 行头底色从 sky-soft 淡出到透明——不是高亮色，只是提示「就是这一行」。
+// 闪烁打在行头按钮上，与 hover 胶囊同一个圆角矩形。
+@keyframes wayang-pair-flash {
+  from {
+    background-color: var(--sky-soft);
+  }
+
+  to {
+    background-color: transparent;
+  }
+}
+
+.wayang-paired-event[data-flash] > button {
+  animation: wayang-pair-flash 1.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  // 不做动画：底色停住，由 locatePair 到点后摘掉 data-flash。
+  .wayang-paired-event[data-flash] > button {
+    animation: none;
+    background-color: var(--sky-soft);
+  }
+}

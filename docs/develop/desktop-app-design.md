@@ -67,7 +67,9 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 **ask_user_question 的回答面板**（`pages/chat/parts/ask-panel.tsx`，占输入栏的位置、与输入栏同一套浮层容器与宽度，不受滚动影响）：一次调用的 1–5 道题逐题显示；选项竖排、一整行一个，select 的末项固定是「其他（自行输入）」（点开原地换成输入框，答案带 `[Other] ` 前缀）；`default` 指向的项用灰底标出并获得焦点（Enter 即选）；每题可「跳过」、Esc 跳过当前题，跳过的题回 `[SKIPPED]`；右上角是进度 n/m 与关闭（关闭 = 剩下的题全部跳过）；问题文本按 Markdown 渲染；输入态 Enter 提交 / Shift+Enter 换行。回答一题一送，都走同一个 `answerInquiry`。
 
-assistant 行按步骤里真实发生的顺序排——思考 → 正文 → 工具（一步之内模型先写字再调工具）。时间线里问与答不画成折叠的工具行（`rows/ask-records.tsx`）：`ask_user_question` 是一张可折叠的「问 → 答」卡——默认收起成一行「向用户提问 · n 题已回答，m 题跳过」，点开看每题的问答（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）；worker 提问是问题全文可见的行（`context` 可展开），controller 的 `respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行——三者在时间线上各占原位，靠 `#短号`（inquiryId 末四位）对应。
+assistant 行按步骤里真实发生的顺序排——思考 → 正文 → 工具（一步之内模型先写字再调工具）。时间线里的问答有两种：controller 问用户（`ask_user_question`）不画成折叠的工具行（`rows/ask-records.tsx`），是一张可折叠的「问 → 答」卡——默认收起成一行「向用户提问 · n 题已回答，m 题跳过」，点开看每题的问答（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）。
+
+worker 发起 ⇄ controller 回应的成对事件（提问 ⇄ `respond_inquiry`、权限申请 ⇄ `respond_permission`）统一在 `rows/paired-events.tsx` 定义，由信号行（`signal-row.tsx`：`worker_inquiry` / `inquiry_timeout` / `permission_request`）和工具行（`assistant-row.tsx`）两个入口分发，其余信号与工具调用走原来的两种默认行。样式以 controller 工具行为母版——行头按钮、折叠、展开卡抽成 `rows/line-parts.tsx` 共用：24px 的 hover 胶囊行，行头是「语义图标 + 胶囊标签 + 一句摘要」。图标成对（气泡问号 → 气泡回复，盾牌感叹号 → 盾牌对勾 / 叉），状态只用这个图标的颜色说：等待中 sky、办成 success、拒绝 / 失败 destructive、超时未答复灰。胶囊透明、只留一圈细边框，比正文小一档（16px 高、10px 字），写明是哪条消息（🧸 提问、回复 🧸 提问、🧸 权限申请、批准 / 拒绝 🧸 权限申请）；胶囊与其后的文字保持中性，失败 / 拒绝也不变红。两半靠 ChatArea 建的双向索引（`rows/paired-events-model.ts` 的 `buildPairLookups`，会话 → 流式 → 未读信号都收）互相找到对方：回应行据此带出 worker 的 emoji，请求行的状态色跟着回应变；重试的回应以最后一次送达的为准，提问超时压过之后的回应。展开卡只摆这一行自己的正文：请求行是问题 / 申请（次要信息——背景、原始调用——默认折叠），回应行是答复 / 决定，并带一个跳转锚点（`rows/paired-event-line.tsx` 的 `locatePair`）回到被回应的那一行——那一行在视线外才滚动过去（居中），行头底色闪一下作提示；底部一行小字是任务 · worker · `#短号`。另一半的内容在它自己的行里，不重复。普通信号行仍是细边框小卡，事件类型用一枚同样小一档的标签表示（完成 / 失败带语义色），不再另放状态圆点。
 
 ### 2.3 与 core / protocol 的接缝
 
