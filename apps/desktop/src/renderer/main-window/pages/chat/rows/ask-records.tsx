@@ -62,6 +62,21 @@ export function displayAnswer(answer: string): string {
 }
 
 /**
+ * Markdown markers → plain text for the compact Q/A card (the panel renders
+ * Markdown; a 12px two-column card cannot). Conservative on purpose: bold,
+ * inline code, headings and links only — no italics rule, because `_…_`
+ * also matches identifiers such as `ask_user_question`.
+ */
+export function plainText(markdown: string): string {
+  return markdown
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim();
+}
+
+/**
  * Read an ask_user_question call and its result into Q/A pairs. Accepts the
  * current shape (`{ questions: […] }` + JSON result) and the legacy
  * single-question `inquire` shape. Null when the arguments are not a question.
@@ -80,7 +95,7 @@ export function parseAskRecord(callArgs?: string, resultText?: string): AskRecor
         const answer = answers[i]?.answer;
         // A skipped question has no answer to show — the marker itself stays out of the record.
         const skipped = !pending && answer === INQUIRE_SKIPPED_ANSWER;
-        return { question: question.message, answer: skipped ? '' : displayAnswer(answer ?? ''), skipped };
+        return { question: plainText(question.message), answer: skipped ? '' : plainText(displayAnswer(answer ?? '')), skipped };
       }),
     };
   }
@@ -90,7 +105,7 @@ export function parseAskRecord(callArgs?: string, resultText?: string): AskRecor
   const skipped = !pending && resultText === INQUIRE_SKIPPED_ANSWER;
   return {
     pending,
-    pairs: [{ question: args.message, answer: skipped ? '' : displayAnswer(resultText ?? ''), skipped }],
+    pairs: [{ question: plainText(args.message), answer: skipped ? '' : plainText(displayAnswer(resultText ?? '')), skipped }],
   };
 }
 
