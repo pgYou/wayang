@@ -92,10 +92,11 @@ function ToolCallItem({ tool }: { tool: PairedTool }) {
 }
 
 /**
- * Controller 输出 Borderless 撑开：
+ * Controller 输出 Borderless 撑开，按步骤里真实发生的顺序排：
  * - 思考过程：移植的 Thinking（loading 自动展开、结束自动收起）
- * - 工具调用：配对后的紧凑状态行
  * - 正文：x-markdown 排版（无外框卡片）
+ * - 工具调用：配对后的紧凑状态行（问与答有专门的卡 / 行，见 ask-records）——一步之内
+ *   模型先写字再调工具，所以正文在上、工具在下
  * - 操作栏（复制、点赞/点踩、时间戳）只在「连续 assistant 块的最后一条」渲染（`showActions`，
  *   由 ChatArea 依据块尾判定传入），且 hover 时才显现。
  *
@@ -136,8 +137,14 @@ export const AssistantRow = memo(function AssistantRow({
         </Thinking>
       )}
 
+      {/* Borderless Markdown prose body — before the tools: within one step the
+          model writes first and calls tools after, so this is the order things
+          happened in. (Tools used to sit above the text; fine for thin status
+          lines, misleading once a step leads into an ask_user_question card.) */}
+      {content && <MarkdownContent content={content.text} streaming={streaming} />}
+
       {pairedTools.length > 0 && (
-        <div className="mb-2 flex flex-col gap-1">
+        <div className={cn('flex flex-col gap-1', content && 'mt-2')}>
           {pairedTools.map((tool) => {
             // 问与答不画成折叠的工具行：controller 问用户是问答卡，回答 worker 是「已答复」行
             // （入参不是问题的形状时退回通用工具行）。
@@ -152,9 +159,6 @@ export const AssistantRow = memo(function AssistantRow({
           })}
         </div>
       )}
-
-      {/* Borderless Markdown prose body */}
-      {content && <MarkdownContent content={content.text} streaming={streaming} />}
 
       {item.interrupted && (
         <div className="mt-2">
