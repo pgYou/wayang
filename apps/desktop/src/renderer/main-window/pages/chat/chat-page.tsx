@@ -6,7 +6,7 @@ import { submitInput } from '@/renderer/shared/lib/session-lazy';
 import { AppHeader } from '@/renderer/shared/components/shared/app-header';
 import { ChatArea, useAtBottom } from './chat-area';
 import { Composer } from './parts/composer';
-import { InquiryCard } from './parts/inquiry-card';
+import { AskPanel } from './parts/ask-panel';
 import { SessionMenu } from './parts/session-menu';
 import { Button } from '@/renderer/shared/components/ui/button';
 
@@ -14,7 +14,8 @@ import { Button } from '@/renderer/shared/components/ui/button';
  * 主对话页（页面编排层）：
  * - header 复用 AppHeader（48px、拖拽区、红绿灯区、logo）；右侧注入运行中
  *   Worker 状态 + 设置入口 + 会话切换；
- * - 主体：ChatArea（居中阅读栏）；底部按 pendingInquiry 切换 InquiryCard / Composer；
+ * - 主体：ChatArea（居中阅读栏）；底部按 pendingInquiry 切换 AskPanel / Composer
+ *   （ask_user_question 等待回答时，回答面板占输入栏的位置）；
  * - 设置页经 lib/router 独立路由（/settings），本页只负责发起导航；
  * - 回底按钮挂在 composer 浮层容器内（CSS 相对锚定 bottom-full，
  *   浮层伸缩自动跟随）——atBottom 状态经 useAtBottom 上提到页面层接线。
@@ -57,7 +58,7 @@ export function ChatPage() {
 
       <div className="absolute inset-x-0 bottom-0 z-20">
         {pendingInquiry ? (
-          <InquiryCard inquiry={pendingInquiry} onAnswer={(answer) => void wayang.answerInquiry(answer)} />
+          <AskPanel pending={pendingInquiry} onAnswer={(answer) => void wayang.answerInquiry(answer)} />
         ) : (
           <Composer
             busy={busy}

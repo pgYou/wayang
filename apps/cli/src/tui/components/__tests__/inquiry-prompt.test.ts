@@ -10,6 +10,7 @@ import {
   isCustomAnswer,
   isOtherChoice,
   type InquireQuestion,
+  type PendingInquiry,
 } from '@wayang-ai/protocol';
 
 // --- pure select-choice helpers ---
@@ -119,7 +120,7 @@ function selectInquiry(overrides?: Partial<InquireQuestion>): InquireQuestion {
 
 describe('InquiryPrompt select rendering', () => {
   it('shows preset options plus the auto-appended Other row by default', async () => {
-    const r = renderInteractive(h(InquiryPrompt, { inquiry: selectInquiry(), onAnswer: () => {} }));
+    const r = renderInteractive(h(InquiryPrompt, { pending: { questions: [selectInquiry()], index: 0 }, onSkip: () => {}, onAnswer: () => {} }));
     try {
       await flush();
       const frame = r.frame();
@@ -134,7 +135,8 @@ describe('InquiryPrompt select rendering', () => {
 
   it('omits the Other row when allowOther is false', async () => {
     const r = renderInteractive(h(InquiryPrompt, {
-      inquiry: selectInquiry({ allowOther: false }),
+      pending: { questions: [selectInquiry({ allowOther: false })], index: 0 },
+      onSkip: () => {},
       onAnswer: () => {},
     }));
     try {
@@ -152,7 +154,7 @@ describe('InquiryPrompt select rendering', () => {
 describe('InquiryPrompt select interaction', () => {
   it('returns the selected preset option unchanged', async () => {
     const answers: string[] = [];
-    const r = renderInteractive(h(InquiryPrompt, { inquiry: selectInquiry(), onAnswer: (a) => answers.push(a) }));
+    const r = renderInteractive(h(InquiryPrompt, { pending: { questions: [selectInquiry()], index: 0 }, onSkip: () => {}, onAnswer: (a) => answers.push(a) }));
     try {
       await flush();
       r.send('\x1b[B'); // down → vue
@@ -167,7 +169,7 @@ describe('InquiryPrompt select interaction', () => {
 
   it('returns custom text with the Other marker when the Other row is picked', async () => {
     const answers: string[] = [];
-    const r = renderInteractive(h(InquiryPrompt, { inquiry: selectInquiry(), onAnswer: (a) => answers.push(a) }));
+    const r = renderInteractive(h(InquiryPrompt, { pending: { questions: [selectInquiry()], index: 0 }, onSkip: () => {}, onAnswer: (a) => answers.push(a) }));
     try {
       await flush();
       r.send('\x1b[B'); // down → vue
@@ -188,7 +190,7 @@ describe('InquiryPrompt select interaction', () => {
 
   it('does not submit an empty custom answer', async () => {
     const answers: string[] = [];
-    const r = renderInteractive(h(InquiryPrompt, { inquiry: selectInquiry(), onAnswer: (a) => answers.push(a) }));
+    const r = renderInteractive(h(InquiryPrompt, { pending: { questions: [selectInquiry()], index: 0 }, onSkip: () => {}, onAnswer: (a) => answers.push(a) }));
     try {
       await flush();
       r.send('\x1b[B');
@@ -200,6 +202,83 @@ describe('InquiryPrompt select interaction', () => {
       await flush();
       expect(answers).toEqual([]);
       expect(r.frame()).toContain(`${INQUIRE_OTHER_OPTION}:`);
+    } finally {
+      r.unmount();
+    }
+  });
+});
+
+// --- several questions in one call ---
+
+describe('InquiryPrompt with several questions', () => {
+  const threeQuestions: PendingInquiry = {
+    index: 1,
+    questions: [
+      { message: 'Proceed?', type: 'confirm' },
+      selectInquiry(),
+      { message: 'Notes?', type: 'text' },
+    ],
+  };
+
+  it('shows which question of how many is on screen', async () => {
+    const r = renderInteractive(h(InquiryPrompt, { pending: threeQuestions, onAnswer: () => {}, onSkip: () => {} }));
+    try {
+      await flush();
+      const frame = r.frame();
+      expect(frame).toContain('问题 2/3');
+      expect(frame).toContain('Which framework?');
+      expect(frame).not.toContain('Proceed?');
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it('a single question shows no counter, only the skip hint', async () => {
+    const single: PendingInquiry = { questions: [threeQuestions.questions[2]], index: 0 };
+    const r = renderInteractive(h(InquiryPrompt, { pending: single, onSkip: () => {}, onAnswer: () => {} }));
+    try {
+      await flush();
+      // "1/1" would be noise; the skip hint is all the user needs.
+      expect(r.frame()).not.toContain('问题 1/1');
+      expect(r.frame()).toContain('Esc 跳过');
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it('Esc skips the question on screen instead of answering it', async () => {
+    const answers: string[] = [];
+    let skips = 0;
+    const r = renderInteractive(h(InquiryPrompt, { pending: threeQuestions, onAnswer: (a) => answers.push(a), onSkip: () => { skips += 1; } }));
+    try {
+      await flush();
+      r.send('\x1b');
+      await flush();
+      expect(skips).toBe(1);
+      expect(answers).toEqual([]);
+    } finally {
+      r.unmount();
+    }
+  });
+
+  it('Esc also leaves the Other free-input without answering', async () => {
+    const answers: string[] = [];
+    let skips = 0;
+    const r = renderInteractive(h(InquiryPrompt, { pending: threeQuestions, onAnswer: (a) => answers.push(a), onSkip: () => { skips += 1; } }));
+    try {
+      await flush();
+      r.send('\x1b[B');
+      r.send('\x1b[B'); // → 其他（自行输入）
+      await flush();
+      r.send('\r');
+      await flush();
+      expect(r.frame()).toContain(`${INQUIRE_OTHER_OPTION}:`);
+      r.send('half typed');
+      await flush();
+      r.send('\x1b');
+      await flush();
+      expect(skips).toBe(1);
+      expect(answers).toEqual([]);
     } finally {
       r.unmount();
     }

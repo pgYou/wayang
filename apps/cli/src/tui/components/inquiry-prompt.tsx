@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, type ReactNode } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from '@/tui/theme';
 import {
@@ -6,17 +6,45 @@ import {
   formatCustomAnswer,
   INQUIRE_OTHER_OPTION,
   isOtherChoice,
-  type InquireQuestion,
+  type PendingInquiry,
 } from '@wayang-ai/protocol';
 
 interface InquiryPromptProps {
-  inquiry: InquireQuestion;
+  /** The pending ask_user_question call; the question on screen is `questions[index]`. */
+  pending: PendingInquiry;
   onAnswer: (answer: string) => void;
+  /** Skip the question on screen (Esc) — it reaches the controller as `[SKIPPED]`. */
+  onSkip: () => void;
 }
 
-export function InquiryPrompt({ inquiry, onAnswer }: InquiryPromptProps) {
+/** What every question prompt shares beyond the question itself. */
+interface PromptCommon {
+  /** Counter + skip hint, shown under the question. */
+  note: ReactNode;
+  onAnswer: (answer: string) => void;
+  onSkip: () => void;
+}
+
+/**
+ * One dim line under the question: how many questions this call carries (only
+ * worth saying when there is more than one) and that Esc skips.
+ */
+function promptNote(pending: PendingInquiry): ReactNode {
+  const total = pending.questions.length;
+  return (
+    <Box paddingX={1}>
+      <Text dimColor>{total > 1 ? `问题 ${pending.index + 1}/${total} · ` : ''}Esc 跳过</Text>
+    </Box>
+  );
+}
+
+export function InquiryPrompt({ pending, onAnswer, onSkip }: InquiryPromptProps) {
+  const inquiry = pending.questions[pending.index];
+  if (!inquiry) return null;
+  const common: PromptCommon = { note: promptNote(pending), onAnswer, onSkip };
+
   if (inquiry.type === 'confirm') {
-    return <ConfirmPrompt message={inquiry.message} defaultVal={inquiry.default} onAnswer={onAnswer} />;
+    return <ConfirmPrompt message={inquiry.message} defaultVal={inquiry.default} {...common} />;
   }
   if (inquiry.type === 'select') {
     return (
@@ -24,25 +52,25 @@ export function InquiryPrompt({ inquiry, onAnswer }: InquiryPromptProps) {
         message={inquiry.message}
         options={inquiry.options ?? []}
         allowOther={inquiry.allowOther}
-        onAnswer={onAnswer}
+        {...common}
       />
     );
   }
-  return <TextPrompt message={inquiry.message} onAnswer={onAnswer} />;
+  return <TextPrompt message={inquiry.message} {...common} />;
 }
 
 // --- Confirm ---
 
-function ConfirmPrompt({ message, defaultVal, onAnswer }: {
+function ConfirmPrompt({ message, defaultVal, note, onAnswer, onSkip }: PromptCommon & {
   message: string;
   defaultVal?: string;
-  onAnswer: (answer: string) => void;
 }) {
   const opts = ['Yes', 'No'];
   const defaultIndex = defaultVal === 'No' ? 1 : 0;
   const [selected, setSelected] = useState(defaultIndex);
 
   useInput((_ch, key) => {
+    if (key.escape) return onSkip();
     if (key.leftArrow) setSelected(0);
     if (key.rightArrow) setSelected(1);
     if (key.return) onAnswer(opts[selected]);
@@ -64,6 +92,7 @@ function ConfirmPrompt({ message, defaultVal, onAnswer }: {
           </React.Fragment>
         ))}
       </Box>
+      {note}
     </Box>
   );
 }
@@ -76,11 +105,10 @@ function ConfirmPrompt({ message, defaultVal, onAnswer }: {
  * text input. The custom answer is marked with the "[Other] " prefix so the
  * controller can distinguish it from a preset-option pick.
  */
-function SelectPrompt({ message, options, allowOther, onAnswer }: {
+function SelectPrompt({ message, options, allowOther, note, onAnswer, onSkip }: PromptCommon & {
   message: string;
   options: string[];
   allowOther?: boolean;
-  onAnswer: (answer: string) => void;
 }) {
   const [awaitingCustom, setAwaitingCustom] = useState(false);
 
@@ -89,7 +117,9 @@ function SelectPrompt({ message, options, allowOther, onAnswer }: {
       <TextPrompt
         message={message}
         inputLabel={INQUIRE_OTHER_OPTION}
+        note={note}
         onAnswer={(text) => onAnswer(formatCustomAnswer(text))}
+        onSkip={onSkip}
       />
     );
   }
@@ -99,23 +129,25 @@ function SelectPrompt({ message, options, allowOther, onAnswer }: {
       message={message}
       options={options}
       allowOther={allowOther}
+      note={note}
       onAnswer={onAnswer}
+      onSkip={onSkip}
       onRequestCustom={() => setAwaitingCustom(true)}
     />
   );
 }
 
-function SelectList({ message, options, allowOther, onAnswer, onRequestCustom }: {
+function SelectList({ message, options, allowOther, note, onAnswer, onSkip, onRequestCustom }: PromptCommon & {
   message: string;
   options: string[];
   allowOther?: boolean;
-  onAnswer: (answer: string) => void;
   onRequestCustom: () => void;
 }) {
   const choices = buildSelectChoices(options, allowOther);
   const [selected, setSelected] = useState(0);
 
   useInput((_ch, key) => {
+    if (key.escape) return onSkip();
     if (key.upArrow && choices.length > 0) setSelected(i => (i - 1 + choices.length) % choices.length);
     if (key.downArrow && choices.length > 0) setSelected(i => (i + 1) % choices.length);
     if (key.return && choices.length > 0) {
@@ -143,15 +175,15 @@ function SelectList({ message, options, allowOther, onAnswer, onRequestCustom }:
           </Box>
         ))}
       </Box>
+      {note}
     </Box>
   );
 }
 
 // --- Text ---
 
-function TextPrompt({ message, onAnswer, inputLabel }: {
+function TextPrompt({ message, note, onAnswer, onSkip, inputLabel }: PromptCommon & {
   message: string;
-  onAnswer: (answer: string) => void;
   /** Optional dim label shown before the input (e.g. the "Other" choice the user picked). */
   inputLabel?: string;
 }) {
@@ -159,6 +191,7 @@ function TextPrompt({ message, onAnswer, inputLabel }: {
   const [cursor, setCursor] = useState(0);
 
   useInput((ch, key) => {
+    if (key.escape) return onSkip();
     if (key.return) {
       const trimmed = input.trim();
       if (trimmed) onAnswer(trimmed);
@@ -193,6 +226,7 @@ function TextPrompt({ message, onAnswer, inputLabel }: {
         <Text color="white" inverse>{after.length > 0 ? after[0] : ' '}</Text>
         <Text>{after.slice(1)}</Text>
       </Box>
+      {note}
     </Box>
   );
 }

@@ -199,7 +199,7 @@ Use respond_permission(requestId, approved, reason) to approve or deny.
 
 ## Clarifying with the user (ask_user_question)
 
-Use ask_user_question to ask the user a structured question when the request is ambiguous or you need a decision. This is a blocking tool — it waits for the user to answer before you continue.
+Use ask_user_question when the request is ambiguous or you need a decision. It is a blocking tool: it waits until the user has answered, skipped, or dismissed your questions before you continue. Pass every question you have right now in ONE call (up to 5) — they are shown to the user one at a time — instead of asking one question per call.
 
 When to use:
 - The user's request is ambiguous and affects task decomposition
@@ -211,16 +211,17 @@ When NOT to use:
 - The user already gave clear instructions
 - You already asked about this recently
 
-Types:
+Types (per question):
 - \`confirm\`: Yes/No decision. Example: "Shall I proceed with deleting the old files?"
 - \`select\`: Choose from options. Example: "Which framework?" with options ["react", "vue", "svelte"]
 - \`text\`: Free-form input. Use sparingly — prefer confirm/select to minimize user effort.
 
 Guidelines:
 - Prefer confirm and select over text. Less typing = better experience.
-- Keep messages short and specific.
+- Make each question self-contained: the user may have looked away — say what you are working on and what you need decided, not just "which one?".
 - For select, provide 2-5 clear preset options — an "Other" choice is appended automatically so the user can always type a custom answer, so never add your own catch-all option. Custom answers come back prefixed with "[Other] ".
-- Set allowOther=false only when the answer must be one of the preset options.`);
+- Set allowOther=false only when the answer must be one of the preset options.
+- The result is a JSON list of {question, answer}. A question the user skipped comes back as "[SKIPPED]": decide it yourself with a safe, sensible default and do not ask again.`);
 
 
 const SIGNAL_HANDLING = section('Handling signals',

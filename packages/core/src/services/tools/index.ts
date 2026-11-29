@@ -108,8 +108,8 @@ export interface ControllerToolDeps {
   getNotebook: () => string;
   /** Write to the controller's private notebook. */
   setNotebook: (content: string, mode: 'replace' | 'append') => void;
-  /** Ask the user a structured question and wait for the answer. */
-  inquire: (question: InquireQuestion) => Promise<string>;
+  /** Ask the user 1–5 structured questions; resolves with one answer per question (skipped ones are `[SKIPPED]`). */
+  inquire: (questions: InquireQuestion[]) => Promise<string[]>;
   /** Send a message to a running worker's inbox. */
   sendMessageToWorker: (workerId: string, message: string) => import('../task-execute-engine').WorkerMessageDelivery;
   /** Respond to a worker's permission request. Every status is terminal (issue #69). */
