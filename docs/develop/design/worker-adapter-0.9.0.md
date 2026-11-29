@@ -94,7 +94,7 @@ TaskExecuteEngine.createWorker           ← switch (config.type)，三个 case�
 | --- | --- | --- |
 | 1 | ACP 无法表达「带理由的拒绝」；agent 未提供 reject 选项时只能回 `cancelled`（终止整轮） | 接受 fail-closed；理由进审计与信号；「协议失配」日志可查（04 分册 §5） |
 | 2 | 中途消息只能回合边界交付（ACP v1 无回合内注入） | 接受，与 claude-code 同语义；不实现厂商 steering 扩展（「不做」第 3 条） |
-| 3 | `ask_controller` 在 ACP 下怎么给？ | 0.9.0 不提供（`inquiry:false` 恒占位）；0.9.1 候选：stdio MCP server 经 `session/new.mcpServers` 注入（未实测，约 2-3 人日） |
+| 3 | `ask_question` 在 ACP 下怎么给？ | 0.9.0 不提供（`inquiry:false` 恒占位）；0.9.1 候选：stdio MCP server 经 `session/new.mcpServers` 注入（未实测，约 2-3 人日） |
 | 4 | codebuddy 未登录时 `session/new` 无响应（实测），要不要做 `authenticate` 引导？ | 不引导，只给 `auth-required` 文案 + 文档说明「先在终端登录一次」（07 分册 §4）；登录方式（iOA/external/internal/selfhosted）是单独的交互设计题 |
 | 5 | `type` 改为必填枚举，配置键仍是 `workers.<id>.type`，要不要解耦 `id` + `type`？ | 保持 `workers.<id>.type`；解耦留给 1.0。存量 `type:'acp'` 旧写法在加载期报错并列出允许值（05 分册 §5） |
 | 6 | `permissionMode:'agent'`（不接权限）要不要提供？ | 提供但默认 `'client'`；`'agent'` 下收到请求 → `cancelled` + 审计，不静默放行（04 分册 §6） |

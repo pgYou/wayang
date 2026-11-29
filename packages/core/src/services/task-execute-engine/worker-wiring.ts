@@ -1,5 +1,5 @@
 // WorkerWiringEngine: wires Wayang tools, the permission middleware and the
-// ask_controller inquiry channel onto one worker run. Extends
+// ask_question inquiry channel onto one worker run. Extends
 // WorkerTrackingEngine.
 
 import type { TaskDetail } from '@wayang-ai/protocol';
@@ -11,7 +11,7 @@ import type { PermissionMiddlewareResult } from '../tools/permission-middleware'
 import type { ApprovalMemory } from '../permission/approval-memory';
 import { getWorkerMeta } from '../agents/worker-defaults';
 import { createWorkerTools } from '../tools/index';
-import { askControllerTool } from '../tools/ask-controller';
+import { askQuestionTool } from '../tools/ask-question';
 import { wrapWithPermissionMiddleware } from '../tools/permission-middleware';
 import {
   FILE_TOOL_NAMES,
@@ -36,7 +36,7 @@ const INQUIRY_TIMEOUT_MS = 300_000;
  * implements the surface (ClaudeCodeWorker, the ACP skeleton) gets wired the
  * same way, and the engine stays free of concrete worker imports. Workers
  * without a member are simply skipped. ACP workers DO expose one now: their
- * per-run MCP bridge serves `ask_controller` over a Unix socket, so the same
+ * per-run MCP bridge serves `ask_question` over a Unix socket, so the same
  * blocking-request channel as ClaudeCodeWorker reaches them (02 §6's old
  * `inquiry: false` placeholder is superseded by the MCP injection).
  */
@@ -98,7 +98,7 @@ export abstract class WorkerWiringEngine extends WorkerTrackingEngine {
       permission: this.permission,
     };
 
-    // Blocking-request registry for this worker run's ask_controller calls.
+    // Blocking-request registry for this worker run's ask_question calls.
     const inquiryRegistry = new BlockingRequestMap<WorkerInquiryResolution>();
     this.inquiryRegistries.set(workerId, inquiryRegistry);
     const askAndWait = async (question: string, context?: string): Promise<string> => {
@@ -162,11 +162,11 @@ export abstract class WorkerWiringEngine extends WorkerTrackingEngine {
             (worker as any).fail(error);
           },
         }),
-          ask_controller: askControllerTool({ ask: askAndWait }),
+          ask_question: askQuestionTool({ ask: askAndWait }),
         }
       : {};
 
-    // Third-party workers get ask_controller through their own channel when
+    // Third-party workers get ask_question through their own channel when
     // they expose one (ClaudeCodeWorker: in-process SDK MCP tool; ACP workers:
     // the per-run Wayang MCP bridge).
     const inquiryCapable = worker as InquiryCapableWorker;

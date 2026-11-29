@@ -22,7 +22,7 @@ export enum ESystemSubtype {
   Error = 'error',
   /** Third-party worker terminal result (success) — display/audit record only. */
   TaskResult = 'task_result',
-  /** ask_controller Q&A record (third-party workers) — audit only, never read back. */
+  /** ask_question Q&A record (third-party workers) — audit only, never read back. */
   Inquiry = 'inquiry',
   /** Controller turn aborted by the user (ESC) mid-stream — not a failure. */
   Interrupted = 'interrupted',

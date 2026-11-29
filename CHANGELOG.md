@@ -62,6 +62,22 @@
 - 平台配置模块：`WAYANG_DESKTOP_USER_DATA` 的覆盖经 `app.setPath` 落到 Electron 本身（Chromium 存储、单实例锁都在 userData 里），主进程启动时最先执行、先于单实例锁；env 覆盖值一律解析成绝对路径（server 经 argv 拿到的目录不依赖它自己的 cwd）。没设 env 时行为不变，装包应用不受影响
 - 测试：userData 覆盖落 Electron 层且先建目录、先于单实例锁执行、相对覆盖值解析成绝对路径；启动壳的目录注入、参数透传、退出码跟随、已有覆盖保留、找不到 electron-vite 时的提示，以及 dev 目录已 gitignore
 
+### desktop 交互：首启竞态、TurnNav 落点、Markdown 节奏
+
+- 首启进不了欢迎页（4e3febb 引入）：创建窗口后要先等登录 shell 的 PATH 探测（实测 2–2.5 秒）才注册 IPC，renderer 一加载就调 `getOnboardState`，此时没有 handler 就失败，而这是通往欢迎页的唯一入口——没配置的首启会停在聊天页、没有 server（已有配置时只是多两行 WARN）。改成 IPC 面先于窗口注册，只有 server 启动等 PATH；renderer 查完状态在 `main.log` 记一行 `onboard state checked`，启动落在哪一页从日志看得出
+- TurnNav 点击跳转：提问行锚点带 48px 的 `scroll-margin-top`，不再贴着 header、压进下沿的渐隐遮罩
+- assistant 正文的 Markdown 纵向节奏：段落之间 12px（原来 4px），表格 / 代码块 / 引用块上下 12px，标题行高与上下留白统一，列表项行高 22px；代码块的双层边框、卡片底部的多余空白、24px 行高，以及列表标记把每项撑高 4px 一并修掉。块级间距统一走 x-markdown 基础层的变量——主题里原来那一大段元素规则特异度压不过基础层，从来没生效
+
+### 提问：工具改名、一次多题、桌面回答面板
+
+- 模型看到的两个提问工具改名：controller 问用户 `inquire` → `ask_user_question`，worker 问 controller `ask_controller` → `ask_question`。工具定义文件随改名（`tools/ask-user-question.ts`、`tools/ask-question.ts`），controller / worker 提示词、第三方 worker 看到的 MCP 工具名、权限放行名单、审计记录里的文字同步；worker 提示词里补明「问的是 controller」（新名字本身不再带这层意思）
+- 不动的内部命名：`respond_inquiry`、`worker_inquiry` / `inquiry_timeout` 信号、RPC 方法、IPC 通道、`InquireQuestion` 类型、`askInquiry` / `resolveInquiry`——它们不影响模型看到的东西
+- `ask_user_question` 支持一次问多题：入参是 1–5 个问题的 `questions` 数组（相关问题合并成一次调用，不再一题一调），逐题显示，结果是问题与答案成对的 JSON 列表。用户可以跳过某一题，跳过的答案回 `[SKIPPED]`，提示词告诉 controller「用户跳过 = 自己按稳妥的默认决定，不要再问」，并要求每个问题自包含。重启后不再残留没人能答的提问（resolver 只在内存里，restore 时清掉；旧会话落盘的单题旧形状在终端和桌面都当作没有待答的提问）
+- 桌面端回答面板（原 InquiryCard 换成 AskPanel，占输入栏的位置、与输入栏同一套浮层）：选项竖排，select 末项固定是「其他（自行输入）」——协议里早就有 `buildSelectChoices` / `formatCustomAnswer`，桌面之前没用上，用户此前只能在预设选项里选；`default` 落实（指向的项灰底标出并获得焦点，Enter 即选；text 预填）；confirm 的「是 / 否」也竖排，回 `Yes` / `No`（原来是 `yes` / `no`，与终端版和 `default` 的约定不一致）；每题「跳过」、Esc 跳过当前题；右上角进度 n/m 与关闭，关闭 = 剩下的题全部跳过；问题文本按 Markdown 渲染；输入法组字时的 Enter 不提交
+- 时间线里的问与答：`ask_user_question` 不再是一条折叠的工具行（原来问题和回答都要点开才看得到），改成「问 → 答」卡，跳过的标「已跳过」，老会话里的 `inquire` 调用同样识别；worker 提问是问题全文可见的行（原来是一行截断的通用信号，`context` 看不到），`respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行并带上是哪个问题——对齐终端版早就有的三种行，靠 `#短号` 对应
+- 终端版最小适配：逐题弹现有的提示组件，底下加一行「问题 n/m · Esc 跳过」（单题只显示跳过提示），Esc 跳过当前题
+- 文档：根 AGENTS.md 的 controller 工具清单、ACP 设计分册 02 / 03、worker-adapter、desktop 设计文档同步
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

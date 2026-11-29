@@ -30,7 +30,9 @@ function CodeBlock({ block, lang, children, className }: ComponentProps) {
   };
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border bg-grey-2">
+    // 与外界的间距来自 x-markdown 包在外面的那层 <pre>（主题的 --margin-pre），
+    // 组件自己不再带上下的外边距；样式钩子在 x-markdown-tiny.scss。
+    <div className="wayang-code-block overflow-hidden rounded-lg border border-border bg-grey-2">
       <div className="flex items-center justify-between border-b border-border px-3 py-1 text-xs text-muted-foreground">
         <span className="font-mono">{lang || 'text'}</span>
         <Button

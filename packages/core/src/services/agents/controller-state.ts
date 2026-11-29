@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { ConversationEntry, ConversationIndex, InquireQuestion, SystemEntry, TurnView } from '@wayang-ai/protocol';
+import type { ConversationEntry, ConversationIndex, InquireQuestion, PendingInquiry, SystemEntry, TurnView } from '@wayang-ai/protocol';
 import { isCompactMarker } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
 import { BaseWayangState } from '../../infra/state/base-state';
@@ -16,8 +16,8 @@ interface ControllerRuntimeState {
   session: { id: string; startedAt: number };
   /** Controller's private scratchpad — persists across context compaction. */
   notebook: string;
-  /** Active inquiry from controller to user — null when no inquiry pending. */
-  pendingInquiry: InquireQuestion | null;
+  /** Pending ask_user_question call (all its questions + the one on screen) — null when none. */
+  pendingInquiry: PendingInquiry | null;
 }
 
 interface DynamicState {
@@ -54,8 +54,9 @@ export class ControllerAgentState extends BaseWayangState {
   private readonly logger: Logger;
   /** In-memory turn index — built in restore(), fed incrementally on append. */
   private convIndex: ConversationIndexBuilder | null = null;
-  /** In-memory resolve function for the current inquiry — never persisted. */
-  private inquiryResolver: ((answer: string) => void) | null = null;
+  /** In-memory resolver of the pending ask_user_question call, plus the answers gathered so far — never persisted. */
+  private inquiryResolver: ((answers: string[]) => void) | null = null;
+  private inquiryAnswers: string[] = [];
 
   constructor(ctx: SystemContext) {
     const jsonFile = new JSONFileHelper(join(ctx.sessionDir, 'runtime-state.json'));
@@ -123,6 +124,11 @@ export class ControllerAgentState extends BaseWayangState {
     if (runtimeState) {
       this.data.runtimeState = runtimeState;
     }
+    // A pending inquiry never survives a restart: the resolver that would
+    // settle the tool call lived only in memory, so what is on disk is a
+    // question nothing can answer any more (and possibly in the old
+    // single-question shape). Drop it rather than show a dead prompt.
+    this.data.runtimeState.pendingInquiry = null;
 
     // Restore conversation from JSONL
     const allEntries = this.jsonlFile.read() as ConversationEntry[];
@@ -173,20 +179,37 @@ export class ControllerAgentState extends BaseWayangState {
     this.convIndex = new ConversationIndexBuilder(allEntries);
   }
 
-  /** Set a pending inquiry and return a Promise that resolves when the user answers. */
-  askInquiry(question: InquireQuestion): Promise<string> {
-    return new Promise<string>((resolve) => {
+  /**
+   * Park an ask_user_question call and return a Promise that settles with one
+   * answer per question once the user has answered or skipped all of them.
+   * The questions are shown one at a time: `runtimeState.pendingInquiry`
+   * carries the whole list plus the index of the one on screen.
+   */
+  askInquiry(questions: InquireQuestion[]): Promise<string[]> {
+    return new Promise<string[]>((resolve) => {
       this.inquiryResolver = resolve;
-      this.set('runtimeState.pendingInquiry', question);
+      this.inquiryAnswers = [];
+      this.set('runtimeState.pendingInquiry', { questions, index: 0 });
     });
   }
 
-  /** Resolve the pending inquiry with the user's answer. */
+  /**
+   * Record the user's answer for the question on screen and move to the next
+   * one; the call settles when that was the last. Answers arrive one at a
+   * time through the same RPC whether typed, picked, or `[SKIPPED]`.
+   */
   resolveInquiry(answer: string): void {
-    if (this.inquiryResolver) {
-      this.inquiryResolver(answer);
-      this.inquiryResolver = null;
+    const pending = this.data.runtimeState.pendingInquiry;
+    if (!pending || this.inquiryResolver === null) return;
+    this.inquiryAnswers.push(answer);
+    const next = pending.index + 1;
+    if (next < pending.questions.length) {
+      this.set('runtimeState.pendingInquiry', { questions: pending.questions, index: next });
+      return;
     }
+    const settle = this.inquiryResolver;
+    this.inquiryResolver = null;
     this.set('runtimeState.pendingInquiry', null);
+    settle(this.inquiryAnswers);
   }
 }

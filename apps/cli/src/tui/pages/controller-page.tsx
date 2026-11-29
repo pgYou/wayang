@@ -10,7 +10,8 @@ import { useSupervisor } from '@/tui/providers/supervisor-provider';
 import { useWayangState } from '@/tui/hooks/use-wayang-state';
 import { useSlashCommands } from '@/tui/hooks/use-slash-commands';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
-import type { ControllerSignal, TaskDetail, InquireQuestion } from '@wayang-ai/protocol';
+import { INQUIRE_SKIPPED_ANSWER } from '@wayang-ai/protocol';
+import type { ControllerSignal, TaskDetail, PendingInquiry } from '@wayang-ai/protocol';
 import type { ActiveWorkerInfo } from '@wayang-ai/protocol';
 import type { DisplayItem } from '@/tui/types/display-item';
 import type { Overlay } from '@/tui/types/overlay';
@@ -63,7 +64,7 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
   );
 
   // Pending inquiry from controller
-  const pendingInquiry = useWayangState<InquireQuestion | null>(
+  const pendingInquiry = useWayangState<PendingInquiry | null>(
     supervisor.controllerAgent, 'runtimeState.pendingInquiry',
   );
 
@@ -170,7 +171,13 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
       </Box>
       {overlay && <OverlayPanel overlay={overlay} />}
       {pendingInquiry ? (
-        <InquiryPrompt inquiry={pendingInquiry} onAnswer={(answer) => supervisor.resolveInquiry(answer)} />
+        // One call can carry several questions; the prompt shows them one at
+        // a time. Esc skips the one on screen — it comes back as [SKIPPED].
+        <InquiryPrompt
+          pending={pendingInquiry}
+          onAnswer={(answer) => supervisor.resolveInquiry(answer)}
+          onSkip={() => supervisor.resolveInquiry(INQUIRE_SKIPPED_ANSWER)}
+        />
       ) : (
         <InputArea onSubmit={handleSubmit} onExit={onExit} onEscape={handleEscape} busy={busy} width={terminalCols} />
       )}

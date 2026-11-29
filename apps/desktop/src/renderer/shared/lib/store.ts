@@ -18,12 +18,13 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import { isPendingInquiry } from '@wayang-ai/protocol';
 import type {
   ActiveWorkerInfo,
   ContextUsage,
   ConversationEntry,
   ControllerSignal,
-  InquireQuestion,
+  PendingInquiry,
   TaskDetail,
 } from '@wayang-ai/protocol';
 import { SLICE, sliceKey, type ConnectionStatus, type StateUpdate } from '@/shared/ipc-contract';
@@ -222,8 +223,9 @@ export function useBusy(): boolean {
   return useSliceValue<boolean>(SLICE.busy) ?? false;
 }
 
-export function usePendingInquiry(): InquireQuestion | null {
-  return useSliceValue<InquireQuestion | null>(SLICE.pendingInquiry) ?? null;
+export function usePendingInquiry(): PendingInquiry | null {
+  const value: unknown = useSliceValue<unknown>(SLICE.pendingInquiry);
+  return isPendingInquiry(value) ? value : null;
 }
 
 export function useContextUsage(): ContextUsage | null {
@@ -261,8 +263,15 @@ export const selectSignals = (s: SliceStore): ControllerSignal[] =>
 export const selectBusy = (s: SliceStore): boolean =>
   (s[SLICE.busy] as boolean | undefined) ?? false;
 
-export const selectPendingInquiry = (s: SliceStore): InquireQuestion | null =>
-  (s[SLICE.pendingInquiry] as InquireQuestion | null | undefined) ?? null;
+/**
+ * The pending ask_user_question call. Runtime state is persisted, so a session
+ * written before questions became a list can still carry the old
+ * single-question shape — that is not a pending inquiry (isPendingInquiry).
+ */
+export const selectPendingInquiry = (s: SliceStore): PendingInquiry | null => {
+  const value: unknown = s[SLICE.pendingInquiry];
+  return isPendingInquiry(value) ? value : null;
+};
 
 export const selectContextUsage = (s: SliceStore): ContextUsage | null =>
   (s[SLICE.contextUsage] as ContextUsage | null | undefined) ?? null;

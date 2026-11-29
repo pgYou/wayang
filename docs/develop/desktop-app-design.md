@@ -63,7 +63,11 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 **目标态契约（域二落地）**：`src/shared/ipc-contract.ts` 作为通道名 / 入参 / 返回 / 推送负载的唯一契约源；main 侧 `ipc/router.ts` 泛型 `typedHandle`（Sender 校验 + 入参校验 + `{ok, data, error}` 信封）；preload 侧 `typedInvoke`（统一超时保护 + 解包信封，导出 `WayangBridge` 类型，`global.d.ts` 零重复声明）；renderer 侧 `lib/wayang-api.ts` 薄封装，组件禁止直访 `window.wayang`。新增通道（设置页、分页、日志桥、会话切换三通道）一律先入契约再实现。
 
-权限流走 controller inquire 通道：controller 发起 inquire → renderer 渲染 InquiryCard → 用户应答经 `answerInquiry` 回流。本次不新增权限 UI 面；worker 级权限卡片为后续按需工作，`respondPermission` 保持声明不接线。
+权限流走 controller 问用户的通道（`ask_user_question`）：controller 发起 `ask_user_question` → renderer 渲染提问面板 → 用户应答经 `answerInquiry` 回流。本次不新增权限 UI 面；worker 级权限卡片为后续按需工作，`respondPermission` 保持声明不接线。
+
+**ask_user_question 的回答面板**（`pages/chat/parts/ask-panel.tsx`，占输入栏的位置、与输入栏同一套浮层容器与宽度，不受滚动影响）：一次调用的 1–5 道题逐题显示；选项竖排、一整行一个，select 的末项固定是「其他（自行输入）」（点开原地换成输入框，答案带 `[Other] ` 前缀）；`default` 指向的项用灰底标出并获得焦点（Enter 即选）；每题可「跳过」、Esc 跳过当前题，跳过的题回 `[SKIPPED]`；右上角是进度 n/m 与关闭（关闭 = 剩下的题全部跳过）；问题文本按 Markdown 渲染；输入态 Enter 提交 / Shift+Enter 换行。回答一题一送，都走同一个 `answerInquiry`。
+
+时间线里问与答不画成折叠的工具行（`rows/ask-records.tsx`）：`ask_user_question` 是一张「问 → 答」卡（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）；worker 提问是问题全文可见的行（`context` 可展开），controller 的 `respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行——三者在时间线上各占原位，靠 `#短号`（inquiryId 末四位）对应。
 
 ### 2.3 与 core / protocol 的接缝
 
@@ -138,6 +142,8 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 原生菜单维持 Electron 默认（Edit 剪贴板项即默认可用），不单设菜单管理组件；工作区选择归设置页表单（`dialog.showOpenDialog`，域三）。
 
+- **启动顺序**：`Application.start()` 先注册 IPC 面（`SessionService.registerIpc()`，幂等、可先于 `start()`），再创建窗口；只有 server 启动（`session.start()`）排在登录 shell 的 PATH 探测之后（`shell-env`，最长 2.5 秒）。renderer 一加载就调 `getOnboardState` 决定落欢迎页还是主界面，handler 若晚于窗口注册就会被抢跑——没配置的首启会因此停在主界面、进不了欢迎页。renderer 查完状态会在 `main.log` 记一行 `onboard state checked`；
+
 - **ServerProcessHost 状态机**：starting → ready → degraded → restarting → fatal，指数退避自愈。域一先落地一次性重试的 resume 语义（a1 缺口修复），域二将其收编升级为完整状态机：
   - utility 意外退出（exit 时非 stopping）→ `restarting`（renderer 侧呈现 reconnecting）→ 指数退避后以 `resume:<sessionId>` 重新 fork → 重建 rpc / store / 重订阅 + `GET_SNAPSHOT` 重拉经既有 `wayang:state` 通道重放 → 重注册 IPC 转发；连续失败达上限落 `fatal`（附 stderr tail 诊断）；
   - `ready` 前崩溃或 sessionId 未知直接 `fatal`，不盲目重试；
@@ -169,7 +175,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 - **MessagePort transport 双端接通**：`messagePortToStreams` + main 侧 `asMessagePort` 修补事件形状，RPC 回环测试钉住；
 - **GUI PATH 修复**：`fixGuiPath` 前置 brew / local bin，worker bash 工具在 GUI 环境可用；
 - **配置对象交接**：main 装载 + `validateConfig`、`WAYANG_CONFIG_OBJECT` env 交接、utility 手动运行回退 `--config`、缺配置走 crashed UX；
-- **单页主题 UI**：header + 会话通铺 + 悬浮输入 + inquiry 卡 + 状态条；10 状态 slice、7 invoke、2 订阅；
+- **单页主题 UI**：header + 会话通铺 + 悬浮输入 + 提问面板 + 状态条；10 状态 slice、7 invoke、2 订阅；
 - **日志**：`main.log` 落 `app.getPath('logs')`，server stdio 行拆分入库。
 
 ### 3.2 缺口与归组（按本次口径；状态按域四收口时点校准，全部已落地）

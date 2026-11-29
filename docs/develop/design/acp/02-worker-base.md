@@ -24,7 +24,7 @@ TaskExecuteEngine.createWorker           ← switch (config.type)（task-execute
 | provider 薄类 | `codebuddy-acp-worker.ts` / `opencode-acp-worker.ts` | 只覆写五钩子（§2）+ 本 provider 的事件后处理 | 不复制 `run()` 骨架；不跨 provider 复用私有逻辑 |
 
 - **不引入与 `IWorkerInstance` 平行的 worker 抽象**：引擎只认 `IWorkerInstance`（abortAll / cancel / message delivery 全部按接口调用），两个 ACP 类只是同一接口的两个实现。
-- **不重写 `ClaudeCodeWorker`**：claude-code 走 SDK 通道，具备 ACP v1 表达不了的能力（拒绝可带理由、in-process SDK MCP 的 `ask_controller`、prompt iterable 句柄），改写等于净损失。它继续是 `switch` 的一个 case，不继承 `BaseAcpWorker`、不碰协议层。
+- **不重写 `ClaudeCodeWorker`**：claude-code 走 SDK 通道，具备 ACP v1 表达不了的能力（拒绝可带理由、in-process SDK MCP 的 `ask_question`、prompt iterable 句柄），改写等于净损失。它继续是 `switch` 的一个 case，不继承 `BaseAcpWorker`、不碰协议层。
 - **分发保持 `switch`，按配置里必填的 `type` 落到具体类**（`claude-code` / `codebuddy-acp` / `opencode-acp`，见 05 分册）：实现类型的集合是封闭的、编译期已知，注册表只会把「漏注册」从编译期错误挪成运行期错误。构造签名统一 `(config, sessionDir, workspaceDir, ctx, skills)`，与 `ClaudeCodeWorker` 一致。
 
 ## 2. 五钩子（v3 形状）
@@ -76,7 +76,7 @@ export abstract class BaseAcpWorker implements IWorkerInstance {
 - `AcpSession`（含 `AcpLaunchSpec` / `capabilities()` / `cancel(reason)`）**拆并**为冻结页的 `AcpClient` + `AcpTransport` + `AcpLaunchConfig`：骨架组合持有 `AcpClient`，不再有 `AcpSession` 这个类型。
 - `AcpLaunch.preflight` 字段取消：预检是 worker 层行为，放在 `buildLaunch` 之前的骨架步骤里（§3 步骤 1）；协议层 spawn 的 ENOENT/EACCES/ENOEXEC 同样折成 `cli-missing`（冻结页 §2.2），双保险。
 - `AcpFailure` / `AcpFailureKind` **作废**，统一为 `AcpError` / `AcpErrorCode`（七值，冻结页 §2.5）；`normalizeError` 的产出就是 `AcpError`，`isReady` 的归因只剩 `auth-required` 一种，v2 枚举里范围外的值（`adapter-missing` / `exited` / `turn-timeout`）不再存在（进程退出走 `transport-closed`，回合超时走取消路径收口为 `cancelled`，冻结页 §4 注）。
-- `AcpCapabilities` 的 `authRequired` / `inquiry` 字段收窄：`inquiry: false` 恒占位（0.9.0 不提供 `ask_controller`，主文档风险表）；登录态不再是能力位，而是 `auth-required` 归因（`AcpCapabilities` 形状以冻结页 §2.3 为准）。
+- `AcpCapabilities` 的 `authRequired` / `inquiry` 字段收窄：`inquiry: false` 恒占位（0.9.0 不提供 `ask_question`，主文档风险表）；登录态不再是能力位，而是 `auth-required` 归因（`AcpCapabilities` 形状以冻结页 §2.3 为准）。
 
 ## 3. `run()` 骨架（生命周期，固定顺序）
 

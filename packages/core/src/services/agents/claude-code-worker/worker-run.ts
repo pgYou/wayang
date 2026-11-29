@@ -1,5 +1,5 @@
 // ClaudeWorkerRun: the SDK query() run loop — per-run reset, prompt
-// iterable (controller-message boundary delivery), the ask_controller MCP
+// iterable (controller-message boundary delivery), the ask_question MCP
 // tool, abort. Extends ClaudeWorkerStream.
 
 import type { SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-ai/claude-agent-sdk';
@@ -92,7 +92,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
         cwd: this.workspaceDir,
         permissionMode: (wirePermissions ? 'default' : 'bypassPermissions') as 'default' | 'bypassPermissions',
         abortController: this.abortController,
-        // SDK MCP calls (ask_controller blocks up to 5 min waiting for the
+        // SDK MCP calls (ask_question blocks up to 5 min waiting for the
         // controller) far exceed the default 60s stream-close timeout — raise
         // it (see sdk.d.ts createSdkMcpServer note). NOTE: the SDK REPLACES
         // the child env with this object (`{...options.env ?? process.env}`
@@ -311,13 +311,13 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
   }
 
   /**
-   * ask_controller as an in-process SDK MCP tool: visible in Claude Code's
+   * ask_question as an in-process SDK MCP tool: visible in Claude Code's
    * real tool catalog (no prompt-convention virtual tools); the handler runs
    * host-side and blocks on the engine's blocking-request registry.
    */
   private buildAskControllerMcpTool(): SdkMcpToolDefinition {
     return {
-      name: 'ask_controller',
+      name: 'ask_question',
       description:
         'Ask the controller a question and WAIT for the answer. Use ONLY when blocked: ' +
         'execution cannot continue as instructed, or continuing would risk significant wasted work. ' +
@@ -339,7 +339,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     };
   }
 
-  /** Write one ask_controller Q&A into the worker conversation (audit only). */
+  /** Write one ask_question Q&A into the worker conversation (audit only). */
   private recordInquiryAudit(question: string, answer: string): void {
     const ts = nowISO();
     this.state.append('conversation', applyTurnEnvelope({
@@ -349,7 +349,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       sessionId: this.ctx.sessionId,
       timestamp: ts,
       subtype: ESystemSubtype.Inquiry,
-      content: `ask_controller: ${question}\ncontroller: ${answer}`,
+      content: `ask_question: ${question}\ncontroller: ${answer}`,
       startedAt: ts,
       endedAt: ts,
     } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, this._currentTurnEnv ?? undefined));

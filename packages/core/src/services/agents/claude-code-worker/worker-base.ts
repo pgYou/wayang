@@ -67,7 +67,7 @@ export class ClaudeWorkerBase {
    */
   protected _pendingToolSteps: AssistantEntry[] = [];
 
-  // --- ask_controller via in-process SDK MCP server ---
+  // --- ask_question via in-process SDK MCP server ---
   protected _askController: ((question: string, context?: string) => Promise<string>) | null = null;
 
   // --- Permission control via canUseTool ---
@@ -288,7 +288,7 @@ export class ClaudeWorkerBase {
   }
 
   /**
-   * Provide the engine-backed ask_controller implementation. Once set, the
+   * Provide the engine-backed ask_question implementation. Once set, the
    * worker exposes it to Claude Code as an in-process SDK MCP tool.
    */
   setInquirySupport(ask: (question: string, context?: string) => Promise<string>): void {

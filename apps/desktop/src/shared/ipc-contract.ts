@@ -17,6 +17,7 @@ import type {
   ControllerSignal,
   ConversationEntry,
   InquireQuestion,
+  PendingInquiry,
   TaskDetail,
   WayangConfig,
 } from '@wayang-ai/protocol';
@@ -400,6 +401,7 @@ export type {
   ControllerSignal,
   ConversationEntry,
   InquireQuestion,
+  PendingInquiry,
   TaskDetail,
   WayangConfig,
 };

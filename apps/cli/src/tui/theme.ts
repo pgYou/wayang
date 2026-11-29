@@ -100,7 +100,7 @@ export const theme = {
     okColor: baseToken.color.success,
     failColor: baseToken.color.error,
   },
-  /** Worker inquiries: ask_controller question / response rows. */
+  /** Worker inquiries: ask_question question / response rows. */
   inquiry: {
     questionPrefix: '?', // ? worker asks the controller
     answeredPrefix: '✔', // ✔ controller answered

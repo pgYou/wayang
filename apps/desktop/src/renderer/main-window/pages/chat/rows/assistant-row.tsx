@@ -5,53 +5,26 @@ import {
   Loader2Icon,
   XCircleIcon,
 } from 'lucide-react';
-import type { DisplayItem, DisplaySection } from '@/renderer/shared/lib/display';
+import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { formatMessageTime } from '@/renderer/shared/lib/chat-metrics';
 import { Badge } from '@/renderer/shared/components/ui/badge';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { Thinking } from '@/renderer/shared/components/ui/thinking';
 import { cn } from '@/renderer/shared/lib/cn';
 import { MarkdownContent } from '../markdown/markdown-content';
+import type { PairedTool } from './paired-tool';
+import { pairToolSections } from './paired-tool';
+import {
+  AskRecordItem,
+  WorkerAnswerItem,
+  isAskUserTool,
+  isWorkerAnswerTool,
+  parseAskRecord,
+  parseWorkerAnswer,
+  type WorkerInquiryRef,
+} from './ask-records';
 
-interface PairedTool {
-  id: string;
-  toolName: string;
-  callArgs?: string;
-  resultText?: string;
-  isError?: boolean;
-  status: 'loading' | 'completed' | 'error';
-}
-
-function pairToolSections(sections: DisplaySection[]): PairedTool[] {
-  const map = new Map<string, PairedTool>();
-  for (const s of sections) {
-    if (s.kind === 'tool_call') {
-      map.set(s.id, {
-        id: s.id,
-        toolName: s.toolName ?? 'tool',
-        callArgs: s.text,
-        status: 'loading',
-      });
-    } else if (s.kind === 'tool_result') {
-      const existing = map.get(s.id);
-      const status = s.isError ? 'error' : 'completed';
-      if (existing) {
-        existing.resultText = s.text;
-        existing.isError = s.isError;
-        existing.status = status;
-      } else {
-        map.set(s.id, {
-          id: s.id,
-          toolName: s.toolName ?? 'tool',
-          resultText: s.text,
-          isError: s.isError,
-          status,
-        });
-      }
-    }
-  }
-  return [...map.values()];
-}
+export type { PairedTool } from './paired-tool';
 
 function summarizeArgs(raw?: string): string {
   if (!raw) return '';
@@ -133,6 +106,7 @@ export const AssistantRow = memo(function AssistantRow({
   streaming = false,
   showActions = false,
   pinnedActions = false,
+  inquiryLookups,
 }: {
   item: DisplayItem;
   streaming?: boolean;
@@ -140,6 +114,8 @@ export const AssistantRow = memo(function AssistantRow({
   showActions?: boolean;
   /** 拼接序列的最后一条 assistant：操作栏常驻展示（不需 hover）。 */
   pinnedActions?: boolean;
+  /** worker 提问按 inquiryId 的索引（ChatArea 从信号行建）：respond_inquiry 行据此标出答给谁、问了什么。 */
+  inquiryLookups?: ReadonlyMap<string, WorkerInquiryRef>;
 }) {
   const sections = item.sections ?? [];
   const content = sections.find((s) => s.kind === 'content');
@@ -162,9 +138,18 @@ export const AssistantRow = memo(function AssistantRow({
 
       {pairedTools.length > 0 && (
         <div className="mb-2 flex flex-col gap-1">
-          {pairedTools.map((tool) => (
-            <ToolCallItem key={tool.id} tool={tool} />
-          ))}
+          {pairedTools.map((tool) => {
+            // 问与答不画成折叠的工具行：controller 问用户是问答卡，回答 worker 是「已答复」行
+            // （入参不是问题的形状时退回通用工具行）。
+            if (isAskUserTool(tool.toolName) && parseAskRecord(tool.callArgs, tool.resultText)) {
+              return <AskRecordItem key={tool.id} tool={tool} />;
+            }
+            if (isWorkerAnswerTool(tool.toolName)) {
+              const { inquiryId } = parseWorkerAnswer(tool.callArgs);
+              return <WorkerAnswerItem key={tool.id} tool={tool} inquiry={inquiryId ? inquiryLookups?.get(inquiryId) : undefined} />;
+            }
+            return <ToolCallItem key={tool.id} tool={tool} />;
+          })}
         </div>
       )}
 

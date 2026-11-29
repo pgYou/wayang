@@ -127,7 +127,7 @@ describe('ACP MCP bridge entry (stdio NDJSON)', () => {
     expect(typeof frames[0].result.protocolVersion).toBe('string');
     expect(frames[0].result.serverInfo).toEqual({ name: 'wayang', version: cliVersion });
     expect(frames[0].result.capabilities.tools).toEqual({});
-    expect(frames[1].result.tools.map((t: { name: string }) => t.name)).toEqual(['update_progress', 'ask_controller']);
+    expect(frames[1].result.tools.map((t: { name: string }) => t.name)).toEqual(['update_progress', 'ask_question']);
     expect(Object.keys(frames[1].result.tools[0].inputSchema.properties)).toEqual(['message']);
     expect(frames[1].result.tools[0].inputSchema.properties.message.maxLength).toBe(MAX_PROGRESS_CHARS);
     for (const line of bridge.frames()) expect(JSON.stringify(line)).not.toContain('[wayang-mcp-bridge]');
@@ -214,7 +214,7 @@ describe('ACP MCP bridge entry (stdio NDJSON)', () => {
       WAYANG_MCP_WORKER_ID: 'aw-1',
     });
     // Sent BEFORE the socket connects: the bridge buffers it until hello.
-    bridge.write(`${JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'ask_controller', arguments: { question: 'q?' } } })}\n`);
+    bridge.write(`${JSON.stringify({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'ask_question', arguments: { question: 'q?' } } })}\n`);
     const frames = await bridge.waitForFrames(1);
     expect(hellos).toHaveLength(1);
     expect(hellos[0].method).toBe('hello');

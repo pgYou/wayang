@@ -82,14 +82,19 @@ export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus } from './worker'
 
 export type { WayangLanguageModel as WayangModel } from './agent';
 
-export type { InquireQuestion } from './inquiry';
+export type { InquireQuestion, PendingInquiry, InquireAnswer } from './inquiry';
 export {
   INQUIRE_OTHER_OPTION,
   INQUIRE_CUSTOM_ANSWER_PREFIX,
+  INQUIRE_SKIPPED_ANSWER,
+  INQUIRE_MAX_QUESTIONS,
   buildSelectChoices,
   isOtherChoice,
   formatCustomAnswer,
   isCustomAnswer,
+  isPendingInquiry,
+  formatInquireAnswers,
+  parseInquireAnswers,
 } from './inquiry';
 
 export type { ContextUsage, ContextBreakdown, ContextLastUsage } from './context-usage';

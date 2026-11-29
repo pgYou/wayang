@@ -207,6 +207,14 @@ export class Application {
     windows.onFullScreenChange(() => sendWindowState());
     windows.onDidFinishLoad(() => sendWindowState());
 
+    // IPC before the first window. The renderer's first call is
+    // `getOnboardState` (it decides between the welcome page and the main UI)
+    // and it fires as soon as the page loads — during the PATH wait below,
+    // which can take seconds. A missing handler there reads as "state channel
+    // failed" and the welcome page is never shown. Only the server boot waits
+    // for the PATH (session.start below); the surface itself must be up first.
+    session.registerIpc();
+
     windows.create();
 
     // Install the resolved PATH before the server (and anything it spawns)

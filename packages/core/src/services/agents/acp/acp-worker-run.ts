@@ -437,7 +437,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
     return { turn: this._turnSeq, chars: this._turnTextChars };
   }
 
-  /** ask_controller: same blocking engine channel as ClaudeCodeWorker, with an audit entry. */
+  /** ask_question: same blocking engine channel as ClaudeCodeWorker, with an audit entry. */
   private async mcpAsk(question: string, context?: string): Promise<string> {
     const ask = this._askController;
     if (!ask || !this._mcpHost?.mcpAvailable) {
@@ -464,7 +464,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       sessionId: this.ctx.sessionId,
       timestamp: ts,
       subtype: ESystemSubtype.Inquiry,
-      content: `ask_controller: ${question}\ncontroller: ${answer}`,
+      content: `ask_question: ${question}\ncontroller: ${answer}`,
       startedAt: ts,
       endedAt: ts,
     } as ConversationEntry, this._currentTurnEnv ?? undefined));

@@ -126,7 +126,7 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
   }
 
   /**
-   * Answer a worker's pending ask_controller call.
+   * Answer a worker's pending ask_question call.
    * - 'answered': the blocked worker received the answer and resumes.
    * - 'not_found': the inquiry already settled (timed out) on a live worker.
    * - 'worker_gone': no registry has it — aborted/cancelled (tombstoned) or

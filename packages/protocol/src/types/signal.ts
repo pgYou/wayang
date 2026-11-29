@@ -184,7 +184,7 @@ export interface PermissionRequestSignalPayload {
   access?: 'read' | 'write' | 'unknown';
 }
 
-/** Worker asking the controller a blocking question mid-task (ask_controller). */
+/** Worker asking the controller a blocking question mid-task (ask_question). */
 export interface WorkerInquirySignalPayload {
   /** Unique ID for matching question → response. */
   inquiryId: string;

@@ -25,7 +25,7 @@ export const PROGRESS_FALLBACK_MS = 60_000;
 export const MCP_PROGRESS_TIMEOUT_MS = 5_000;
 export const MCP_ASK_TIMEOUT_MS = 310_000;
 
-export type McpToolName = 'update_progress' | 'ask_controller';
+export type McpToolName = 'update_progress' | 'ask_question';
 
 export interface McpToolDescriptor {
   name: McpToolName;
@@ -40,7 +40,7 @@ export interface McpToolDescriptor {
 
 /**
  * JSON Schemas mirror the puppet tools (`tools/update-progress.ts`,
- * `tools/ask-controller.ts`): same limits, same required fields.
+ * `tools/ask-question.ts`): same limits, same required fields.
  */
 export const MCP_TOOLS: McpToolDescriptor[] = [
   {
@@ -59,7 +59,7 @@ export const MCP_TOOLS: McpToolDescriptor[] = [
     },
   },
   {
-    name: 'ask_controller',
+    name: 'ask_question',
     description:
       'Ask the controller a question and WAIT for the answer. Use ONLY when blocked: ' +
       'execution cannot continue as instructed (contradiction, missing resource, unexpected state), ' +

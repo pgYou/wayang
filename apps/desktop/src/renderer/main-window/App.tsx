@@ -23,13 +23,20 @@ export function App() {
     void wayang
       .getOnboardState()
       .then((state) => {
+        // main.log 据此看得出这次启动落在哪一页（主界面那条路径对应
+        // 「renderer store hydrated」）。
+        void wayang
+          .rendererLog({ level: 'info', message: `onboard state checked: onboarded=${state.onboarded === true}` })
+          .catch(() => undefined);
         // 磁盘上有「结构合法但必要核心不完整」的配置时一并带过去，欢迎页
         // 据此提供「修改现有配置」。
         if (!state.onboarded) router.replace('/onboard', { problem: state.problem, config: state.config, hasCliConfig: state.hasCliConfig === true });
       })
       .catch((err: unknown) => {
-        // The state channel itself failed (not the envelope): the main UI's
-        // own boot retries and surfaces the real status.
+        // The state channel itself failed (not the envelope). Should not
+        // happen — the IPC surface goes up before the first window exists
+        // (Application.start) — but if it does, the main UI's own boot
+        // retries and surfaces the real status.
         void wayang.rendererLog({
           level: 'warn',
           message: `onboard state check failed: ${err instanceof Error ? err.message : String(err)}`,

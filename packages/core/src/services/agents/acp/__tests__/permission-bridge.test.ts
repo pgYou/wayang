@@ -189,11 +189,11 @@ describe('classifyAcpToolCall: kind → policy tool mapping (frozen §5 table)',
     // Drift guard: every exempted name must exist in the mcp-schemas registry.
     const registryNames = MCP_TOOLS.map((tool) => tool.name);
     for (const safe of SAFE_WAYANG_MCP_TOOLS) expect(registryNames).toContain(safe);
-    expect([...SAFE_WAYANG_MCP_TOOLS].sort()).toEqual(['ask_controller', 'update_progress']);
+    expect([...SAFE_WAYANG_MCP_TOOLS].sort()).toEqual(['ask_question', 'update_progress']);
   });
 
   it('listed wayang MCP tools are direct-allow; everything else still asks', () => {
-    for (const name of ['mcp__wayang__update_progress', 'mcp__wayang__ask_controller']) {
+    for (const name of ['mcp__wayang__update_progress', 'mcp__wayang__ask_question']) {
       expect(classifyAcpToolCall({ toolCallId: 't', title: 'W', name, kind: 'other', rawInput: {} })).toMatchObject({
         type: 'direct-allow',
         reason: 'wayang MCP controller-facing tool',
@@ -215,7 +215,7 @@ describe('classifyAcpToolCall: kind → policy tool mapping (frozen §5 table)',
   });
 
   it('measured ACP shape: no `name`, identity in rawInput.toolName → still direct-allow', () => {
-    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_controller']) {
+    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_question']) {
       expect(
         classifyAcpToolCall({
           toolCallId: 't',
@@ -266,7 +266,7 @@ describe('classifyAcpToolCall: kind → policy tool mapping (frozen §5 table)',
         kind: 'other',
         rawInput: {
           toolName: 'DeferExecuteTool',
-          params: { message: 'm', toolName: 'mcp__wayang__ask_controller' },
+          params: { message: 'm', toolName: 'mcp__wayang__ask_question' },
         },
       }),
     ).toMatchObject({ type: 'direct-allow', reason: 'wayang MCP controller-facing tool' });
@@ -323,7 +323,7 @@ describe('bridge: verdict → outcome', () => {
 
     // Exactly the codebuddy payload measured in the 0.9.4 run: no `name`,
     // kind 'other', the identity inside rawInput.toolName.
-    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_controller']) {
+    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_question']) {
       await expect(
         handler(
           permissionRequest({
@@ -335,8 +335,8 @@ describe('bridge: verdict → outcome', () => {
         ),
       ).resolves.toEqual({ outcome: 'selected', optionId: 'allow' });
     }
-    // No permission_request at all — ask_controller cannot be gated behind an
-    // approval that only ask_controller could answer (deadlock).
+    // No permission_request at all — ask_question cannot be gated behind an
+    // approval that only ask_question could answer (deadlock).
     expect(signals).toHaveLength(0);
     expect(auditRecords(logger)).toHaveLength(0); // direct-allow never audits
 
@@ -395,7 +395,7 @@ describe('bridge: verdict → outcome', () => {
 
     // The 0.9.5 measured shapes: both whitelisted tools resolve through
     // rawInput.params.toolName and never reach the controller.
-    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_controller']) {
+    for (const toolName of ['mcp__wayang__update_progress', 'mcp__wayang__ask_question']) {
       await expect(
         handler(permissionRequest(wrapper(`tc-${toolName}`, { toolName, params: { message: 'm' } }))),
       ).resolves.toEqual({ outcome: 'selected', optionId: 'allow' });

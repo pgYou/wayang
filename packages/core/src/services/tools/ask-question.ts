@@ -6,11 +6,11 @@ import { defineTool, safeExecute } from './common';
  * worker_inquiry signal, blocks on the blocking-request registry and returns
  * the tool-result text (the controller's answer, or a timeout/abort notice).
  */
-export interface AskControllerToolDeps {
+export interface AskQuestionToolDeps {
   ask: (question: string, context?: string) => Promise<string>;
 }
 
-export function askControllerTool(deps: AskControllerToolDeps) {
+export function askQuestionTool(deps: AskQuestionToolDeps) {
   return defineTool({
     description:
       'Ask the controller a question and WAIT for the answer. Use ONLY when you are blocked: ' +
@@ -21,7 +21,7 @@ export function askControllerTool(deps: AskControllerToolDeps) {
       question: z.string().max(500).describe('The specific question you need answered to proceed. Be concise and self-contained.'),
       context: z.string().max(1000).optional().describe('What you have tried and where you are stuck, so the controller can answer precisely.'),
     }),
-    execute: safeExecute('ask_controller', async ({ question, context }) => {
+    execute: safeExecute('ask_question', async ({ question, context }) => {
       return deps.ask(question, context);
     }),
   });

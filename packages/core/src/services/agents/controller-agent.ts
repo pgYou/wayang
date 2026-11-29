@@ -123,7 +123,7 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
         const current = state.get<string>('runtimeState.notebook') ?? '';
         state.set('runtimeState.notebook', mode === 'append' ? (current ? current + '\n' + content : content) : content);
       },
-      inquire: (question) => state.askInquiry(question),
+      inquire: (questions) => state.askInquiry(questions),
       sendMessageToWorker: (workerId, message) => engine.sendMessageToWorker(workerId, message),
       resolvePermission: (requestId, approved, reason) => engine.resolvePermission(requestId, approved, reason),
       resolveInquiry: (inquiryId, answer) => engine.resolveInquiry(inquiryId, answer),

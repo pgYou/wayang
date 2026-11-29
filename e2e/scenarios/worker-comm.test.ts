@@ -7,7 +7,7 @@ import { isControllerRequest, isWorkerRequest } from '@/__tests__/fake-openai-pr
  *  1. mid-task correction via chat_worker → prepareStep injection — including
  *     the sentinel assertions: the injected message reaches the worker's next
  *     LLM request, stays present in later requests, and is never duplicated;
- *  2. full inquiry loop: worker blocks on ask_controller → signal wakes the
+ *  2. full inquiry loop: worker blocks on ask_question → signal wakes the
  *     controller → respond_inquiry → worker resumes and completes.
  */
 
@@ -80,7 +80,7 @@ describe('e2e: controller message injection', () => {
 });
 
 describe('e2e: worker inquiry full loop', () => {
-  it('worker blocks on ask_controller → respond_inquiry → worker completes (no deadlock)', async () => {
+  it('worker blocks on ask_question → respond_inquiry → worker completes (no deadlock)', async () => {
     const ref: { setup?: E2ESetup } = {};
     const inquiryId = async () => {
       const deadline = Date.now() + 10_000;
@@ -97,7 +97,7 @@ describe('e2e: worker inquiry full loop', () => {
       { match: isControllerRequest, toolCalls: [{ name: 'add_task', args: { title: 'Ask mid-task', description: 'Ask then finish', priority: 'normal' } }] },
       { match: isControllerRequest, toolCalls: [{ name: 'respond_inquiry', args: inquiryId }] },
       { match: isControllerRequest, text: 'Task finished.' },
-      { match: isWorkerRequest, toolCalls: [{ name: 'ask_controller', args: { question: 'Which flavor should I use?' } }] },
+      { match: isWorkerRequest, toolCalls: [{ name: 'ask_question', args: { question: 'Which flavor should I use?' } }] },
       { match: isWorkerRequest, toolCalls: [{ name: 'done', args: { summary: 'made it with mint' } }] },
     ]);
     ref.setup = setup;
@@ -115,7 +115,7 @@ describe('e2e: worker inquiry full loop', () => {
     expect(setup.state.signals.some(sig => sig.type === 'inquiry_timeout')).toBe(false);
 
     // The blocked worker actually received the answer as its tool result:
-    // the request after ask_controller carries the controller's reply.
+    // the request after ask_question carries the controller's reply.
     const workerReqs = setup.provider.requests.filter(isWorkerRequest);
     const doneReq = workerReqs.at(-1)!;
     expect(JSON.stringify(doneReq.messages)).toContain('[Controller] use mint');

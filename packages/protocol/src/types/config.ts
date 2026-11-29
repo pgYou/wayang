@@ -196,7 +196,7 @@ export interface WorkerConfig {
    */
   trustUpdatesAfterCancel?: boolean;
   /**
-   * ACP only: per-run Wayang MCP injection (`update_progress` / `ask_controller`).
+   * ACP only: per-run Wayang MCP injection (`update_progress` / `ask_question`).
    * Enabled by default; `fallbackMs` overrides the 120s idle fallback window.
    * Inert for `claude-code` (which uses its own in-process SDK MCP server).
    */

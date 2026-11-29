@@ -45,10 +45,15 @@ vi.mock('../unified-logger', () => ({
   },
 }));
 
+/** Boot steps in the order the Application takes them (create window / register IPC / start session). */
+const bootOrder = vi.hoisted(() => [] as string[]);
+
 const windowsState = vi.hoisted(() => ({ instances: [] as unknown[] }));
 vi.mock('../window-manager', () => ({
   WindowManager: class {
-    create = vi.fn();
+    create = vi.fn(() => {
+      bootOrder.push('create');
+    });
     focus = vi.fn();
     onDidFinishLoad = vi.fn(() => () => undefined);
     onFullScreenChange = vi.fn(() => () => undefined);
@@ -71,7 +76,11 @@ vi.mock('../security-guard', () => ({
 const sessionState = vi.hoisted(() => ({ instances: [] as unknown[], pathsAtStart: [] as Array<string | undefined> }));
 vi.mock('../session-service', () => ({
   SessionService: class {
+    registerIpc = vi.fn(() => {
+      bootOrder.push('ipc');
+    });
     start = vi.fn(async () => {
+      bootOrder.push('start');
       sessionState.pathsAtStart.push(process.env.PATH);
     });
     stop = vi.fn(async () => undefined);
@@ -105,6 +114,7 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
   beforeEach(() => {
     vi.resetModules();
     electronState.handlers.clear();
+    bootOrder.length = 0;
     windowsState.instances.length = 0;
     sessionState.instances.length = 0;
     sessionState.pathsAtStart.length = 0;
@@ -169,6 +179,25 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
       if (previousPath === undefined) delete process.env.PATH;
       else process.env.PATH = previousPath;
     }
+  });
+
+  it('registers the IPC surface before the window exists — only the server boot waits for PATH', async () => {
+    // The login-shell probe takes seconds; the renderer loads meanwhile and
+    // its very first call (getOnboardState) must find its handler registered,
+    // or the welcome page is never shown.
+    let releasePath!: (value: { path: string; source: 'shell'; durationMs: number; dirCount: number }) => void;
+    shellEnvState.resolveShellPath.mockReturnValue(
+      new Promise((resolve) => {
+        releasePath = resolve;
+      }),
+    );
+    new Application().run();
+    await flush();
+    expect(bootOrder).toEqual(['ipc', 'create']);
+
+    releasePath({ path: '/shell/bin:/usr/bin', source: 'shell', durationMs: 1, dirCount: 2 });
+    await flush();
+    expect(bootOrder).toEqual(['ipc', 'create', 'start']);
   });
 
   it('before-quit runs the Disposable queue: stop server → close log → quit', async () => {

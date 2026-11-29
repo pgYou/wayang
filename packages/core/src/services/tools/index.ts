@@ -22,7 +22,7 @@ import { searchFilesTool } from './search-files';
 import { searchContentTool } from './search-content';
 import { webSearchTool } from './web-search';
 import { readNotebookTool, updateNotebookTool } from './notebook';
-import { inquireTool } from './inquire';
+import { askUserQuestionTool } from './ask-user-question';
 import { doneTool } from './done';
 import { failTool } from './fail';
 import { updateProgressTool } from './update-progress';
@@ -108,13 +108,13 @@ export interface ControllerToolDeps {
   getNotebook: () => string;
   /** Write to the controller's private notebook. */
   setNotebook: (content: string, mode: 'replace' | 'append') => void;
-  /** Ask the user a structured question and wait for the answer. */
-  inquire: (question: InquireQuestion) => Promise<string>;
+  /** Ask the user 1–5 structured questions; resolves with one answer per question (skipped ones are `[SKIPPED]`). */
+  inquire: (questions: InquireQuestion[]) => Promise<string[]>;
   /** Send a message to a running worker's inbox. */
   sendMessageToWorker: (workerId: string, message: string) => import('../task-execute-engine').WorkerMessageDelivery;
   /** Respond to a worker's permission request. Every status is terminal (issue #69). */
   resolvePermission: (requestId: string, approved: boolean, reason?: string) => PermissionResolutionStatus;
-  /** Answer a worker's pending ask_controller question. */
+  /** Answer a worker's pending ask_question question. */
   resolveInquiry: (inquiryId: string, answer: string) => import('./respond-inquiry').RespondInquiryStatus;
   /** Shared skill registry backing the use_skill tool. */
   registry: SkillRegistry;
@@ -223,7 +223,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
     search_files: searchFilesTool({ cwd: deps.cwd, userHome: deps.userHome }),
-    inquire: inquireTool({ inquire: deps.inquire }),
+    ask_user_question: askUserQuestionTool({ inquire: deps.inquire }),
     chat_worker: chatWorkerTool({
       sendMessageToWorker: deps.sendMessageToWorker,
     }),

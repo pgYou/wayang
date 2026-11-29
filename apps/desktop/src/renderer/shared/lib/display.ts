@@ -5,7 +5,12 @@
  */
 
 import type { ConversationEntry, PermissionRequestMeta, WorkerInquiryMeta } from '@wayang-ai/protocol/types/conversation';
-import type { ControllerSignal, PermissionRequestSignalPayload, WorkerInquirySignalPayload } from '@wayang-ai/protocol/types/signal';
+import type {
+  ControllerSignal,
+  InquiryTimeoutSignalPayload,
+  PermissionRequestSignalPayload,
+  WorkerInquirySignalPayload,
+} from '@wayang-ai/protocol/types/signal';
 import { getSignalField } from '@wayang-ai/protocol/types/signal';
 import { EEntryType, ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
 
@@ -207,6 +212,24 @@ export function signalToDisplayItem(signal: ControllerSignal): DisplayItem {
         question: p.question,
         ...(p.context !== undefined && { context: p.context }),
       },
+    };
+  }
+
+  // A worker question that timed out: carry the question too, so the row can
+  // say which one it was and match the later respond_inquiry.
+  if (signal.type === 'inquiry_timeout') {
+    const p = signal.payload as InquiryTimeoutSignalPayload;
+    return {
+      ...base,
+      role: 'signal',
+      subtype: ESignalSubtype.InquiryTimeout,
+      content: p.question,
+      taskId: p.taskId,
+      taskTitle: p.taskTitle,
+      workerId: p.workerId,
+      workerType: p.workerType,
+      emoji: p.emoji,
+      inquiryMeta: { inquiryId: p.inquiryId, question: p.question },
     };
   }
 
