@@ -110,3 +110,66 @@ describe('Thinking — 耗时标签', () => {
     expect(headerText(container)).toBe('自定义标题');
   });
 });
+
+/**
+ * 内容区限高、超出滚动（推理流式长出来时框不能一直往下撑）。
+ * happy-dom 没有布局：滚动尺寸由测试给，钉住的是「跟着最新一行 / 不打扰 / 归零」三步。
+ */
+describe('Thinking — 内容区限高与滚动', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    container.remove();
+  });
+
+  const size = (el: HTMLElement, scrollHeight: number): void => {
+    Object.defineProperty(el, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { get: () => 240, configurable: true });
+  };
+
+  it('内容区限高，超出在框内滚动', () => {
+    const root = render(container, { loading: true, children: '推理文本' });
+    const content = container.querySelector<HTMLElement>('[data-testid="thinking-content"]')!;
+    expect(content.className).toContain('max-h-60');
+    expect(content.className).toContain('overflow-y-auto');
+    act(() => root.unmount());
+  });
+
+  it('进行中跟着最新一行；用户往上翻了就不打扰；结束后归零', () => {
+    const root = render(container, { loading: true, children: '第一段' });
+    const content = container.querySelector<HTMLElement>('[data-testid="thinking-content"]')!;
+    size(content, 500);
+    content.scrollTop = 260; // pinned to the bottom
+
+    // More reasoning streamed in: stays pinned to the new bottom.
+    size(content, 900);
+    act(() => {
+      root.render(<Thinking loading children="第一段第二段" />);
+    });
+    expect(content.scrollTop).toBe(900);
+
+    // The user scrolled up to re-read: new text must not yank them back down.
+    act(() => {
+      content.scrollTop = 200;
+      content.dispatchEvent(new Event('scroll'));
+    });
+    size(content, 1500);
+    act(() => {
+      root.render(<Thinking loading children="第一段第二段第三段" />);
+    });
+    expect(content.scrollTop).toBe(200);
+
+    // Done: back to the top, so the next expand starts from the beginning.
+    act(() => {
+      root.render(<Thinking loading={false} children="第一段第二段第三段" />);
+    });
+    expect(content.scrollTop).toBe(0);
+
+    act(() => root.unmount());
+  });
+});

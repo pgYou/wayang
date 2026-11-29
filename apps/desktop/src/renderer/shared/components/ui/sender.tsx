@@ -87,6 +87,11 @@ export interface SenderProps {
   disabled?: boolean;
   /** 加载状态（发送中，显示取消按钮） */
   loading?: boolean;
+  /**
+   * 加载中仍可提交：Enter 照常触发 onSubmit，按钮保持为「停止」。用于排队发送——
+   * 上一条还在处理时，新消息先排进待处理区，不必等它结束。
+   */
+  submitWhileLoading?: boolean;
   /** 头部区域 */
   header?: React.ReactNode;
   /** 底部区域 */
@@ -133,6 +138,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
       readOnly,
       disabled,
       loading,
+      submitWhileLoading = false,
       header,
       footer,
       prefix,
@@ -194,7 +200,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
           onCancel?.();
           return;
         }
-        if (loading) return;
+        if (loading && !submitWhileLoading) return;
 
         if (submitType === 'enter') {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -208,7 +214,7 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
           }
         }
       },
-      [submitType, handleSubmit, loading, onCancel],
+      [submitType, handleSubmit, loading, submitWhileLoading, onCancel],
     );
 
     const handlePaste = useCallback(
@@ -292,21 +298,25 @@ export const Sender = forwardRef<SenderRef, SenderProps>(
             {/* Suffix / Action Button */}
             <div className="wayang-sender-suffix flex shrink-0 items-center gap-2">
               {suffix}
-              {loading ? (
+              {loading && (
                 <Button
                   variant="destructive"
                   size="icon-xs"
                   className="wayang-sender-cancel-btn dont-focus cursor-pointer rounded-full"
+                  data-testid="sender-cancel"
                   onClick={onCancel}
                   aria-label="停止"
                 >
                   <SquareIcon className="size-3 fill-current" />
                 </Button>
-              ) : (
+              )}
+              {/* 加载中默认只有「停止」；允许排队提交时，写了内容就再给出「发送」。 */}
+              {(!loading || (submitWhileLoading && canSubmit)) && (
                 <Button
                   variant="default"
                   size="icon-xs"
                   className="wayang-sender-submit-btn dont-focus cursor-pointer rounded-full"
+                  data-testid="sender-submit"
                   disabled={!canSubmit}
                   onClick={handleSubmit}
                   aria-label="发送"

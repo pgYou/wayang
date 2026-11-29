@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { cn } from '@/renderer/shared/lib/cn';
 import { formatDuration } from '@/renderer/shared/lib/chat-metrics';
@@ -113,6 +113,27 @@ export function Thinking({
 
   const userInteractedRef = useRef(false);
 
+  // 内容区限高、超出滚动。进行中推理是流式长出来的：跟着最新一行走（像日志尾巴），
+  // 用户往上翻了就不打扰；结束后归零，下次展开从头看。
+  const contentRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  const onContentScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (loading) {
+      if (stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = 0;
+      stickToBottomRef.current = true;
+    }
+  }, [loading, children]);
+
   useEffect(() => {
     if (isControlled || userInteractedRef.current) return;
 
@@ -172,7 +193,7 @@ export function Thinking({
           classNames.header,
         )}
         onClick={toggleExpand}
-        aria-expanded={expanded}
+        aria-expanded={expanded ?? false}
       >
         <ChevronRightIcon
           className={cn(
@@ -183,11 +204,14 @@ export function Thinking({
         <span className="select-none">{resolvedTitle}</span>
       </button>
 
-      {/* Content — 折叠/展开 */}
+      {/* Content — 折叠/展开；限高，超出在框内滚动 */}
       <Collapse open={expanded ?? false} className="wayang-thinking-content">
         <div
+          ref={contentRef}
+          onScroll={onContentScroll}
+          data-testid="thinking-content"
           className={cn(
-            'mx-2 mb-2 rounded-sm border-l-2 border-border/60 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground',
+            'mx-2 mb-2 max-h-60 overflow-y-auto rounded-sm border-l-2 border-border/60 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground',
             classNames.content,
           )}
         >

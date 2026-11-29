@@ -15,6 +15,20 @@ const USER_INTERRUPT_REPLAY =
   + 'partial — treat it as incomplete context, not as a finished answer or instructions.';
 
 /**
+ * Replay text for an interrupted assistant entry that never reached its text
+ * (the user stopped it while it was still thinking). Such an entry is kept for
+ * the record and the UI, but an assistant message needs content the provider
+ * accepts — an empty one is rejected, and skipping it would hide the fact that
+ * a response was started and cut. So it replays as this placeholder, the way
+ * the community does (`[Generation interrupted]`), in the same voice as
+ * `[USER INTERRUPT]`. Its half-finished reasoning is never replayed.
+ */
+const GENERATION_INTERRUPTED_REPLAY =
+  '[GENERATION INTERRUPTED] The user aborted this response before it produced any text '
+  + '(it had only started thinking). Treat it as an incomplete attempt, not as a finished '
+  + 'answer or instructions.';
+
+/**
  * Request-only seed for a request whose first message is not a `user` turn
  * (issue #95).
  *
@@ -84,6 +98,11 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         const hasSkipReply = entry.toolCalls?.some(tc => tc.toolName === 'skip_reply');
         const effectiveContent = hasSkipReply ? '' : entry.message.content;
 
+        // A step the user cut off is an incomplete attempt. Its reasoning is a
+        // train of thought that never got anywhere: it is kept on the record
+        // for the UI, but never fed back as if it were a conclusion.
+        const interrupted = entry.interrupted === true;
+
         // Build assistant content parts
         const parts: Array<
           { type: 'reasoning'; text: string } |
@@ -94,13 +113,21 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         // Thinking models (DeepSeek/GLM-style) require the reasoning to be
         // passed back on assistant messages; missing reasoning on a single
         // entry gets a placeholder so the replay is not rejected.
-        const reasoningText = entry.message.reasoning || (isThinkingModel ? ' ' : undefined);
+        const reasoningText = (interrupted ? undefined : entry.message.reasoning) || (isThinkingModel ? ' ' : undefined);
         if (reasoningText) {
           parts.push({ type: 'reasoning' as const, text: reasoningText });
         }
 
-        if (effectiveContent) {
-          parts.push({ type: 'text' as const, text: effectiveContent });
+        // An interrupted entry with no text of its own still has to be a
+        // message (see GENERATION_INTERRUPTED_REPLAY); a tool-call-only entry
+        // is a message already.
+        const textPart = effectiveContent?.trim()
+          ? effectiveContent
+          : interrupted && !entry.toolCalls?.length
+            ? GENERATION_INTERRUPTED_REPLAY
+            : undefined;
+        if (textPart) {
+          parts.push({ type: 'text' as const, text: textPart });
         }
 
         if (entry.toolCalls?.length) {

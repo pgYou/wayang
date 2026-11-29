@@ -28,6 +28,7 @@ vi.mock('ai', () => ({
 }));
 
 import { streamText, generateText } from 'ai';
+import { asParts } from './stream-parts';
 
 /** Threshold = 60% of 200k = 120k; BIG usage is above it, SMALL is far below. */
 const WINDOW = 200_000;
@@ -95,7 +96,7 @@ function mockStepLoop(worker: WorkerAgent, steps: StepSpec[]): Captured {
     })();
 
     return {
-      textStream: (async function* () { await run; yield lastText; })(),
+      fullStream: asParts((async function* () { await run; yield lastText; })()),
       text: (async () => { await run; return lastText; })(),
       reasoningText: (async () => { await run; return undefined; })(),
       toolResults: (async () => { await run; return []; })(),

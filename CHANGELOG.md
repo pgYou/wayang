@@ -87,6 +87,23 @@
 - 展开卡只摆这一行自己的正文：提问行是问题全文（背景默认折叠，底部一行小字是任务 · worker · `#短号`——沿用原提问卡的内容布局），权限申请行是申请说明（原始调用默认折叠），回复行只有答复本身，批准 / 拒绝行只有决定（拒绝带理由）；送达失败的报错直接显示。另一半的内容在它自己的行里，不重复——回应卡的「查看提问 / 查看申请」是一个跳转锚点，点一下回到被回应的那一行：那一行在视线外才滚动过去（居中，避开顶部的渐隐遮罩与底部悬浮的输入栏），行头底色闪一下作提示
 - 普通信号行去掉前面的状态圆点，事件标签收到与胶囊同一档（16px 高、10px 字，完成 / 失败仍带语义色）；常规信号和工具调用照旧走原来的两种默认行，缺结构化数据的旧条目（没有 `permissionMeta` 的权限请求）也退回通用行
 
+### 思考流式显示、忙碌时可发送
+
+- 推理流式：core 的 `streamLoop` 原来只读 AI SDK 的 `textStream`，推理要等整段流结束 `await reasoningText`、随完整条目一次性出现——实测 GLM-5.3-flash 一轮 14 秒里推理占了 13 秒（1126 个 reasoning 增量全被丢弃），正文 1 秒涌完，界面上就是「思考中…很久，然后思考块和正文一起蹦出来」。现在改读 `fullStream`，reasoning-delta 也推进 `dynamicState.streamingEntries`（`message.reasoning`）；推理增量同时计入空闲看门狗的进度（长思考不再可能撞上 5 分钟的空闲超时），`firstTokenAt` 改记首个输出增量。CLI TUI 的实时区只渲染正文，显示不变
+- 桌面思考框在推理阶段逐字显示（`ui/thinking.tsx`）：内容区限高 240px、超出在框内滚动；进行中跟着最新一行走，用户往上翻了就不打扰，结束后归零（下次展开从头看）
+- 桌面待处理段（对齐 TUI 的 pending block）：controller 忙碌时 Enter 照常发送——`Sender` 新增 `submitWhileLoading`（Enter 提交，「停止」保留，写了内容时同时显示「发送」，占位文字提示消息会先进待处理区）；消息进 core 的信号队列，以未读 signal 的身份显示在时间线末尾的待处理段——分界线「待处理」（多于一条带计数）、整体置灰，被 controller 消费后移到线上恢复正常。此前未读 signal（含 worker 的）画得和已处理的一模一样。实时的忙碌指示换成 Thinking 组件的跳动圆点（`LoadingDots`，不带文案），排在分界线之上
+- 顺带修掉一个既有问题：流式调用被中止时（点「停止」/ ESC），AI SDK 是以一个 `abort` part 正常关闭 `fullStream`，随后 `text` / `usage` 等结果 Promise 以裸的 `AbortError` 拒绝；原来的循环只在「循环内抛错」时识别中止，所以中止后会话里落一条系统错误行「This operation was aborted」。现在循环结束后先判定中止：有意中止 → 干净返回，由调用方记「已中断」；看门狗中止 → 抛「LLM call idle timeout」（此前同样被裸的 AbortError 盖住）。旧写法 `textStream` 在这点上行为相同，属于一直存在的问题
+- 测试：core 6 个测试文件里的 `streamText` mock 从 `textStream` 改为 `fullStream`（`__tests__/stream-parts.ts`）；新增「推理增量进流式条目」「长思考不触发空闲超时」，以及按 SDK 真实行为写的两个中止用例（流正常关闭、结果 Promise 拒绝 → 有意中止干净返回 / 看门狗中止报 idle timeout）；「步骤结束重新武装看门狗」的用例原来没传 `onStep`、实际是空转的，补成真的。桌面新增 Sender 排队提交、ChatArea 待处理段、Thinking 限高滚动的测试
+
+### 中断时保留 controller 的输出
+
+原则：用户已经看到的输出不丢；中断本身作为一条事实记进历史；残缺的思考不当作完整结论喂回模型。
+
+- 落盘（`controller-agent/turn-run.ts` 的 `recordUserAbort`）：原来只有「正在输出那一步有非空正文」才落盘成被中断的条目，思考阶段被中断时整条丢掉——推理模型大部分时间在思考，多数中断看起来就是全没了。现在只要有非空正文或非空思考就落盘成 `interrupted` 条目（带上已输出的思考，timing / startedAt / endedAt 照旧）；什么都没输出时仍然只写中断标记。已完成步骤的落盘、uuid 去重、`turnInterruptRecorded` 守卫不变
+- 回放（`utils/conversation-to-sdk-messages.ts`）：被中断的条目回放时不带 reasoning（思考模型仍补原来的空格占位，网关要求每条 assistant 消息都带 reasoning_content）；被中断且正文为空的条目不再整条跳过，回放成占位文本 `[GENERATION INTERRUPTED] …`（社区常用的 `[Generation interrupted]`，写法沿用 `[USER INTERRUPT]`）。真实应用里验证过：思考阶段中断后紧接着发下一轮，GLM 网关接受请求并正常回答
+- 界面：desktop 与 CLI 本来就按「推理非空画思考块、`interrupted` 带中断标识」渲染，不依赖正文——只有思考的被中断条目显示思考块（desktop 默认折叠）加「已被中断」/ `⏹ interrupted`，中断标记行不变。desktop 思考框默认折叠时补上 `aria-expanded="false"`（原来这个状态下属性整个没渲染）
+- 测试：`controller-agent.test.ts` 新增「思考阶段中断保留思考」，正文阶段中断的用例补上「带上已输出的思考」；回放层新增「空正文的被中断条目回放成占位文本、不带 reasoning」「带正文的被中断条目只回放正文」；desktop、CLI 各补「只有思考的被中断条目」的显示用例
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

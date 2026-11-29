@@ -76,6 +76,17 @@ describe('entryToDisplayItem', () => {
     expect(entryToDisplayItem(makeAssistantEntry('full answer'))!.interrupted).toBeUndefined();
   });
 
+  it('should keep a step interrupted while it was still thinking: reasoning section, no content, the flag', () => {
+    // No text was ever produced; the thinking the user watched is on the record.
+    const item = entryToDisplayItem(makeAssistantEntry('', {
+      interrupted: true,
+      message: { role: 'assistant', content: '', reasoning: 'weighing the options' },
+    }))!;
+    expect(item.role).toBe('assistant');
+    expect(item.interrupted).toBe(true);
+    expect(item.sections).toEqual([{ kind: 'reasoning', id: 'reasoning', text: 'weighing the options' }]);
+  });
+
   it('should return null for skip_reply entries', () => {
     const entry = makeAssistantEntry('', {
       toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],

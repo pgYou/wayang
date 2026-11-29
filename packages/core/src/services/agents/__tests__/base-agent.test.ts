@@ -26,7 +26,8 @@ vi.mock('../model-factory.js', () => ({
 }));
 
 import { streamText, NoOutputGeneratedError } from 'ai';
-import type { StepMeta, StreamLoopOptions } from '@/services/agents/base-agent';
+import type { StepMeta, StreamChunk, StreamLoopOptions } from '@/services/agents/base-agent';
+import { asParts } from './stream-parts';
 
 // Concrete subclass for testing
 class TestAgent extends BaseAgent {
@@ -77,7 +78,7 @@ describe('BaseAgent', () => {
 /** A minimal stream result object satisfying streamLoop's awaits. */
 function fakeStream(text: string) {
   return {
-    textStream: (async function* () { yield text; })(),
+    fullStream: asParts((async function* () { yield text; })()),
     text: Promise.resolve(text),
     reasoningText: Promise.resolve(''),
     toolResults: Promise.resolve([]),
@@ -93,7 +94,7 @@ describe('BaseAgent.streamLoop: per-model request settings (issue #88)', () => {
   });
 
   /** Drain a streamLoop generator so its streamText call is made and awaited. */
-  async function drain(gen: AsyncGenerator<string, unknown>): Promise<void> {
+  async function drain(gen: AsyncGenerator<unknown, unknown>): Promise<void> {
     while (true) {
       const { done } = await gen.next();
       if (done) break;
@@ -139,7 +140,7 @@ describe('BaseAgent.streamLoop: per-step StepMeta timing', () => {
         opts.onStepFinish?.({ text: '', toolCalls: [{ toolCallId: 'tc1', toolName: 'bash' }], toolResults: [], finishReason: 'tool-calls' });
         yield 'end';
       })();
-      return { ...fakeStream('hello end'), textStream };
+      return { ...fakeStream('hello end'), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -178,7 +179,7 @@ describe('BaseAgent.streamLoop: per-step StepMeta timing', () => {
         // to the step that already finished.
         yield 'late';
       })();
-      return { ...fakeStream(''), textStream };
+      return { ...fakeStream(''), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -207,7 +208,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
   });
 
   /** Drain a runLoop generator to completion, returning the final result. */
-  async function drain(gen: AsyncGenerator<string, any>) {
+  async function drain(gen: AsyncGenerator<unknown, unknown>) {
     let result: any;
     while (true) {
       const { done, value } = await gen.next();
@@ -225,7 +226,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         });
         yield ''; // unreachable; satisfies require-yield
       })();
-      return { ...fakeStream(''), textStream };
+      return { ...fakeStream(''), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -249,7 +250,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         }
         opts.onStepFinish?.({ text: 'done', finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } });
       })();
-      return { ...fakeStream('all chunks'), textStream };
+      return { ...fakeStream('all chunks'), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -265,15 +266,15 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
   it('re-arms on step finishes too — a slow tool round-trip keeps the call alive', async () => {
     vi.mocked(streamText).mockImplementation(((opts: any) => {
       const textStream = (async function* () {
-        // Step finish at ~80ms re-arms the watchdog (original window would
-        // expire at 100ms); the chunk at ~150ms only survives BECAUSE of the
-        // re-arm — without it this test times out.
-        await new Promise((r) => setTimeout(r, 80));
+        // Step finish at ~350ms re-arms the watchdog (the original window
+        // would expire at 500ms); the chunk at ~700ms only survives BECAUSE of
+        // the re-arm — without it the watchdog fires and the call times out.
+        await new Promise((r) => setTimeout(r, 350));
         opts.onStepFinish?.({ text: '', toolCalls: [{ toolCallId: 'tc1', toolName: 'bash' }], toolResults: [], finishReason: 'tool-calls' });
-        await new Promise((r) => setTimeout(r, 70));
+        await new Promise((r) => setTimeout(r, 350));
         yield 'after tools';
       })();
-      return { ...fakeStream('after tools'), textStream };
+      return { ...fakeStream('after tools'), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -281,7 +282,10 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
       system: 'sys',
       messages: [],
       tools: {},
-      llmIdleTimeoutMs: 100,
+      llmIdleTimeoutMs: 500,
+      // The re-arm on step finish hangs off the onStep hook — without one the
+      // step finish goes unnoticed and the watchdog really does fire.
+      onStep: () => {},
     }));
     expect(result.text).toBe('after tools');
   });
@@ -293,7 +297,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         await opts.tools.slow.execute({}, { toolCallId: 'tc1' });
         yield 'after tool';
       })();
-      return { ...fakeStream('after tool'), textStream };
+      return { ...fakeStream('after tool'), fullStream: asParts(textStream) };
     }) as any);
 
     const slow = { execute: () => new Promise((r) => setTimeout(() => r('ok'), 150)) };
@@ -314,7 +318,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         });
         yield ''; // unreachable; satisfies require-yield
       })();
-      return { ...fakeStream(''), textStream };
+      return { ...fakeStream(''), fullStream: asParts(textStream) };
     }) as any);
 
     const quick = { execute: async () => 'ok' };
@@ -334,7 +338,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         ]);
         yield 'both done';
       })();
-      return { ...fakeStream('both done'), textStream };
+      return { ...fakeStream('both done'), fullStream: asParts(textStream) };
     }) as any);
 
     const short = { execute: async () => 'a' };
@@ -354,7 +358,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         await opts.tools.boom.execute({}, { toolCallId: 'y' }).catch((e: Error) => seen.push(e.message));
         yield 'ok';
       })();
-      return { ...fakeStream('ok'), textStream };
+      return { ...fakeStream('ok'), fullStream: asParts(textStream) };
     }) as any);
 
     const echo = { execute: async (args: any) => args };
@@ -372,7 +376,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         await new Promise((r) => setTimeout(r, 80));
         yield 'slow but fine';
       })();
-      return { ...fakeStream('slow but fine'), textStream };
+      return { ...fakeStream('slow but fine'), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -393,7 +397,7 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
         });
         yield ''; // unreachable; satisfies require-yield
       })();
-      return { ...fakeStream(''), textStream };
+      return { ...fakeStream(''), fullStream: asParts(textStream) };
     }) as any);
 
     const agent = new TestAgent(mockModel);
@@ -402,6 +406,109 @@ describe('BaseAgent.streamLoop: idle watchdog', () => {
     agent.abort(); // external abort (done/fail tool or Ctrl+C)
     const result = await pending;
     expect(result).toEqual({ text: '', toolResults: [], usage: undefined });
+  });
+
+  it('a long think is not an idle timeout: reasoning deltas keep the watchdog re-armed', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(streamText).mockImplementation(((opts: any) => ({
+        fullStream: (async function* () {
+          const think = (ms: number) => new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, ms);
+            opts.abortSignal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(new Error('AbortError'));
+            });
+          });
+          for (let i = 0; i < 4; i += 1) {
+            await think(30); // 30ms between deltas, 120ms of thinking in total
+            yield { type: 'reasoning-delta', text: 'hm ' };
+          }
+          yield { type: 'text-delta', text: 'so' };
+        })(),
+        text: Promise.resolve('so'),
+        reasoningText: Promise.resolve('hm hm hm hm '),
+        toolResults: Promise.resolve([]),
+        usage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }),
+        finishReason: Promise.resolve('stop'),
+        steps: Promise.resolve([]),
+      })) as any);
+
+      const agent = new TestAgent(mockModel);
+      // Idle timeout longer than one gap, shorter than the whole think: it fires
+      // unless every reasoning delta counts as progress.
+      const gen = agent.runLoop({ system: 'sys', messages: [], tools: {}, llmIdleTimeoutMs: 60 });
+      const chunks: StreamChunk[] = [];
+      let step = gen.next();
+      for (let i = 0; i < 4; i += 1) {
+        await vi.advanceTimersByTimeAsync(30);
+        chunks.push((await step).value as StreamChunk);
+        step = gen.next();
+      }
+      // Nothing left to wait for: the text follows the last thought at once (a
+      // watchdog that fired mid-think would have rejected this instead).
+      expect((await step).value).toEqual({ type: 'text', text: 'so' });
+      const last = await gen.next();
+      expect(last.done).toBe(true);
+      expect(last.value?.text).toBe('so');
+      expect(chunks).toEqual(Array.from({ length: 4 }, () => ({ type: 'reasoning', text: 'hm ' })));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * What the real SDK does on abort: fullStream gets an `abort` part and closes
+   * normally (nothing is thrown out of the loop), and every result promise
+   * rejects with a bare AbortError.
+   */
+  function mockAbortAsStreamEnd(opts: any, ready: () => void) {
+    const abortError = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    const rejected = () => {
+      const promise = Promise.reject(abortError);
+      promise.catch(() => {}); // a clean stop never awaits it — keep it from counting as unhandled
+      return promise;
+    };
+    const fullStream = (async function* () {
+      yield { type: 'reasoning-delta', text: 'thinking ' };
+      ready();
+      await new Promise<void>((resolve) => {
+        opts.abortSignal?.addEventListener('abort', () => resolve());
+      });
+      yield { type: 'abort' };
+    })();
+    return {
+      fullStream,
+      text: rejected(),
+      reasoningText: rejected(),
+      toolResults: rejected(),
+      usage: rejected(),
+      finishReason: rejected(),
+      steps: rejected(),
+    };
+  }
+
+  it('an abort that ends the stream without throwing is still a clean stop', async () => {
+    let ready!: () => void;
+    const started = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    vi.mocked(streamText).mockImplementation(((opts: any) => mockAbortAsStreamEnd(opts, ready)) as any);
+
+    const agent = new TestAgent(mockModel);
+    const pending = drain(agent.runLoop({ system: 'sys', messages: [], tools: {}, llmIdleTimeoutMs: 60_000 }));
+    await started;
+    agent.abort(); // the user presses stop mid-think
+    await expect(pending).resolves.toEqual({ text: '', toolResults: [], usage: undefined });
+  });
+
+  it('a watchdog abort still reads as the idle timeout when the stream ends without throwing', async () => {
+    vi.mocked(streamText).mockImplementation(((opts: any) => mockAbortAsStreamEnd(opts, () => {})) as any);
+
+    const agent = new TestAgent(mockModel);
+    await expect(
+      drain(agent.runLoop({ system: 'sys', messages: [], tools: {}, llmIdleTimeoutMs: 20 })),
+    ).rejects.toThrow(/idle timeout/);
   });
 });
 
@@ -413,7 +520,7 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
   });
 
   /** Drain a runLoop generator to completion, returning the final result. */
-  async function drain(gen: AsyncGenerator<string, any>) {
+  async function drain(gen: AsyncGenerator<unknown, unknown>) {
     let result: any;
     while (true) {
       const { done, value } = await gen.next();
@@ -445,7 +552,7 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
         yield ''; // unreachable; satisfies require-yield
       })();
       return {
-        textStream,
+        fullStream: asParts(textStream),
         text: Promise.resolve(''),
         reasoningText: Promise.resolve(''),
         toolResults: Promise.resolve([]),
@@ -472,7 +579,7 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
     vi.mocked(streamText).mockImplementation((() => {
       const textStream = (async function* () {})();
       return {
-        textStream,
+        fullStream: asParts(textStream),
         text: Promise.resolve(''),
         reasoningText: Promise.resolve(''),
         toolResults: Promise.resolve([]),
@@ -497,7 +604,7 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
         yield ''; // unreachable; satisfies require-yield
       })();
       return {
-        textStream,
+        fullStream: asParts(textStream),
         text: Promise.resolve(''),
         reasoningText: Promise.resolve(''),
         toolResults: Promise.resolve([]),
