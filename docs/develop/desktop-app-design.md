@@ -65,6 +65,10 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 权限流走 controller 问用户的通道（`ask_user_question`）：controller 发起 `ask_user_question` → renderer 渲染提问面板 → 用户应答经 `answerInquiry` 回流。本次不新增权限 UI 面；worker 级权限卡片为后续按需工作，`respondPermission` 保持声明不接线。
 
+**ask_user_question 的回答面板**（`pages/chat/parts/ask-panel.tsx`，占输入栏的位置、与输入栏同一套浮层容器与宽度，不受滚动影响）：一次调用的 1–5 道题逐题显示；选项竖排、一整行一个，select 的末项固定是「其他（自行输入）」（点开原地换成输入框，答案带 `[Other] ` 前缀）；`default` 指向的项用灰底标出并获得焦点（Enter 即选）；每题可「跳过」、Esc 跳过当前题，跳过的题回 `[SKIPPED]`；右上角是进度 n/m 与关闭（关闭 = 剩下的题全部跳过）；问题文本按 Markdown 渲染；输入态 Enter 提交 / Shift+Enter 换行。回答一题一送，都走同一个 `answerInquiry`。
+
+时间线里问与答不画成折叠的工具行（`rows/ask-records.tsx`）：`ask_user_question` 是一张「问 → 答」卡（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）；worker 提问是问题全文可见的行（`context` 可展开），controller 的 `respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行——三者在时间线上各占原位，靠 `#短号`（inquiryId 末四位）对应。
+
 ### 2.3 与 core / protocol 的接缝
 
 - **serverMain 可选 io 注入**：core 的 `serverMain(options, io?)` 接收 `ServerIo { stdin, stdout }`；非纯 stdio 的宿主传自己的流对，默认 `process` 保持 CLI 行为不变。desktop 的 utility 入口即以此接入，异常即 `process.exit(1)`；
@@ -171,7 +175,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 - **MessagePort transport 双端接通**：`messagePortToStreams` + main 侧 `asMessagePort` 修补事件形状，RPC 回环测试钉住；
 - **GUI PATH 修复**：`fixGuiPath` 前置 brew / local bin，worker bash 工具在 GUI 环境可用；
 - **配置对象交接**：main 装载 + `validateConfig`、`WAYANG_CONFIG_OBJECT` env 交接、utility 手动运行回退 `--config`、缺配置走 crashed UX；
-- **单页主题 UI**：header + 会话通铺 + 悬浮输入 + inquiry 卡 + 状态条；10 状态 slice、7 invoke、2 订阅；
+- **单页主题 UI**：header + 会话通铺 + 悬浮输入 + 提问面板 + 状态条；10 状态 slice、7 invoke、2 订阅；
 - **日志**：`main.log` 落 `app.getPath('logs')`，server stdio 行拆分入库。
 
 ### 3.2 缺口与归组（按本次口径；状态按域四收口时点校准，全部已落地）

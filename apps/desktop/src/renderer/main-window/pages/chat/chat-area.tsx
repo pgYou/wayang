@@ -13,6 +13,8 @@ import { UserRow } from './rows/user-row';
 import { SystemRow } from './rows/system-row';
 import { AssistantRow } from './rows/assistant-row';
 import { SignalRow } from './rows/signal-row';
+import type { WorkerInquiryRef } from './rows/ask-records';
+import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { TurnNav } from './parts/turn-nav';
 
 interface ChatAreaProps {
@@ -49,6 +51,27 @@ export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void }
   return { atBottom, scrollToBottom };
 }
 
+/**
+ * worker 提问按 inquiryId 的索引：后面的 respond_inquiry（「已答复」行）据此知道
+ * 答给哪个 worker、原问题是什么。提问可能来自会话，也可能还是未读信号，两边都收。
+ */
+function buildInquiryLookups(items: DisplayItem[]): Map<string, WorkerInquiryRef> {
+  const lookups = new Map<string, WorkerInquiryRef>();
+  for (const item of items) {
+    if (!item.inquiryMeta) continue;
+    const { inquiryId, question, context } = item.inquiryMeta;
+    lookups.set(inquiryId, {
+      inquiryId,
+      question,
+      ...(context !== undefined && { context }),
+      taskTitle: item.taskTitle,
+      workerType: item.workerType,
+      emoji: item.emoji,
+    });
+  }
+  return lookups;
+}
+
 /** Row renderer shared by the conversation and unread-signal sections. */
 function renderRow(
   item: ReturnType<typeof buildConversationItems>[number],
@@ -56,6 +79,7 @@ function renderRow(
   isAssistantBlockLast = false,
   /** 拼接序列的最后一条 assistant（操作栏常驻展示，不需 hover）。 */
   isLatestAssistant = false,
+  inquiryLookups?: ReadonlyMap<string, WorkerInquiryRef>,
 ) {
   switch (item.role) {
     case 'user':
@@ -74,6 +98,7 @@ function renderRow(
           item={item}
           showActions={isAssistantBlockLast}
           pinnedActions={isLatestAssistant}
+          inquiryLookups={inquiryLookups}
         />
       );
     case 'signal':
@@ -136,6 +161,12 @@ export function ChatArea({ busy }: ChatAreaProps) {
     }
     return undefined;
   }, [conversationItems, streamingItems, unreadSignalItems]);
+
+  // worker 提问的索引（见 buildInquiryLookups）。
+  const inquiryLookups = useMemo(
+    () => buildInquiryLookups([...conversationItems, ...unreadSignalItems]),
+    [conversationItems, unreadSignalItems],
+  );
 
   // 轮次导航目录：每条 user 提问一项 + 所属轮次的 assistant 正文摘要
   // （buildTurnDirectory 派生；流式中的尾轮标 running）。
@@ -218,6 +249,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
                 item,
                 isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, i),
                 item.id === lastAssistantId,
+                inquiryLookups,
               ),
             )}
             {streamingItems.map((item, i, arr) =>
@@ -228,10 +260,11 @@ export function ChatArea({ busy }: ChatAreaProps) {
                   streaming
                   showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
                   pinnedActions={item.id === lastAssistantId}
+                  inquiryLookups={inquiryLookups}
                 />
               ) : null,
             )}
-            {unreadSignalItems.map((item) => renderRow(item))}
+            {unreadSignalItems.map((item) => renderRow(item, false, false, inquiryLookups))}
             {busy && streamingItems.length === 0 && (
               <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
