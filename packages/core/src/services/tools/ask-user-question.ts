@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { InquireQuestion } from '@wayang-ai/protocol';
 import { defineTool, safeExecute } from './common';
 
-export function inquireTool(deps: { inquire: (q: InquireQuestion) => Promise<string> }) {
+export function askUserQuestionTool(deps: { inquire: (q: InquireQuestion) => Promise<string> }) {
   return defineTool({
     description:
       'Ask the user a structured question and wait for their response. Use this to clarify ambiguous requests, confirm approach, or let the user choose between options. The tool blocks until the user answers. ' +
@@ -26,7 +26,7 @@ export function inquireTool(deps: { inquire: (q: InquireQuestion) => Promise<str
         .optional()
         .describe('"select" only: append an "Other" choice letting the user type a custom answer (default true). Set false to restrict answers to the preset options'),
     }),
-    execute: safeExecute('inquire', async (args) => {
+    execute: safeExecute('ask_user_question', async (args) => {
       return deps.inquire(args);
     }),
   });

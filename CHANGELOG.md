@@ -62,6 +62,12 @@
 - 平台配置模块：`WAYANG_DESKTOP_USER_DATA` 的覆盖经 `app.setPath` 落到 Electron 本身（Chromium 存储、单实例锁都在 userData 里），主进程启动时最先执行、先于单实例锁；env 覆盖值一律解析成绝对路径（server 经 argv 拿到的目录不依赖它自己的 cwd）。没设 env 时行为不变，装包应用不受影响
 - 测试：userData 覆盖落 Electron 层且先建目录、先于单实例锁执行、相对覆盖值解析成绝对路径；启动壳的目录注入、参数透传、退出码跟随、已有覆盖保留、找不到 electron-vite 时的提示，以及 dev 目录已 gitignore
 
+### 提问工具改名：ask_user_question / ask_question
+
+- 模型看到的两个提问工具改名：controller 问用户 `inquire` → `ask_user_question`，worker 问 controller `ask_controller` → `ask_question`。工具定义文件随改名（`tools/ask-user-question.ts`、`tools/ask-question.ts`），controller / worker 提示词、第三方 worker 看到的 MCP 工具名、权限放行名单、审计记录里的文字同步；worker 提示词里补明「问的是 controller」（新名字本身不再带这层意思）
+- 不动的内部命名：`respond_inquiry`、`worker_inquiry` / `inquiry_timeout` 信号、RPC 方法、IPC 通道、`InquireQuestion` 类型、`askInquiry` / `resolveInquiry`——它们不影响模型看到的东西
+- 文档：根 AGENTS.md 的 controller 工具清单、ACP 设计分册 02 / 03、worker-adapter、desktop 设计文档同步新名字
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

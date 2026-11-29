@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { inquireTool } from '@/services/tools/inquire';
+import { askUserQuestionTool } from '@/services/tools/ask-user-question';
 
 async function exec(toolObj: any, args: any): Promise<string> {
   return toolObj.execute(args);
 }
 
-describe('inquireTool', () => {
+describe('askUserQuestionTool', () => {
   it('should return the user answer for confirm type', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async (q) => {
         expect(q.type).toBe('confirm');
         expect(q.message).toBe('Proceed?');
@@ -19,7 +19,7 @@ describe('inquireTool', () => {
   });
 
   it('should pass options for select type', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async (q) => {
         expect(q.type).toBe('select');
         expect(q.options).toEqual(['A', 'B', 'C']);
@@ -35,7 +35,7 @@ describe('inquireTool', () => {
   });
 
   it('should pass allowOther=false through for select type', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async (q) => {
         expect(q.allowOther).toBe(false);
         return 'A';
@@ -51,7 +51,7 @@ describe('inquireTool', () => {
   });
 
   it('should leave allowOther undefined when not provided', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async (q) => {
         expect(q.allowOther).toBeUndefined();
         return 'A';
@@ -66,7 +66,7 @@ describe('inquireTool', () => {
   });
 
   it('should pass default value', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async (q) => {
         expect(q.default).toBe('react');
         return q.default!;
@@ -81,7 +81,7 @@ describe('inquireTool', () => {
   });
 
   it('should handle errors via safeExecute', async () => {
-    const tool = inquireTool({
+    const tool = askUserQuestionTool({
       inquire: async () => { throw new Error('User cancelled'); },
     });
     const result = await exec(tool, { message: 'test', type: 'text' });

@@ -325,7 +325,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     await runP;
   });
 
-  it('passes a raised stream-close timeout so a blocking ask_controller survives', async () => {
+  it('passes a raised stream-close timeout so a blocking ask_question survives', async () => {
     const worker = makeWorker();
     worker.setInquirySupport(async (q) => `[Controller] ${q}`);
     const { stream, release } = gatedStream([assistant('working')], 'before-result');
@@ -348,7 +348,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     await runP;
   });
 
-  it('writes an ask_controller Q&A audit entry into the worker conversation', async () => {
+  it('writes an ask_question Q&A audit entry into the worker conversation', async () => {
     const worker = makeWorker();
     worker.setInquirySupport(async (q) => `[Controller] answer-to:${q}`);
     const { stream, release } = gatedStream([assistant('working')], 'before-result');
@@ -368,7 +368,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     expect(out.content[0].text).toBe('[Controller] answer-to:which db?');
     const audit = worker.getConversation().find((e: any) => e.subtype === 'inquiry');
     expect(audit).toBeDefined();
-    expect((audit as any).content).toContain('ask_controller: which db?');
+    expect((audit as any).content).toContain('ask_question: which db?');
     expect((audit as any).content).toContain('controller: [Controller] answer-to:which db?');
   });
 });
@@ -664,9 +664,9 @@ describe('ClaudeCodeWorker permission policy (canUseTool)', () => {
     const { worker, signalQueue } = makeWiredWorker();
     const canUseTool = await captureCanUseTool(worker);
 
-    // ask_controller must always be reachable: gating it on an approval that
+    // ask_question must always be reachable: gating it on an approval that
     // only the controller can answer would deadlock the worker.
-    const result = await canUseTool('mcp__wayang__ask_controller', { question: 'q' });
+    const result = await canUseTool('mcp__wayang__ask_question', { question: 'q' });
     expect(result.behavior).toBe('allow');
     expect(permissionRequests(signalQueue)).toHaveLength(0);
   });

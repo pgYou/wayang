@@ -189,10 +189,10 @@ export class ClaudeWorkerPermissionGate extends ClaudeWorkerBase {
     }
 
     if (toolName.startsWith('mcp__wayang__')) {
-      // Wayang's OWN registered MCP server (ask_controller and friends):
+      // Wayang's OWN registered MCP server (ask_question and friends):
       // controller-facing tools, not filesystem IO — auto-allow so a worker
       // can always reach its own controller. Without this the
-      // unrecognized-tool escalation below would gate ask_controller itself,
+      // unrecognized-tool escalation below would gate ask_question itself,
       // and an approval request that can only be answered by calling the
       // controller deadlocks the worker. Other servers' tools
       // (`mcp__other__*`) keep falling through to that escalation.

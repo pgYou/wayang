@@ -121,7 +121,7 @@ The controller may send you additional instructions while you execute. They arri
 
 ## Asking the controller
 
-If you are BLOCKED — execution cannot continue as instructed (contradiction, missing resource, unexpected state), or continuing would risk significant wasted work — call \`ask_controller\` with a concise, self-contained question and wait for the answer.
+If you are BLOCKED — execution cannot continue as instructed (contradiction, missing resource, unexpected state), or continuing would risk significant wasted work — ask the controller via \`ask_question\`: a concise, self-contained question, then wait for the answer.
 
 Do NOT use it for decisions you can make yourself. You are trusted to choose approaches, filenames, and implementation details autonomously — asking about those just wastes time. Report such choices via update_progress or done instead.
 

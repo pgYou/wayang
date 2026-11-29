@@ -32,7 +32,7 @@ export interface TaskExecuteEngineOptions {
   onTaskWorkspace?: (workspace: WorkspaceRef) => void;
 }
 
-/** Resolution of a pending ask_controller call, settled via the registry. */
+/** Resolution of a pending ask_question call, settled via the registry. */
 export type WorkerInquiryResolution =
   | { kind: 'answer'; answer: string }
   | { kind: 'timeout' }

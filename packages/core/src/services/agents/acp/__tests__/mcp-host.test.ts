@@ -113,11 +113,11 @@ describe('ACP MCP host (Unix socket)', () => {
     await expect(host!.ready).resolves.toBe(true);
   });
 
-  it('tools/list returns exactly update_progress and ask_controller with their schemas', async () => {
+  it('tools/list returns exactly update_progress and ask_question with their schemas', async () => {
     const client = await openClient();
     const response = await client.request(2, 'tools/list');
     expect(response.result.tools).toEqual(MCP_TOOLS);
-    expect(response.result.tools.map((t: { name: string }) => t.name)).toEqual(['update_progress', 'ask_controller']);
+    expect(response.result.tools.map((t: { name: string }) => t.name)).toEqual(['update_progress', 'ask_question']);
     const progress = response.result.tools[0];
     expect(progress.inputSchema.required).toEqual(['message']);
     expect(Object.keys(progress.inputSchema.properties)).toEqual(['message']);
@@ -128,14 +128,14 @@ describe('ACP MCP host (Unix socket)', () => {
     expect(inquiry.inputSchema.properties.context.maxLength).toBe(1000);
   });
 
-  it('routes update_progress to onProgress(message) and ask_controller to ask(q,c)', async () => {
+  it('routes update_progress to onProgress(message) and ask_question to ask(q,c)', async () => {
     const client = await openClient();
     const progress = await client.request(3, 'tools/call', { name: 'update_progress', arguments: { message: 'half way' } });
     expect(onProgress).toHaveBeenCalledWith('half way');
     expect(progress.result.content[0].text).toBe('Progress reported: half way');
     expect(progress.result.isError).toBeUndefined();
 
-    const answer = await client.request(4, 'tools/call', { name: 'ask_controller', arguments: { question: 'q?', context: 'tried x' } });
+    const answer = await client.request(4, 'tools/call', { name: 'ask_question', arguments: { question: 'q?', context: 'tried x' } });
     expect(ask).toHaveBeenCalledWith('q?', 'tried x');
     expect(answer.result.content[0].text).toBe('[Controller] do it this way');
   });
@@ -174,7 +174,7 @@ describe('ACP MCP host (Unix socket)', () => {
     const progress = await client.request(9, 'tools/call', { name: 'update_progress', arguments: { message: 'stalled' } });
     expect(progress.result.isError).toBe(true);
     expect(progress.result.content[0].text).toContain('[TIMEOUT]');
-    const answer = await client.request(10, 'tools/call', { name: 'ask_controller', arguments: { question: 'stalled?' } });
+    const answer = await client.request(10, 'tools/call', { name: 'ask_question', arguments: { question: 'stalled?' } });
     expect(answer.result.isError).toBe(true);
     expect(answer.result.content[0].text).toContain('[TIMEOUT]');
   });
@@ -201,7 +201,7 @@ describe('ACP MCP host (Unix socket)', () => {
   it('close settles pending calls with [ABORTED] and removes the socket', async () => {
     ask.mockImplementationOnce(() => new Promise<string>(() => undefined));
     const client = await openClient();
-    const inFlight = client.request(11, 'tools/call', { name: 'ask_controller', arguments: { question: 'pending?' } });
+    const inFlight = client.request(11, 'tools/call', { name: 'ask_question', arguments: { question: 'pending?' } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     await host!.close();
     const response = await inFlight;

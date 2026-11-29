@@ -193,7 +193,7 @@ describe('wireWorker: ACP capability probes (freeze §7 ②)', () => {
     expect(spy.mock.calls[0][0].approvalMemory).toBe('off');
   });
 
-  it('attaches the inquiry channel to an ACP worker (MCP ask_controller)', () => {
+  it('attaches the inquiry channel to an ACP worker (MCP ask_question)', () => {
     const { engine } = makeEngine();
     const worker = (engine as any).createWorker('codebuddy', makeTask('w3')) as CodebuddyAcpWorker;
     const spy = vi.spyOn(worker, 'setInquirySupport');
