@@ -54,17 +54,17 @@ function GenericSignalRow({ item }: { item: DisplayItem }) {
     <div className="wayang-signal-row rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
       <div
         onClick={() => hasDetail && setOpen((v) => !v)}
-        className={cn('flex items-center gap-2', hasDetail && 'cursor-pointer select-none')}
+        className={cn('flex items-center gap-2 text-[13px]', hasDetail && 'cursor-pointer select-none')}
       >
         {item.emoji && <span aria-hidden>{item.emoji}</span>}
         <Badge variant={toneFor(item.subtype)} className={LINE_BADGE_CLASS}>
           {labelFor(item.subtype)}
         </Badge>
         {item.taskTitle && (
-          <span className="truncate font-medium text-foreground">{item.taskTitle}</span>
+          <span className="truncate text-foreground">{item.taskTitle}</span>
         )}
         {item.workerType && !item.emoji && (
-          <span className="text-[11px] text-muted-foreground">{item.workerType}</span>
+          <span className="text-[12px] text-muted-foreground">{item.workerType}</span>
         )}
         {!open && item.content && (
           <span className="ml-1 flex-1 truncate text-muted-foreground">{item.content}</span>

@@ -82,7 +82,7 @@ export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
                 variant="ghost"
                 size="xs"
                 onClick={toggleExpand}
-                className="h-5 rounded-full px-2 text-[10px] text-muted-foreground hover:text-foreground"
+                className="h-5 rounded-full px-2 text-[11px] text-muted-foreground hover:text-foreground"
               >
                 {expanded ? '收起' : '显示更多'}
               </Button>
@@ -90,7 +90,7 @@ export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
           </span>
           <span className="flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100">
             {item.timestamp > 0 && (
-              <span className="font-mono text-[11px] text-muted-foreground/70">
+              <span className="font-mono text-[12px] text-muted-foreground/70">
                 {formatMessageTime(item.timestamp)}
               </span>
             )}
