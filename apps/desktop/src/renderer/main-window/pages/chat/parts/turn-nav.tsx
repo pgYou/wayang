@@ -24,6 +24,8 @@ import './turn-nav.scss';
  *   独立展示层，按钮命中区与纵向定位不动；
  * - hover 卡片：120ms 开 / 80ms 关，右侧弹出——第一段 user 提问，
  *   第二段所属轮次的 assistant 正文摘要；
+ * - 点击跳转：对提问行锚点 scrollIntoView(block: 'start')；落点上方留多少
+ *   由锚点自己的 scroll-margin-top 决定（chat-area，48px），这里不管偏移；
  * - 少于 2 条提问不显示。
  *
  * 动态值（虚拟行 translateY、山峰 opacity/scaleX）走 ref + effect 命令式

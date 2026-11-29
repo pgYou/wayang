@@ -60,7 +60,10 @@ function renderRow(
   switch (item.role) {
     case 'user':
       return (
-        <div key={item.id} data-turn-uuid={item.id}>
+        // 提问行是 TurnNav 跳转的锚点（data-turn-uuid）。scroll-margin-top 让
+        // scrollIntoView(block: 'start') 在行上方留出 48px——不顶着 header，
+        // 也不压进 header 下沿那 24px 的渐隐遮罩。
+        <div key={item.id} data-turn-uuid={item.id} className="scroll-mt-12">
           <UserRow item={item} />
         </div>
       );
