@@ -138,6 +138,8 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 原生菜单维持 Electron 默认（Edit 剪贴板项即默认可用），不单设菜单管理组件；工作区选择归设置页表单（`dialog.showOpenDialog`，域三）。
 
+- **启动顺序**：`Application.start()` 先注册 IPC 面（`SessionService.registerIpc()`，幂等、可先于 `start()`），再创建窗口；只有 server 启动（`session.start()`）排在登录 shell 的 PATH 探测之后（`shell-env`，最长 2.5 秒）。renderer 一加载就调 `getOnboardState` 决定落欢迎页还是主界面，handler 若晚于窗口注册就会被抢跑——没配置的首启会因此停在主界面、进不了欢迎页。renderer 查完状态会在 `main.log` 记一行 `onboard state checked`；
+
 - **ServerProcessHost 状态机**：starting → ready → degraded → restarting → fatal，指数退避自愈。域一先落地一次性重试的 resume 语义（a1 缺口修复），域二将其收编升级为完整状态机：
   - utility 意外退出（exit 时非 stopping）→ `restarting`（renderer 侧呈现 reconnecting）→ 指数退避后以 `resume:<sessionId>` 重新 fork → 重建 rpc / store / 重订阅 + `GET_SNAPSHOT` 重拉经既有 `wayang:state` 通道重放 → 重注册 IPC 转发；连续失败达上限落 `fatal`（附 stderr tail 诊断）；
   - `ready` 前崩溃或 sessionId 未知直接 `fatal`，不盲目重试；

@@ -23,6 +23,10 @@ vi.mock('electron', () => ({
   },
   ipcMain: {
     handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => {
+      // Same contract as Electron: a second handler for a channel throws.
+      if (electronState.handlers.has(channel)) {
+        throw new Error(`Attempted to register a second handler for '${channel}'`);
+      }
       electronState.handlers.set(channel, handler);
     },
     removeHandler: (channel: string) => {
@@ -170,6 +174,22 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     expect(stateEvents()[0]).toMatchObject({ target: 'controllerAgent', path: 'conversation' });
     await service.stop();
     // The IPC surface is dropped on stop (late invokes fail fast).
+    expect(electronState.handlers.size).toBe(0);
+  });
+
+  it('the IPC surface can go up before start(), and start() does not register it twice', async () => {
+    // Application registers it before the first window exists: the renderer's
+    // first call (getOnboardState) must not race the server boot.
+    const service = makeService();
+    service.registerIpc();
+    expect(new Set(electronState.handlers.keys())).toEqual(new Set(IPC_INVOKE_CHANNELS));
+    // Answerable with no server behind it yet — onboard state comes from disk.
+    const state = await invoke(IPC.getOnboardState, []);
+    expect(state).toMatchObject({ ok: true });
+    // A duplicate registration would throw (ipcMain mock mirrors Electron).
+    await service.start(null);
+    expect(new Set(electronState.handlers.keys())).toEqual(new Set(IPC_INVOKE_CHANNELS));
+    await service.stop();
     expect(electronState.handlers.size).toBe(0);
   });
 

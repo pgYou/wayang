@@ -85,6 +85,8 @@ export class SessionService {
   private desktopPrefs: Record<string, unknown> = {};
   /** Last emitted connection status — the snapshot's status source (§2.7). */
   private lastStatus: ConnectionStatus = { phase: 'connecting' };
+  /** True while the IPC surface is registered (registerIpc is idempotent). */
+  private ipcRegistered = false;
 
   constructor(private readonly deps: SessionServiceDeps) {
     this.log = deps.log.child('session');
@@ -96,18 +98,22 @@ export class SessionService {
    * registered so the welcome page can import/create a config and boot via
    * `saveConfig`. With a config the host boots and takes over status
    * reporting (§2.9).
+   *
+   * Only the server boot belongs here. The IPC surface is registered before
+   * the first window exists (Application calls `registerIpc()` first): the
+   * renderer's very first call is `getOnboardState`, and it must never race
+   * the handlers — `start()` can sit behind the PATH probe for seconds.
    */
   async start(config: WayangConfig | null): Promise<void> {
     this.emitStatus({ phase: 'connecting' });
 
+    this.registerIpc();
     if (config === null) {
       this.log.info('onboard mode: no server until the welcome page saves a config');
-      this.registerIpc();
       return;
     }
     this.config = config;
     this.createHost(this.hostOptions(), config);
-    this.registerIpc();
     try {
       await this.host?.start();
     } catch (err) {
@@ -347,7 +353,16 @@ export class SessionService {
     this.deps.getWindow()?.webContents.send(IPC_SUBSCRIBE.state, payload);
   }
 
-  private registerIpc(): void {
+  /**
+   * Register the typed IPC surface. Idempotent and callable before `start()`
+   * — Application registers it before creating the window, so every renderer
+   * call (starting with `getOnboardState`) finds its handler in place no
+   * matter how long the server boot takes to get going. Handlers that need
+   * the server fail fast until it is up (requireHost / requireSupervisor).
+   */
+  registerIpc(): void {
+    if (this.ipcRegistered) return;
+    this.ipcRegistered = true;
     const router: IpcRouterDeps = { isTrustedSender: this.deps.isTrustedSender };
 
     typedHandle(IPC.sendInput, router, ([text]) => {
@@ -389,6 +404,7 @@ export class SessionService {
   }
 
   private unregisterIpc(): void {
+    this.ipcRegistered = false;
     for (const channel of IPC_INVOKE_CHANNELS) {
       removeTypedHandler(channel);
     }
