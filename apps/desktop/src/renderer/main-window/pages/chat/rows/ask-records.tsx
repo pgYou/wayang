@@ -131,29 +131,50 @@ export function parseWorkerAnswer(callArgs?: string): { inquiryId?: string; answ
 /** Short handle of an inquiry id, matching the "#xxxx" the question row shows. */
 export const shortInquiryId = (id: string): string => `#${id.slice(-4)}`;
 
-/** controller 问用户的记录：每题一行「问 → 答」。 */
+/**
+ * controller 问用户的记录：默认收起成一行「向用户提问 · n 题已回答，m 题跳过」，
+ * 点开看每题一行的「问 → 答」（与工具行、「已答复」行同一个套路）。
+ */
 export function AskRecordItem({ tool }: { tool: PairedTool }) {
+  const [open, setOpen] = useState(false);
   const record = parseAskRecord(tool.callArgs, tool.resultText);
   const waiting = record?.pending ?? tool.status === 'loading';
   const answered = record?.pairs.filter((pair) => !pair.skipped).length ?? 0;
   const skipped = record?.pairs.length ? record.pairs.length - answered : 0;
+  const pairs = record?.pairs ?? [];
+  const hasDetail = pairs.length > 0;
 
   return (
-    <div data-testid="ask-record" className="flex flex-col gap-2 rounded-lg border border-border/70 px-3 py-2 text-xs">
-      <div className="flex items-center gap-1 text-muted-foreground">
-        <CircleQuestionMarkIcon className="size-3 shrink-0" />
-        <span className="text-foreground">向用户提问</span>
-        {waiting ? (
-          <span data-testid="ask-record-status">等待回答…</span>
-        ) : (
-          <span data-testid="ask-record-status">
-            {answered} 题已回答{skipped > 0 && `，${skipped} 题跳过`}
-          </span>
+    <div className="flex flex-col">
+      <button
+        type="button"
+        data-testid="ask-record"
+        data-state={open ? 'open' : 'closed'}
+        aria-expanded={open}
+        onClick={() => hasDetail && setOpen((v) => !v)}
+        className={cn(
+          // 负外边距抵消 hover 胶囊的 padding（同 ToolCallItem）。
+          '-mx-2 inline-flex h-6 max-w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted',
         )}
-      </div>
-      {record && record.pairs.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {record.pairs.map((pair, i) => (
+      >
+        {waiting ? (
+          <CircleQuestionMarkIcon className="size-3 shrink-0 text-sky" />
+        ) : (
+          <CheckCircle2Icon className="size-3 shrink-0 text-success" />
+        )}
+        <span className="shrink-0 font-medium text-foreground">向用户提问</span>
+        <span data-testid="ask-record-status" className="truncate">
+          {waiting ? '等待回答…' : `${answered} 题已回答${skipped > 0 ? `，${skipped} 题跳过` : ''}`}
+        </span>
+        {hasDetail && (
+          <ChevronRightIcon
+            className={cn('ml-auto size-3 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')}
+          />
+        )}
+      </button>
+      <Collapse open={open}>
+        <div className="mb-2 mt-1 flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs">
+          {pairs.map((pair, i) => (
             <div key={i} data-testid="ask-record-row" className="grid grid-cols-[16px_1fr] gap-x-2 gap-y-0.5">
               <span className="text-muted-foreground">问</span>
               <span className="whitespace-pre-wrap break-words text-foreground">{pair.question}</span>
@@ -175,7 +196,7 @@ export function AskRecordItem({ tool }: { tool: PairedTool }) {
             </div>
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
