@@ -153,7 +153,22 @@ export interface WorkerConfig {
   capabilities?: string[];
   /** Max agent execution turns. Ignored for `*-acp` (ACP has no turn cap). */
   maxTurns?: number;
-  /** Path to the worker CLI executable (claude-code only). Defaults to auto-detect. */
+  /**
+   * Path to the worker CLI executable (claude-code only). Three accepted forms:
+   * - Absolute path (contains `/`): used as-is (e.g. `/Users/you/.local/bin/claude`).
+   *   The SDK runs `.js`/`.mjs`-suffixed paths with node; anything else is
+   *   spawned directly as an executable.
+   * - Bare command name (no `/`, e.g. `claude`): wayang resolves it to an
+   *   absolute path against the worker process PATH plus common install dirs
+   *   (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`); resolution
+   *   failure raises a clear error.
+   * - Empty/omitted: defaults to the bare name `claude` (same as writing
+   *   `claude`), i.e. default resolution.
+   *
+   * Prerequisite: the user must have the Claude Code CLI installed locally
+   * (native installer or npm) and logged in / configured themselves — wayang
+   * does not manage its authentication or ship Claude Code.
+   */
   cliPath?: string;
   // --- `*-acp` rows (05 §2). Rejected for `claude-code` (validateConfig rule 4). ---
 

@@ -168,7 +168,7 @@ wayang 启动时按下面的顺序找配置：
 | `emoji` | 字符串 | 否 | 按类型 | 界面显示图标；缺省为 🤖（claude-code）/ 🧩（acp）/ 🐧（codebuddy）/ 🦉（opencode） |
 | `capabilities` | 字符串数组 | 否 | — | 能力标签，供 controller 路由任务时参考 |
 | `maxTurns` | 数字 | 否 | — | 单个任务的最大轮数；只对 claude-code 有意义（未配置即不限制），写在 ACP 类型上不生效（仅在 worker 运行时打一条 debug 日志） |
-| `cliPath` | 字符串 | 否 | 自动探测 | Claude Code CLI 可执行文件路径，仅 claude-code 使用 |
+| `cliPath` | 字符串 | 否 | 留空按 `claude` 处理 | Claude Code CLI 可执行文件路径，仅 claude-code 使用。绝对路径（含 `/`）原样使用；裸命令名（不含 `/`）在 worker 进程 PATH 及常见安装目录（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`）中解析出绝对路径后使用，解析不到报错；留空等价于写 `claude`。前提：本机已安装 Claude Code CLI（官方原生安装器或 npm 安装均可）并自行完成登录/模型配置，wayang 不管理其认证，也不内置或分发 |
 | `permissionMode` | `'client' \| 'agent'` | 否 | `'client'` | `client`：权限请求经 wayang 审批；`agent`：worker 自己管权限，漏过来的请求会被取消并记录，绝不静默放行 |
 
 ### ACP 类 worker 的额外字段（type 为 `acp` / `codebuddy` / `opencode`）
@@ -225,7 +225,13 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 }
 ```
 
-什么时候选它：已安装并登录 Claude Code CLI、需要强编码能力。`cliPath` 留空会自动探测；不要写 `command`/`args`/`env`/`protocol`（会被拒绝）；想控制轮数用 `maxTurns`。
+什么时候选它：需要强编码能力。前提：claude-code worker 依赖本机已安装的 Claude Code CLI（官方原生安装器或 npm 安装均可），且该 CLI 需要自行完成登录/模型配置——wayang 不管理其认证，也不会内置或分发 Claude Code。`cliPath` 支持三种写法：
+
+- 绝对路径（含 `/`）：原样使用，如 `/Users/you/.local/bin/claude`。SDK 对以 `.js`/`.mjs` 等后缀结尾的路径改用 node 执行，其余路径当作可执行命令直接启动。
+- 裸命令名（不含 `/`，如 `claude`）：wayang 在 worker 进程的 PATH 及常见安装目录（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`）中解析出绝对路径后使用；解析不到时报明确错误。
+- 留空：默认按裸命令名 `claude` 处理（等价于写 `claude`）。
+
+不要写 `command`/`args`/`env`/`protocol`（会被拒绝）；想控制轮数用 `maxTurns`。
 
 ### acp（通用 ACP）
 

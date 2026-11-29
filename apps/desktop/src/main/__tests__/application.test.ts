@@ -68,10 +68,12 @@ vi.mock('../security-guard', () => ({
   },
 }));
 
-const sessionState = vi.hoisted(() => ({ instances: [] as unknown[] }));
+const sessionState = vi.hoisted(() => ({ instances: [] as unknown[], pathsAtStart: [] as Array<string | undefined> }));
 vi.mock('../session-service', () => ({
   SessionService: class {
-    start = vi.fn(async () => undefined);
+    start = vi.fn(async () => {
+      sessionState.pathsAtStart.push(process.env.PATH);
+    });
     stop = vi.fn(async () => undefined);
     resendSnapshot = vi.fn();
     constructor() {
@@ -84,6 +86,12 @@ vi.mock('../config-store', () => ({
   ConfigStore: class {
     load = vi.fn(async () => null);
   },
+}));
+
+// The shell probe would spawn a real login shell; stub it with a known outcome.
+const shellEnvState = vi.hoisted(() => ({ resolveShellPath: vi.fn() }));
+vi.mock('../shell-env', () => ({
+  resolveShellPath: shellEnvState.resolveShellPath,
 }));
 
 import { Application } from '../application';
@@ -99,6 +107,14 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
     electronState.handlers.clear();
     windowsState.instances.length = 0;
     sessionState.instances.length = 0;
+    sessionState.pathsAtStart.length = 0;
+    shellEnvState.resolveShellPath.mockReset();
+    shellEnvState.resolveShellPath.mockResolvedValue({
+      path: '/shell/bin:/usr/bin',
+      source: 'shell',
+      durationMs: 12,
+      dirCount: 2,
+    });
   });
 
   it('registers the second-instance handler at run()', () => {
@@ -133,6 +149,26 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
     const session = sessionState.instances[0] as { start: ReturnType<typeof vi.fn> };
     // Envelope load returns null → onboard mode → server not started yet.
     expect(session.start).toHaveBeenCalledWith(null);
+  });
+
+  it('installs the resolved shell PATH before the session starts', async () => {
+    const previousPath = process.env.PATH;
+    try {
+      new Application().run();
+      await flush();
+      expect(shellEnvState.resolveShellPath).toHaveBeenCalledTimes(1);
+      // The static list stays the fallback (first call's options win).
+      expect(shellEnvState.resolveShellPath).toHaveBeenCalledWith({
+        fallbackDirs: expect.arrayContaining(['/opt/homebrew/bin', '/usr/local/bin']),
+      });
+      // The server process inherits env from process.env at spawn time: the
+      // PATH must already be in place when SessionService.start runs.
+      expect(sessionState.pathsAtStart).toEqual(['/shell/bin:/usr/bin']);
+      expect(process.env.PATH).toBe('/shell/bin:/usr/bin');
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
   });
 
   it('before-quit runs the Disposable queue: stop server → close log → quit', async () => {

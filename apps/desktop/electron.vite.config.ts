@@ -5,7 +5,12 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol'] })],
+    // `include`: @anthropic-ai/claude-agent-sdk is a dependency of core (not
+    // of desktop), so without it the SDK — and its bundled CLI lookup — would
+    // be inlined into utility-entry.js. It is deliberately NOT shipped in the
+    // packaged app (product decision: the user installs Claude Code locally);
+    // core loads it at runtime and reports a clear error when it is missing.
+    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol'], include: ['@anthropic-ai/claude-agent-sdk'] })],
     build: {
       rollupOptions: {
         input: {

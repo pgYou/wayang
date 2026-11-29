@@ -2,7 +2,6 @@
 // iterable (controller-message boundary delivery), the ask_controller MCP
 // tool, abort. Extends ClaudeWorkerStream.
 
-import { query, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import type { SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { TaskDetail, WorkerResult } from '@wayang-ai/protocol';
@@ -13,6 +12,7 @@ import { nowISO } from '../../../utils/time';
 import { buildThirdPartyPrompt } from '../prompts/index';
 import { resolveMaxTurns } from '../max-turns';
 import { ClaudeWorkerStream } from './worker-stream';
+import { loadClaudeAgentSdk, probeCliVersion, resolveClaudeCli } from './worker-cli';
 
 /** Stream-close timeout for SDK MCP calls — must exceed the 5-min inquiry timeout. */
 const INQUIRY_STREAM_CLOSE_TIMEOUT_MS = 360_000;
@@ -58,6 +58,16 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, turnEnv));
 
     try {
+      // SDK is a runtime import: it is externalized from the desktop build and
+      // not shipped in the packaged app, so loading it can fail — see worker-cli.
+      const sdk = await loadClaudeAgentSdk();
+      // `workers.<id>.cliPath` → absolute path the SDK spawns directly (bare
+      // command names / unset are resolved against PATH + common install
+      // dirs). Never leave it unset: the SDK would then look up its own
+      // bundled cli.js, which does not exist in the desktop build.
+      const cli = resolveClaudeCli(this.config.cliPath);
+      await probeCliVersion(cli, this.logger);
+
       // Permission mode: 'default' when canUseTool is wired (below) so tool
       // permission checks actually route to our handler — under
       // 'bypassPermissions' the CLI never calls canUseTool, and the
@@ -94,9 +104,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
         },
       };
       if (maxTurns !== Infinity) options.maxTurns = maxTurns;
-      if (this.config.cliPath) {
-        options.pathToClaudeCodeExecutable = this.config.cliPath;
-      }
+      options.pathToClaudeCodeExecutable = cli;
       // issue #88: `workers.<id>.model`, resolved by the engine. The SDK's
       // option is literally `model` (see @anthropic-ai/claude-agent-sdk
       // Options.model); undefined keeps the CLI's default model.
@@ -105,7 +113,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       }
       if (this._askController) {
         options.mcpServers = {
-          wayang: createSdkMcpServer({
+          wayang: sdk.createSdkMcpServer({
             name: 'wayang',
             version: '1.0.0',
             tools: [this.buildAskControllerMcpTool()],
@@ -128,7 +136,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
         this.logger.debug({ workerId: this.id }, `[claude stderr] ${text}`);
       };
 
-      const stream = query({
+      const stream = sdk.query({
         prompt: this.buildPromptIterable(task.description),
         options,
       });

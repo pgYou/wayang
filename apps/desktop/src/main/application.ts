@@ -21,12 +21,7 @@ import { resolveOnboardState } from '../shared/onboard';
 import { IPC_SUBSCRIBE } from '../shared/ipc-contract';
 import { getLatestSessionForWorkspace } from '@wayang-ai/core/infra/session-helpers';
 import { getPaths, getPlatformConfig, getStoragePaths, getWorkspacePolicy, type PathSource } from '../shared/platform-config';
-
-/** Prepend the paths a GUI-launched process misses (brew, local bin). */
-function fixGuiPath(): void {
-  const parts = process.env.PATH?.split(':') ?? [];
-  process.env.PATH = [...new Set([...getPlatformConfig().guiPathPrefixes, ...parts])].join(':');
-}
+import { resolveShellPath } from './shell-env';
 
 function resolveSessionOptions(envelope: ConfigEnvelope | null): DesktopSessionOptions {
   // All paths via the platform config module (决策十) — no hand-joined
@@ -94,10 +89,6 @@ export class Application {
 
   /** Wire every process-level concern and start the app lifecycle. */
   run(): void {
-    // GUI PATH fix first: agents spawned by the server resolve binaries
-    // through PATH; a Finder-launched app has none.
-    fixGuiPath();
-
     this.logger = new UnifiedLogger(initMainLogger(process.env.WAYANG_DESKTOP_LOG_LEVEL ?? 'info'));
 
     // A GUI shell must not die silently: surface anything that escapes a
@@ -149,6 +140,13 @@ export class Application {
   /** Assemble the components once Electron is ready. */
   private async start(): Promise<void> {
     const log = this.logger as UnifiedLogger;
+
+    // GUI PATH fix: launchd hands a Finder-launched app
+    // /usr/bin:/bin:/usr/sbin:/sbin, so agents spawned by the server cannot
+    // find brew/node/claude. Ask the user's login shell for the real PATH
+    // (≤2.5s; the static brew/local list is the fallback); kicked off now so
+    // it overlaps window creation and awaited before the server spawns below.
+    const shellPath = resolveShellPath({ fallbackDirs: getPlatformConfig().guiPathPrefixes });
 
     // Cold-boot decision (§2.11 决策九): load the envelope FIRST. Missing /
     // invalid / core-incomplete → onboard mode (welcome page); the server
@@ -210,6 +208,14 @@ export class Application {
     windows.onDidFinishLoad(() => sendWindowState());
 
     windows.create();
+
+    // Install the resolved PATH before the server (and anything it spawns)
+    // inherits process.env. Logged with its outcome so a missing tool is
+    // traceable to the probe (source / duration / dir count).
+    const pathOutcome = await shellPath;
+    process.env.PATH = pathOutcome.path;
+    log.info('process PATH resolved', pathOutcome);
+
     await session.start(onboard.onboarded && envelope ? envelope.wayangConfig : null);
   }
 
