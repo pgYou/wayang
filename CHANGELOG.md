@@ -74,6 +74,7 @@
 - 不动的内部命名：`respond_inquiry`、`worker_inquiry` / `inquiry_timeout` 信号、RPC 方法、IPC 通道、`InquireQuestion` 类型、`askInquiry` / `resolveInquiry`——它们不影响模型看到的东西
 - `ask_user_question` 支持一次问多题：入参是 1–5 个问题的 `questions` 数组（相关问题合并成一次调用，不再一题一调），逐题显示，结果是问题与答案成对的 JSON 列表。用户可以跳过某一题，跳过的答案回 `[SKIPPED]`，提示词告诉 controller「用户跳过 = 自己按稳妥的默认决定，不要再问」，并要求每个问题自包含。重启后不再残留没人能答的提问（resolver 只在内存里，restore 时清掉；旧会话落盘的单题旧形状在终端和桌面都当作没有待答的提问）
 - 桌面端回答面板（原 InquiryCard 换成 AskPanel，占输入栏的位置、与输入栏同一套浮层）：选项竖排，select 末项固定是「其他（自行输入）」——协议里早就有 `buildSelectChoices` / `formatCustomAnswer`，桌面之前没用上，用户此前只能在预设选项里选；`default` 落实（指向的项灰底标出并获得焦点，Enter 即选；text 预填）；confirm 的「是 / 否」也竖排，回 `Yes` / `No`（原来是 `yes` / `no`，与终端版和 `default` 的约定不一致）；每题「跳过」、Esc 跳过当前题；右上角进度 n/m 与关闭，关闭 = 剩下的题全部跳过；问题文本按 Markdown 渲染；输入法组字时的 Enter 不提交
+- assistant 行按步骤里真实发生的顺序排：思考 → 正文 → 工具（原来工具行固定画在正文之上，而模型是先写字再调工具；换成大块的提问卡之后，卡片排在了它自己的引子前面，看起来像先问后说）
 - 时间线里的问与答：`ask_user_question` 不再是一条折叠的工具行（原来问题和回答都要点开才看得到），改成「问 → 答」卡，跳过的标「已跳过」，老会话里的 `inquire` 调用同样识别；worker 提问是问题全文可见的行（原来是一行截断的通用信号，`context` 看不到），`respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行并带上是哪个问题——对齐终端版早就有的三种行，靠 `#短号` 对应
 - 终端版最小适配：逐题弹现有的提示组件，底下加一行「问题 n/m · Esc 跳过」（单题只显示跳过提示），Esc 跳过当前题
 - 文档：根 AGENTS.md 的 controller 工具清单、ACP 设计分册 02 / 03、worker-adapter、desktop 设计文档同步

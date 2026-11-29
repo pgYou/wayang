@@ -259,6 +259,26 @@ describe('assistant rows route questions and answers to their own rows', () => {
     expect(byTestId('ask-record-row', container).textContent).toBe('问继续？答Yes');
   });
 
+  it('the step’s own text comes before its tools — a lead-in is never shown after the ask card', () => {
+    act(() => {
+      root.render(
+        <AssistantRow
+          item={item([
+            { kind: 'content', id: 'content', text: '接下来会弹出一次 3 连问，请配合作答。' },
+            { kind: 'tool_call', id: 't1', toolName: 'ask_user_question', text: askArgs([{ message: '继续？', type: 'confirm' }]) },
+            { kind: 'tool_call', id: 't2', toolName: 'list_tasks', text: '{}' },
+          ])}
+        />,
+      );
+    });
+    const body = container.querySelector('.x-markdown-tiny')!;
+    const card = byTestId('ask-record', container);
+    const toolLine = document.querySelector('.wayang-toolcall-item')!;
+    // Node.DOCUMENT_POSITION_FOLLOWING (4): the card is after the text in document order.
+    expect(body.compareDocumentPosition(card) & 4).toBe(4);
+    expect(card.compareDocumentPosition(toolLine) & 4).toBe(4);
+  });
+
   it('an ask_user_question call whose arguments are not a question falls back to the generic tool line', () => {
     act(() => {
       root.render(<AssistantRow item={item([{ kind: 'tool_call', id: 't1', toolName: 'ask_user_question', text: 'garbage' }])} />);
