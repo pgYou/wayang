@@ -9,10 +9,17 @@
  * (§2.10/§5): a second instance quits before any window or server boots,
  * while the lock holder focuses its existing window (`second-instance`
  * handler, registered by the Application which owns the window).
+ *
+ * One thing comes even before it — the dev / debug path overrides
+ * (`WAYANG_DESKTOP_*` env): the lock lives in userData, so redirecting that
+ * directory after taking the lock would split the two.
  */
 
 import { app } from 'electron';
+import { applyElectronPathOverrides } from '../shared/platform-config';
 import { Application } from './application';
+
+applyElectronPathOverrides();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

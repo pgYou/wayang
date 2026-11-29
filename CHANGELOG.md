@@ -56,6 +56,12 @@
 - K / M 统一按 1024 算：core 的默认上下文窗口从 256000 改为 256 × 1024，CLI 的 token 数格式化同步，配置文档与 README 更正
 - 测试：原子组件、向导流程（接入设置页分组后的两步走查、Agent 步不摆第三方 worker、删除拦截）、确认页原地修改后「进入应用」才放行、导入直接落确认页的完整 / 不完整 / 带停用行三条路径、停用行启用前校验、欢迎页入口与导入入口显隐、`WayangMark` 属性映射与资源约定、`Timeline` 节点状态与线段、header 无下边框、设置页重命名 / 删除拦截 / 保存反馈用例；`ui-discipline` 扫描范围加入 `main-window/components`。renderer 测试里的元素定位统一改成 `data-testid` 锚点（辅助函数 `renderer/shared/lib/__tests__/anchors.ts`），不再按可见文案或 aria-label 找——onboard 页面的按钮、设置卡片的动作与弹窗、设置页导航、会话菜单、密钥显隐开关都加了锚点
 
+### desktop dev：运行期数据与日志收进仓库目录
+
+- `pnpm run dev`（`apps/desktop`）改经启动壳 `scripts/dev.mjs` 拉起 electron-vite：dev 的数据、日志与缓存不再写 Electron 默认目录（`~/Library/Application Support/@wayang-ai/desktop`、`~/Library/Logs/…`），收进仓库根的 `.wayang-desktop/`（`data` / `logs` / `caches`，已 gitignore）——每个 checkout 各一份，两份 worktree 可以同时跑 dev；启动时打印三个目录的位置，参数原样透传、退出码与信号跟随。已经设好的 `WAYANG_DESKTOP_*` 原样保留，绕过启动壳直接跑 `electron-vite dev` 仍是默认目录
+- 平台配置模块：`WAYANG_DESKTOP_USER_DATA` 的覆盖经 `app.setPath` 落到 Electron 本身（Chromium 存储、单实例锁都在 userData 里），主进程启动时最先执行、先于单实例锁；env 覆盖值一律解析成绝对路径（server 经 argv 拿到的目录不依赖它自己的 cwd）。没设 env 时行为不变，装包应用不受影响
+- 测试：userData 覆盖落 Electron 层且先建目录、先于单实例锁执行、相对覆盖值解析成绝对路径；启动壳的目录注入、参数透传、退出码跟随、已有覆盖保留、找不到 electron-vite 时的提示，以及 dev 目录已 gitignore
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

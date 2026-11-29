@@ -59,6 +59,7 @@ tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分�
 - worker 的临时文件与中间产物统一放任务 workspace 内的 `.agents/tmp/`（`.agents/` 已加入 `.gitignore`，整体不提交）。
 - 不要用 `/tmp`：它不在 workspace 内，每条命令都会触发跨目录审批。
 - 不要用 `~/.wayang/`：0.8.3 起该目录已从敏感列表放行，但它属于运行时数据目录（会话、审计），不是临时区；中间产物不要混进去。
+- 仓库根的 `.wayang-desktop/`（desktop `pnpm run dev` 的运行期数据与日志，已 gitignore，含配置里的密钥）同样是运行期数据目录，不是临时区，中间产物不要放进去。
 - 需要长期保留的产物放任务 workspace 内的正常路径并纳入版本控制，不要留在 `.agents/`。
 
 ### 问题跟踪与 PR 关联

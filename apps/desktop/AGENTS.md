@@ -5,7 +5,7 @@
 ## 命令（pnpm 口径，勿用 npm）
 
 ```bash
-pnpm dev          # Electron 开发模式（turbo：先构建 protocol/core 依赖再启动）
+pnpm dev          # Electron 开发模式（经 scripts/dev.mjs 启动 electron-vite dev；数据与日志落仓库根 .wayang-desktop/，已 gitignore）
 pnpm test         # vitest 单测（含 ui-discipline / renderer-boundary / 纪律测试）
 pnpm run lint     # tsc --noEmit + eslint
 pnpm run build    # electron-vite 三段构建（main / preload / renderer）
@@ -30,6 +30,7 @@ src/
 ```
 
 - 新窗口 = `renderer/<window-name>/index.html` + electron.vite.config 的 input 表加一行 + WindowManager load 对应路径。
+- `scripts/dev.mjs` 是 `pnpm run dev` 的启动壳：把 dev 的运行期数据与日志经 `WAYANG_DESKTOP_*` env 指到仓库根 `.wayang-desktop/`（每个 checkout 各一份）。路径的取值与 Electron 侧的重定向只在 `shared/platform-config.ts`，脚本里不要再拼一套；dev 目录是运行期数据（含配置里的密钥），不是临时区，已 gitignore。
 - 跨窗口复用的组件放 `renderer/shared/`，只被一个窗口的多个页面复用的放该窗口的 `components/`，页面私有的放 `pages/<page>/rows|parts/`。
 
 ## UI 规范（ui-discipline 测试强制执行大部分条目）

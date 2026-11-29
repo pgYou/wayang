@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 // The module under test imports `app` from 'electron' — the only place in the
 // app allowed to touch it. The mock stands in for the real app so tests can
@@ -13,10 +15,20 @@ vi.mock('electron', () => ({
       throw new Error(`unexpected getPath(${name})`);
     },
     getName: (): string => 'wayang-fake',
+    // The Electron-level redirect (applyElectronPathOverrides); records calls.
+    setPath: vi.fn(),
   },
 }));
 
-import { getPaths, getPlatformConfig, getStoragePaths, getWorkspacePolicy, type PathSource } from '../platform-config';
+import { app } from 'electron';
+import {
+  applyElectronPathOverrides,
+  getPaths,
+  getPlatformConfig,
+  getStoragePaths,
+  getWorkspacePolicy,
+  type PathSource,
+} from '../platform-config';
 
 const source: PathSource = {
   userData: '/base/App Support/wayang',
@@ -39,6 +51,7 @@ beforeEach(() => {
     saved[envKey] = process.env[envKey];
     delete process.env[envKey];
   }
+  vi.mocked(app.setPath).mockReset();
 });
 
 afterEach(() => {
@@ -94,6 +107,61 @@ describe('getPaths', () => {
     process.env.WAYANG_DESKTOP_USER_DATA = '';
     const paths = getPaths(source);
     expect(paths.userData).toBe('/base/App Support/wayang');
+  });
+
+  it('hands out an absolute path even when the env value is relative', () => {
+    // The server is told its dirs on argv and resolves them against its own
+    // cwd — a relative override must not depend on where a process starts.
+    process.env.WAYANG_DESKTOP_USER_DATA = 'rel/userData';
+    const paths = getPaths(source);
+    expect(paths.userData).toBe(resolve('rel/userData'));
+    expect(paths.configPath).toBe(join(resolve('rel/userData'), 'config.json'));
+  });
+});
+
+describe('applyElectronPathOverrides', () => {
+  // The function creates the directory, so every case works on a real one.
+  let base = '';
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'wayang-paths-'));
+  });
+  afterEach(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('does nothing without the override (the packaged app keeps its default directories)', () => {
+    applyElectronPathOverrides();
+    expect(app.setPath).not.toHaveBeenCalled();
+  });
+
+  it('treats an empty override value as unset', () => {
+    process.env.WAYANG_DESKTOP_USER_DATA = '';
+    applyElectronPathOverrides();
+    expect(app.setPath).not.toHaveBeenCalled();
+  });
+
+  it('redirects userData at the Electron level — Chromium storage and the single-instance lock live there', () => {
+    process.env.WAYANG_DESKTOP_USER_DATA = join(base, 'user-data');
+    applyElectronPathOverrides();
+    expect(app.setPath).toHaveBeenCalledTimes(1);
+    expect(app.setPath).toHaveBeenCalledWith('userData', join(base, 'user-data'));
+  });
+
+  it('creates the directory first — app.setPath throws on a missing directory', () => {
+    const dir = join(base, 'not', 'yet', 'created');
+    expect(existsSync(dir)).toBe(false);
+    process.env.WAYANG_DESKTOP_USER_DATA = dir;
+    applyElectronPathOverrides();
+    expect(existsSync(dir)).toBe(true);
+    expect(app.setPath).toHaveBeenCalledWith('userData', dir);
+  });
+
+  it('leaves the other path classes alone — they only flow through getPaths()', () => {
+    process.env.WAYANG_DESKTOP_USER_DATA = join(base, 'user-data');
+    process.env.WAYANG_DESKTOP_LOGS = '/ov/logs';
+    process.env.WAYANG_DESKTOP_CACHES = '/ov/caches';
+    applyElectronPathOverrides();
+    expect(app.setPath).toHaveBeenCalledTimes(1);
   });
 });
 

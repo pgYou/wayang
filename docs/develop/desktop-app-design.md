@@ -76,7 +76,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 - **装载**：配置解析上移已落地（monorepo-design.md 4.1）。desktop 配置来源为自身信封文件——经平台配置模块（2.6）取得的 userData 路径下 `config.json`（决策九，2.11）：main 进程全权装载信封中的 `wayangConfig`、经 `validateConfig` 校验，以 `WAYANG_CONFIG_OBJECT` env 把合法 `WayangConfig` 对象交接给 utility；utility 侧 env 对象优先；utility 手动运行（壳外直启）时回退读 `--config` 文件的调试语义保留。冷启动遇 `config.json` 不存在、校验失败或必要核心缺失不再走 crashed 状态 UX，改经欢迎页与 onboard 产出配置（2.11）；`~/.wayang.config.json` 仅在「导入 CLI 配置」动作中被读取且只读，desktop 永不写入、运行期永不依赖，CLI 侧行为不受任何影响；
 - **热更**：无单一 `UPDATE_CONFIG` 大方法，core 暴露 8 个细粒度 update 方法——`updateProvider` / `updateModel` / `addProvider` / `addModel` / `removeProvider` / `removeModel` / `updateControllerModel` / `updateWorkerSettings`——每个方法的 schema 即字段白名单，宿主直调对应方法，可用 protocol 纯函数在发起前本地预校验。设置页（域三）按所选字段映射到对应方法，映射关系随契约入 `ipc-contract.ts`；
-- **`WAYANG_DESKTOP_*` env**（`WAYANG_DESKTOP_WORKSPACE` / `WAYANG_DESKTOP_SESSION`）：定位为 dev 调试覆盖入口（直达指定工作区与 resume 会话），正式路径不依赖；设置页落地后移除（域三）。
+- **`WAYANG_DESKTOP_*` env**（`WAYANG_DESKTOP_USER_DATA` / `WAYANG_DESKTOP_LOGS` / `WAYANG_DESKTOP_CACHES` / `WAYANG_DESKTOP_WORKSPACE`，另有 `WAYANG_DESKTOP_SESSION` / `WAYANG_DESKTOP_LOG_LEVEL`）：定位为 dev 调试覆盖入口，装包应用不依赖。`pnpm run dev` 经启动壳 `apps/desktop/scripts/dev.mjs` 注入目录三项，把 dev 的运行期数据与日志收进仓库根的 `.wayang-desktop/`（已 gitignore，每个 checkout 各一份，两份 worktree 可同时跑 dev）。覆盖值一律解析成绝对路径再下发（server 经 argv 拿到的目录不能依赖它自己的 cwd）；userData 的覆盖另经 `app.setPath` 落到 Electron 本身——Chromium 存储与单实例锁都在 userData 里，所以这一步在主进程最先执行、先于单实例锁（`applyElectronPathOverrides`，2.6）。
 
 ### 2.5 存储与目录基线
 
@@ -91,6 +91,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 | defaultWorkerWorkspace | `~/.agents/wayang-workspace`（启动自动 mkdir） | 未显式指定项目目录时的默认 worker 工作区 |
 | controllerWorkspace | `~`（`os.homedir()`） | 进程工作目录与 Controller 起点 |
 
+- **dev 目录**：`pnpm run dev` 不落上表的系统目录——数据 / 日志 / 缓存收进仓库根 `.wayang-desktop/{data,logs,caches}`（启动壳经 `WAYANG_DESKTOP_*` env 注入，见 2.4），装包应用不受影响。不随 dev 目录走的仍在原位：`~/.wayang.config.json`（导入源，只读）、`~`（controllerWorkspace）、默认 worker 工作区（设置页的偏好照常生效）；
 - **切换时点**：域一落地、域四打包前完成。注入面改动集中、成本可控；拖后则 `~/.wayang/sessions` 下桌面会话积累越多、迁移越痛，且装包应用写 `~/.wayang` 不合规；
 - **与 CLI 数据隔离**：`~/.wayang/sessions` 仍为 CLI 会话地，与桌面数据隔离；desktop 对 `~/.wayang` 域的唯一触达是「导入 CLI 配置」动作只读 `~/.wayang.config.json`（决策九，2.11），除此之外零读写；
 - **跨平台**：Windows / Linux 目录规范不在本次范围（第 1 节明确不做第 1 项）；路径纪律先行——路径与平台常量一律经平台配置模块（2.6）取值，禁止直调 `app.getPath` 与手拼平台路径，平台差异收敛为模块内 override 分支。
@@ -101,7 +102,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 - **定位**：`src/shared/platform-config.ts` 是进程内唯一的路径与平台常量来源（单一产源）；
 - **API 形态**：`getPaths()` 返回类型化路径集，覆盖现有消费面（userData / logs / caches / dataDir 等，即 2.5 目录基线全表）；`getPlatformConfig()` 返回平台相关常量（平台标识、协议名等）；
-- **实现规则**：模块内部是全应用唯一允许调用 `app.getPath` 的位置，对外永不暴露 Electron 原生路径 API；每类路径预留 override 入口——现有 `WAYANG_DESKTOP_*` env 即第一组 override（语义见 2.4），未来设置页自定义 dataDir、Windows / Linux 分支一律走同一 override 机制，不改消费方；
+- **实现规则**：模块内部是全应用唯一允许调用 Electron 路径 API（`app.getPath` / `app.setPath`）的位置，对外永不暴露 Electron 原生路径 API；每类路径预留 override 入口——现有 `WAYANG_DESKTOP_*` env 即第一组 override（语义见 2.4），未来设置页自定义 dataDir、Windows / Linux 分支一律走同一 override 机制，不改消费方。其中 userData 的覆盖不只经 `getPaths()` 生效，还由 `applyElectronPathOverrides()` 用 `app.setPath` 推给 Electron 本身（主进程第一件事，先于单实例锁）；
 - **调用方纪律**：任何模块不得直接调用 `app.getPath` 或手拼平台路径，一律经该模块取值（第 5 节）；模块支持注入假路径，路径解析与 override 优先级可独立单测；
 - **与 core 注入面的衔接**：desktop 向 core 注入的 `StoragePaths` / `WorkspacePolicy`（monorepo-design.md 4.2 注入面）的值即由该模块产出，存储目录切换与信封存储（4.1）取值同源。
 
@@ -253,7 +254,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 ## 5. 边界与纪律
 
 - **渲染层边界**（check-boundaries 机械检查，monorepo-design.md 3.5）：desktop renderer 只 import protocol 的类型与自身 IPC 胶水，禁止 import core（Node 内建依赖进浏览器环境必炸）；preload 只经 contextBridge 暴露白名单 api；跨包引用一律 `@wayang-ai/*` 包名，`@/` 必须解析到本包 `src/`；desktop 与 cli 互不 import、互不引用对方产物；
-- **单实例**：`requestSingleInstanceLock` 于 main 首行前置，第二实例退出并聚焦已有窗口（域四落地）；
-- **调用方纪律**：任何模块不得直接调用 `app.getPath` 或手拼平台路径，路径与平台常量一律经平台配置模块（2.6）取值——全应用唯一 `app.getPath` 调用点即该模块；装包应用不写 `~/.wayang`；
+- **单实例**：`requestSingleInstanceLock` 于 main 首行前置（只有 dev / debug 的路径覆盖 `applyElectronPathOverrides` 排在它前面——锁在 userData 里），第二实例退出并聚焦已有窗口（域四落地）；
+- **调用方纪律**：任何模块不得直接调用 Electron 路径 API（`app.getPath` / `app.setPath`）或手拼平台路径，路径与平台常量一律经平台配置模块（2.6）取值——全应用唯一的调用点即该模块；装包应用不写 `~/.wayang`；
 - **进程纪律**：连接状态机只存在于 main，renderer 经 `wayang:status` 消费；renderer 不持有进程 / 连接概念；
 - **研发流程**（AGENTS.md）：开发中发现的问题先开 issue（现象 / 影响 / 期望行为 / 验收标准），不以对话记录或 TODO 注释代替；修复合入时 commit 信息与合入说明引用 `Fixes #N` / `Refs #N`；门槛全绿才合入（`npm run lint` / `npx vitest run` / `npm run build`，一律经 turbo）；rebase 节奏——本次开发期间不主动 rebase `release/1.0.0`（88ae400 已还清接缝债），仅当 release 动到 serverMain / protocol / 桥位置时同步 rebase，合入前做最终一次。

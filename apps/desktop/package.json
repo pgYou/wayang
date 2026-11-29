@@ -8,7 +8,7 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/dev.mjs",
     "build": "electron-vite build && cp ../../apps/cli/dist/mcp-bridge-entry.js out/main/",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit && eslint src/",

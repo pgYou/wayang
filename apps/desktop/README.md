@@ -17,13 +17,18 @@ server（NDJSON-RPC，与 CLI 同协议只换传输层）；renderer 为 React 1
 pnpm install && ppnpm run build        # cli/core/protocol 产物就绪（MCP 桥源 apps/cli/dist/）
 
 # apps/desktop
-pnpm run dev                         # electron-vite dev（热更 renderer）
+pnpm run dev                         # 经 scripts/dev.mjs 启动 electron-vite dev（热更 renderer）
 pnpm test                        # vitest 单测
 pnpm run lint                        # tsc --noEmit + eslint src/
 ```
 
-dev 运行期数据落在 Electron 默认目录（`~/Library/Application Support/@wayang-ai/desktop`
-等，均经平台配置模块取值，可用 `WAYANG_DESKTOP_*` env 覆盖调试）。
+dev 的运行期数据与日志落在仓库根的 `.wayang-desktop/`（已 gitignore），每个 checkout
+各一份：`data/`（配置 `config.json`、会话、窗口状态、Chromium 档案）、`logs/`（`main.log`
+与 server 日志）、`caches/`。启动壳 `scripts/dev.mjs` 只是把这三个目录经 `WAYANG_DESKTOP_*`
+env 交给应用（路径的取值与 Electron 侧的重定向都在平台配置模块 `src/shared/platform-config.ts`），
+启动时会把三个位置打印出来。已经设好的同名 env 原样保留；绕过启动壳直接跑
+`electron-vite dev` 就是 Electron 默认目录（`~/Library/Application Support/@wayang-ai/desktop`
+等）。换 checkout、清空重来都只动这一个目录。
 
 ## 构建与分发
 
@@ -55,7 +60,8 @@ pnpm run dist:dir                    # 同上但 --dir：解包 .app（冒烟/�
   electron-builder 自动转 `icon.icns`；`BrowserWindow` icon 引用同源资产，
   打包态 mac 使用 bundle 图标，desktop 内不复制图标副本。
 - **单实例**：`src/main/index.ts` 首行 `requestSingleInstanceLock`——第二实例
-  直接退出，锁持有方聚焦已有窗口（Application 注册 `second-instance`）。
+  直接退出，锁持有方聚焦已有窗口（Application 注册 `second-instance`）。锁在
+  userData 里，所以 dev 的数据目录换到仓库内之后，两份 checkout 可以同时跑 dev。
 - **应用标识**：appId `ai.wayang.desktop`、productName `Wayang`；打包应用
   userData 为 `~/Library/Application Support/Wayang`（经 extraMetadata 注入
-  productName，与 dev 目录天然隔离）。
+  productName），与 dev 的仓库内目录互不相干。

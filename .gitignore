@@ -5,6 +5,8 @@ dist/
 .DS_Store
 .vscode/
 .wayang/
+# desktop dev（apps/desktop/scripts/dev.mjs）的运行期数据与日志
+.wayang-desktop/
 .claude/analysis/
 .agents/
 .agent
