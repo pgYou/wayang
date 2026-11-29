@@ -8,7 +8,7 @@ export function PendingDivider({ count }: { count: number }) {
       role="separator"
       aria-label="待处理"
       data-testid="pending-divider"
-      className="flex items-center gap-2 text-[11px] text-muted-foreground/80"
+      className="flex items-center gap-2 text-[12px] text-muted-foreground/80"
     >
       <span className="h-px flex-1 bg-border" />
       <span>
