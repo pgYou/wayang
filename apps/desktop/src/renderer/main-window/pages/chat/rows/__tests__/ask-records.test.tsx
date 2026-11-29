@@ -70,6 +70,19 @@ describe('parseAskRecord', () => {
     expect(parseAskRecord('not json', 'Yes')).toBeNull();
     expect(parseAskRecord(JSON.stringify({ command: 'ls' }), '')).toBeNull();
   });
+
+  it('markdown markers are dropped for the compact card; identifiers keep their underscores', () => {
+    const record = parseAskRecord(
+      askArgs([{ message: '迁移方式？表很大（约 **8000 万行**），见 [文档](https://example.com)', type: 'select' }]),
+      JSON.stringify([{ question: '迁移方式？', answer: '[Other] 用 `pnpm run dev`，ask_user_question 不变' }]),
+    );
+    expect(record?.pairs[0]).toEqual({
+      question: '迁移方式？表很大（约 8000 万行），见 文档',
+      answer: '用 pnpm run dev，ask_user_question 不变',
+      skipped: false,
+    });
+    expect(parseAskRecord(askArgs([{ message: '## 标题\n- 第一项', type: 'text' }]))?.pairs[0].question).toBe('标题\n- 第一项');
+  });
 });
 
 describe('AskRecordItem', () => {
