@@ -131,6 +131,26 @@ describe('AskRecordItem', () => {
     expect(byTestId('ask-record-skipped', container).textContent).toBe('已跳过');
   });
 
+  it('is collapsed to its header line by default and toggles on click', () => {
+    act(() => {
+      root.render(
+        <AskRecordItem
+          tool={tool({ callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]), resultText: JSON.stringify([{ question: '迁移方式？', answer: '灰度' }]) })}
+        />,
+      );
+    });
+    const head = byTestId('ask-record', container);
+    // Header only: the Q/A rows live in the collapsible body, not in the button.
+    expect(head.textContent).toBe('向用户提问1 题已回答');
+    expect(head.getAttribute('data-state')).toBe('closed');
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    click(head);
+    expect(head.getAttribute('data-state')).toBe('open');
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    click(head);
+    expect(head.getAttribute('data-state')).toBe('closed');
+  });
+
   it('while the user is still answering it says so instead of showing empty answers', () => {
     act(() => {
       root.render(<AskRecordItem tool={tool({ status: 'loading', callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]) })} />);
@@ -241,7 +261,8 @@ describe('assistant rows route questions and answers to their own rows', () => {
       );
     });
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(1);
-    expect(byTestId('ask-record', container).textContent).toContain('问迁移方式？答灰度');
+    expect(byTestId('ask-record-status', container).textContent).toBe('1 题已回答');
+    expect(byTestId('ask-record-row', container).textContent).toBe('问迁移方式？答灰度');
     expect(byTestId('worker-answer', container).textContent).toContain('清理日志库');
   });
 

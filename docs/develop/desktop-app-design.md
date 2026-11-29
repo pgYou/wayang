@@ -67,7 +67,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 
 **ask_user_question 的回答面板**（`pages/chat/parts/ask-panel.tsx`，占输入栏的位置、与输入栏同一套浮层容器与宽度，不受滚动影响）：一次调用的 1–5 道题逐题显示；选项竖排、一整行一个，select 的末项固定是「其他（自行输入）」（点开原地换成输入框，答案带 `[Other] ` 前缀）；`default` 指向的项用灰底标出并获得焦点（Enter 即选）；每题可「跳过」、Esc 跳过当前题，跳过的题回 `[SKIPPED]`；右上角是进度 n/m 与关闭（关闭 = 剩下的题全部跳过）；问题文本按 Markdown 渲染；输入态 Enter 提交 / Shift+Enter 换行。回答一题一送，都走同一个 `answerInquiry`。
 
-assistant 行按步骤里真实发生的顺序排——思考 → 正文 → 工具（一步之内模型先写字再调工具）。时间线里问与答不画成折叠的工具行（`rows/ask-records.tsx`）：`ask_user_question` 是一张「问 → 答」卡（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）；worker 提问是问题全文可见的行（`context` 可展开），controller 的 `respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行——三者在时间线上各占原位，靠 `#短号`（inquiryId 末四位）对应。
+assistant 行按步骤里真实发生的顺序排——思考 → 正文 → 工具（一步之内模型先写字再调工具）。时间线里问与答不画成折叠的工具行（`rows/ask-records.tsx`）：`ask_user_question` 是一张可折叠的「问 → 答」卡——默认收起成一行「向用户提问 · n 题已回答，m 题跳过」，点开看每题的问答（跳过的标「已跳过」；老会话里的 `inquire` 调用同样识别）；worker 提问是问题全文可见的行（`context` 可展开），controller 的 `respond_inquiry` 是「已答复 worker 提问」行（展开看 worker 的问题与给它的答复），提问超时也有自己的行——三者在时间线上各占原位，靠 `#短号`（inquiryId 末四位）对应。
 
 ### 2.3 与 core / protocol 的接缝
 
