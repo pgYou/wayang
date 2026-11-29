@@ -14,13 +14,13 @@ import { cn } from '@/renderer/shared/lib/cn';
  * 负外边距抵消 hover 胶囊的 padding：静态时内容与行左缘对齐。
  */
 export const LINE_BUTTON_CLASS =
-  '-mx-2 inline-flex max-w-full h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted';
+  '-mx-2 inline-flex max-w-full h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted';
 
 /**
  * 行内标签（Badge）的小一档尺寸：带底色和描边的小块，同字号会显得比旁边的正文大，
- * 所以高度 16px、内文 10px（正文 12px）。圆角由调用方给（胶囊 rounded-full / 方标签 rounded-md）。
+ * 所以高度 16px、内文 11px（正文 13px）。圆角由调用方给（胶囊 rounded-full / 方标签 rounded-md）。
  */
-export const LINE_BADGE_CLASS = 'h-4 gap-1 px-2 py-0 text-[10px] leading-3';
+export const LINE_BADGE_CLASS = 'h-4 gap-1 px-2 py-0 text-[11px] leading-3';
 
 export function LineChevron({ open, className }: { open: boolean; className?: string }) {
   return (

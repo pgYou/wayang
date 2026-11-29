@@ -69,7 +69,7 @@ export function PairEventRow({ testId, cardTestId, state, Lead, verb, emoji, nou
           {verb && <span>{verb}</span>}
           {emoji && (
             // emoji 位图填满整个字身，同字号下比汉字显大一圈：与内文同字号后再缩 0.9。
-            <span aria-hidden className="text-[10px] leading-none scale-90">
+            <span aria-hidden className="text-[11px] leading-none scale-90">
               {emoji}
             </span>
           )}

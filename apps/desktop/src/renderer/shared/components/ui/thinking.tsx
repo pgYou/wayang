@@ -168,7 +168,7 @@ export function Thinking({
       <button
         type="button"
         className={cn(
-          'wayang-thinking-header flex h-6 cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground',
+          'wayang-thinking-header flex h-6 cursor-pointer items-center gap-1 text-[13px] text-muted-foreground transition-colors hover:text-foreground',
           classNames.header,
         )}
         onClick={toggleExpand}

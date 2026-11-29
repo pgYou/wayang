@@ -245,7 +245,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
             )}
             {unreadSignalItems.map((item) => renderRow(item, false, false, pairs))}
             {busy && streamingItems.length === 0 && (
-              <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+              <div className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <span className="size-1.5 animate-pulse rounded-full bg-sky" />
                   <span className="size-1.5 animate-pulse rounded-full bg-sky/70" />

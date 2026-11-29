@@ -167,12 +167,12 @@ export const AssistantRow = memo(function AssistantRow({
       {content && showActions && (
         <div
           className={cn(
-            'mt-1 flex h-6 items-center gap-1 text-xs text-muted-foreground transition-opacity',
+            'mt-1 flex h-6 items-center gap-1 text-[13px] text-muted-foreground transition-opacity',
             pinnedActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           )}
         >
           {item.timestamp > 0 && (
-            <span className="font-mono text-[11px] leading-none text-muted-foreground/70">
+            <span className="font-mono text-[12px] leading-none text-muted-foreground/70">
               {formatMessageTime(item.timestamp)}
             </span>
           )}

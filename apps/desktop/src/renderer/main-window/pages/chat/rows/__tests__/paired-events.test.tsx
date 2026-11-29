@@ -362,7 +362,7 @@ describe('permission request rows (signal side)', () => {
     expect(row.textContent).toContain('完成');
     const tag = row.querySelector('[data-slot="badge"]')!;
     expect(tag.className).toContain('h-4');
-    expect(tag.className).toContain('text-[10px]');
+    expect(tag.className).toContain('text-[11px]');
     expect(tag.className).toContain('bg-success/10');
   });
 });
