@@ -4,6 +4,7 @@ import { Badge } from '@/renderer/shared/components/ui/badge';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
 import { LINE_BADGE_CLASS, LINE_BUTTON_CLASS, LineCard, LineChevron, LineText } from './line-parts';
+import { revealGroupOf } from '../signal-groups';
 import type { PairState } from './paired-events-model';
 import type { PairedTool } from './paired-tool';
 import './paired-event-line.scss';
@@ -130,20 +131,27 @@ const FLASH_MS = 1400;
 /**
  * 回到成对事件的另一半（请求行）：那一行在视线外才滚动过去（居中），然后让它闪一下。
  * 闪烁只是「就是这一行」的提示——行头底色从 sky-soft 淡出（paired-event-line.scss）。
+ * 请求行可能收在某个 signal 组里：先请那个组展开，等动画走完再定位（位置才稳定）。
  */
 export function locatePair(key: string): void {
   const row = document.querySelector<HTMLElement>(`[data-pair="${key.replace(/"/g, '\\"')}"]`);
   if (!row) return;
-  const scroller = scrollParent(row);
-  if (scroller && !inView(row.getBoundingClientRect(), scroller.getBoundingClientRect())) {
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    row.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-  }
-  flash(row);
+  const locate = (): void => {
+    const scroller = scrollParent(row);
+    if (scroller && !inView(row.getBoundingClientRect(), scroller.getBoundingClientRect())) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+    flash(row);
+  };
+  // 目标在收起的 signal 组里：先请组展开，等动画走完再定位；不在组里就照常同步定位。
+  const opening = revealGroupOf(row);
+  if (opening) void opening.then(locate);
+  else locate();
 }
 
 /** The nearest ancestor that actually scrolls (the chat scroller in the app). */
-function scrollParent(el: HTMLElement): HTMLElement | null {
+export function scrollParent(el: HTMLElement): HTMLElement | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
     const { overflowY } = getComputedStyle(p);
     if (overflowY === 'auto' || overflowY === 'scroll') return p;

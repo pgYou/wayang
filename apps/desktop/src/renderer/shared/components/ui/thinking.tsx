@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { ChevronRightIcon } from 'lucide-react';
+import { Brain, ChevronRightIcon } from 'lucide-react';
 import { cn } from '@/renderer/shared/lib/cn';
 import { formatDuration } from '@/renderer/shared/lib/chat-metrics';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
@@ -180,28 +180,31 @@ export function Thinking({
   return (
     <div
       className={cn(
-        'wayang-thinking rounded-lg',
+        'wayang-thinking flex flex-col rounded-lg',
         className,
         classNames.root,
       )}
     >
-      {/* Header — 可点击折叠/展开 */}
+      {/* Header — 可点击折叠/展开。与时间线的行头是同一个形式（line-parts 的行头按钮）：
+          语义图标在最前（思考 = 大脑，进行中带进行色），文字，折叠箭头跟在文字后面；
+          24px 高、hover 胶囊，负外边距让静止时与行左缘对齐。 */}
       <button
         type="button"
         className={cn(
-          'wayang-thinking-header flex h-6 cursor-pointer items-center gap-1 text-[13px] text-muted-foreground transition-colors hover:text-foreground',
+          'wayang-thinking-header -mx-2 inline-flex h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted',
           classNames.header,
         )}
         onClick={toggleExpand}
         aria-expanded={expanded ?? false}
       >
+        <Brain className={cn('size-3 shrink-0', Boolean(loading) && 'text-sky')} />
+        <span className="select-none">{resolvedTitle}</span>
         <ChevronRightIcon
           className={cn(
-            'size-3.5 shrink-0 transition-transform duration-200',
+            'size-3 shrink-0 transition-transform duration-200',
             expanded && 'rotate-90',
           )}
         />
-        <span className="select-none">{resolvedTitle}</span>
       </button>
 
       {/* Content — 折叠/展开；限高，超出在框内滚动 */}

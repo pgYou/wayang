@@ -12,6 +12,7 @@ import { act } from 'react';
  */
 
 vi.mock('lucide-react', () => ({
+  Brain: (props: Record<string, unknown>) => <span data-icon="brain" {...props} />,
   ChevronRightIcon: (props: Record<string, unknown>) => <span data-icon="chevron" {...props} />,
 }));
 vi.mock('../collapse', () => ({
@@ -68,6 +69,24 @@ describe('Thinking — 耗时标签', () => {
       vi.advanceTimersByTime(28_000);
     });
     expect(headerText(container)).toBe('思考中 1m 1s');
+
+    act(() => root.unmount());
+  });
+
+  it('行头与时间线的行同一个形式：大脑图标在最前，折叠箭头跟在文字后面', () => {
+    const root = render(container, { loading: true, startedAt: Date.now(), children: '推理文本' });
+    const header = container.querySelector('.wayang-thinking-header') as HTMLElement;
+    const icons = [...header.querySelectorAll('[data-icon]')];
+    expect(icons.map((icon) => icon.getAttribute('data-icon'))).toEqual(['brain', 'chevron']);
+    // 图标夹着文字：大脑是第一个子节点，箭头是最后一个。
+    expect(header.firstElementChild).toBe(icons[0]);
+    expect(header.lastElementChild).toBe(icons[1]);
+    // 进行中：大脑带进行色；结束后回到灰字。
+    expect(icons[0].classList.contains('text-sky')).toBe(true);
+    act(() => {
+      root.render(<Thinking loading={false} startedAt={Date.now()} durationMs={1_000} children="推理文本" />);
+    });
+    expect(container.querySelector('[data-icon="brain"]')?.classList.contains('text-sky')).toBe(false);
 
     act(() => root.unmount());
   });
