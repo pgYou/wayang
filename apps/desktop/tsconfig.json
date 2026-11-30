@@ -7,6 +7,6 @@
     },
     "types": ["node"]
   },
-  "include": ["src/**/*", "electron.vite.config.ts", "vitest.config.ts"],
+  "include": ["src/**/*", "electron.vite.config.ts", "electron-builder.config.ts", "vitest.config.ts"],
   "exclude": ["node_modules", "out", "dist"]
 }

@@ -12,6 +12,7 @@ import { app, type BrowserWindow } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { initMainLogger } from './logger';
+import { installDevDockIcon } from './app-icon';
 import { UnifiedLogger } from './unified-logger';
 import { WindowManager } from './window-manager';
 import { SecurityGuard } from './security-guard';
@@ -140,6 +141,10 @@ export class Application {
   /** Assemble the components once Electron is ready. */
   private async start(): Promise<void> {
     const log = this.logger as UnifiedLogger;
+
+    // Dev runs node_modules' Electron.app, whose bundle icon is Electron's:
+    // hand the mark to the Dock (a no-op once packaged — §2.10).
+    installDevDockIcon((error) => log.warn('dock icon not set', { error: String(error) }));
 
     // GUI PATH fix: launchd hands a Finder-launched app
     // /usr/bin:/bin:/usr/sbin:/sbin, so agents spawned by the server cannot

@@ -103,6 +103,11 @@ vi.mock('../shell-env', () => ({
   resolveShellPath: shellEnvState.resolveShellPath,
 }));
 
+const dockIconState = vi.hoisted(() => ({ installDevDockIcon: vi.fn() }));
+vi.mock('../app-icon', () => ({
+  installDevDockIcon: dockIconState.installDevDockIcon,
+}));
+
 import { Application } from '../application';
 
 /** Let the whenReady → start() promise chain settle. */
@@ -118,6 +123,7 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
     windowsState.instances.length = 0;
     sessionState.instances.length = 0;
     sessionState.pathsAtStart.length = 0;
+    dockIconState.installDevDockIcon.mockClear();
     shellEnvState.resolveShellPath.mockReset();
     shellEnvState.resolveShellPath.mockResolvedValue({
       path: '/shell/bin:/usr/bin',
@@ -130,6 +136,14 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
   it('registers the second-instance handler at run()', () => {
     new Application().run();
     expect(electronState.handlers.has('second-instance')).toBe(true);
+  });
+
+  it("asks for the Wayang mark in the Dock at boot (dev runs Electron.app, whose icon is Electron's)", async () => {
+    new Application().run();
+    await flush();
+    expect(dockIconState.installDevDockIcon).toHaveBeenCalledTimes(1);
+    // A failed set is reported through the callback, never thrown.
+    expect(dockIconState.installDevDockIcon).toHaveBeenCalledWith(expect.any(Function));
   });
 
   it('a second-instance event focuses the single window after boot', async () => {

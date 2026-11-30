@@ -32,6 +32,14 @@
       "cache": false,
       "persistent": true,
       "interactive": true
+    },
+    "dist": {
+      "dependsOn": ["^build", "@wayang-ai/cli#build"],
+      "cache": false
+    },
+    "dist:dir": {
+      "dependsOn": ["^build", "@wayang-ai/cli#build"],
+      "cache": false
     }
   }
 }

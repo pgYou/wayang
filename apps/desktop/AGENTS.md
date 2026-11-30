@@ -9,8 +9,13 @@ pnpm dev          # Electron 开发模式（经 scripts/dev.mjs 启动 electron-
 pnpm test         # vitest 单测（含 ui-discipline / renderer-boundary / 纪律测试）
 pnpm run lint     # tsc --noEmit + eslint
 pnpm run build    # electron-vite 三段构建（main / preload / renderer）
-pnpm run dist:dir # 打包冒烟（含 runtime deps staging）
+pnpm run dist:dir # 打包冒烟（含 runtime deps staging；上游产物需已构建——仓库根 pnpm run desktop:dist:dir 会自动先构建）
 ```
+
+## 打包
+
+- 配置在 `electron-builder.config.ts`（带注释、tsc 类型检查；脚本经 `--config` 显式加载，package.json 不放 `build` 字段）。只出 Apple Silicon macOS 的 arm64 dmg；签名是 ad-hoc（本仓没有 Developer ID 证书）。
+- 应用图标是 `assets/logo/wayang-app-icon.{icns,1024.png}`（dev 的 Dock 用带 DEV 缎带的 `wayang-app-icon-dev-1024.png`），都由 `scripts/gen-app-icon.mjs` 从 `wayang-mark-icon.svg` 生成、产物入库。改了标就重跑生成器，不要手工改这几个文件；打包不跑生成器。
 
 ## 目录结构
 
