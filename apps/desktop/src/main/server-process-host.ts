@@ -108,14 +108,21 @@ export interface ServerProcessHostDeps {
  * wired to it (rpc, state store, supervisor) and its exit signal. Rebuilt
  * from scratch on every (re)boot — a resume is a full re-fork, never a
  * half-repaired connection.
+ *
+ * The wiring exists from the fork on; `store` and `supervisor` only once the
+ * server reported ready (they need a live RPC). Until then they are undefined —
+ * readers go through the phase-guarded accessors rather than trusting the
+ * object's shape.
  */
 interface ServerWiring {
   child: UtilityProcess;
   rpc: RpcClient;
-  store: RemoteStateStore;
+  /** Set when the boot reaches ready. */
+  store: RemoteStateStore | undefined;
   exited: Promise<number | null>;
   ready: { sessionId?: string; sessionDir?: string };
-  supervisor: RemoteSupervisor;
+  /** Set when the boot reaches ready. */
+  supervisor: RemoteSupervisor | undefined;
   /** Latest stderr tail (crash/timeout diagnostics). */
   stderrTail: () => string;
 }
@@ -275,12 +282,18 @@ export class ServerProcessHost {
    * RemoteStateStore has a value for is pushed once more through the state
    * channel. Used on `did-finish-load` so a refreshed window has content
    * immediately.
+   *
+   * A no-op until a boot has reached ready: the window can finish loading
+   * while the server is still booting (first launch, a relaunch mid-boot),
+   * and there is no cache to replay yet — the normal boot path seeds the
+   * window. Used to throw on the not-yet-built store (uncaught in main).
    */
   resendSnapshot(): void {
-    const wiring = this.wiring;
-    if (!wiring) return;
+    const wiring = this.phase === 'ready' ? this.wiring : null;
+    if (!wiring?.store) return;
+    const { store } = wiring;
     for (const [target, path] of STATE_SLICE_PATHS) {
-      const data = wiring.store.getSnapshot(target, path);
+      const data = store.getSnapshot(target, path);
       if (data !== undefined) {
         this.sendState({ target, path, data });
       }
@@ -362,14 +375,15 @@ export class ServerProcessHost {
     });
 
     // Register before awaiting ready so a quit racing the boot can still
-    // reach (and stop) the freshly forked child.
+    // reach (and stop) the freshly forked child. store/supervisor follow once
+    // the server is ready (see ServerWiring).
     const wiring: ServerWiring = {
       child,
       rpc,
-      store: undefined as unknown as RemoteStateStore,
+      store: undefined,
       exited,
       ready: {},
-      supervisor: undefined as unknown as RemoteSupervisor,
+      supervisor: undefined,
       stderrTail: () => stderrTail,
     };
     this.wiring = wiring;

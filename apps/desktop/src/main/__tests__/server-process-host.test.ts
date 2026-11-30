@@ -365,4 +365,23 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     expect(stateEvents.length).toBe(before + 10);
     await host.stop();
   });
+
+  it('resendSnapshot while the server is still booting is a no-op, not a throw', async () => {
+    setup();
+    const host = makeHost();
+    // The window reports did-finish-load whenever it is done loading — on a
+    // first launch that lands while the server is still booting. The wiring
+    // exists from the fork on; its state store only once the server is ready.
+    const starting = host.start();
+    expect(host.currentPhase).toBe('starting');
+    expect(() => host.resendSnapshot()).not.toThrow();
+    expect(stateEvents.length).toBe(0);
+    await starting;
+    // Once ready the replay works as usual.
+    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(10));
+    const before = stateEvents.length;
+    host.resendSnapshot();
+    expect(stateEvents.length).toBe(before + 10);
+    await host.stop();
+  });
 });
