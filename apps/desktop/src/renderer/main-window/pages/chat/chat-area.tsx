@@ -15,7 +15,9 @@ import { SystemRow } from './rows/system-row';
 import { AssistantRow } from './rows/assistant-row';
 import { SignalRow } from './rows/signal-row';
 import { buildPairLookups, type PairLookups } from './rows/paired-events-model';
+import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
+import { SignalGroup } from './parts/signal-group';
 import { TurnNav } from './parts/turn-nav';
 
 interface ChatAreaProps {
@@ -156,6 +158,21 @@ export function ChatArea({ busy }: ChatAreaProps) {
     [conversationItems, busy],
   );
 
+  // Signal 组（见 signal-groups.ts）：非用户、非正文的连续段落收成一组，默认收起。展开状态
+  // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
+  // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
+  const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const setGroupOpen = useCallback((id: string, open: boolean): void => {
+    setOpenGroups((prev) => {
+      if (prev.has(id) === open) return prev;
+      const next = new Set(prev);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -225,12 +242,31 @@ export function ChatArea({ busy }: ChatAreaProps) {
         ) : (
           // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
           <div className="mx-auto flex w-full max-w-250 flex-col gap-3 px-12 pb-36">
-            {conversationItems.map((item, i) =>
-              renderRow(
-                item,
-                isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, i),
-                item.id === lastAssistantId,
-                pairs,
+            {blocks.map((block) =>
+              block.kind === 'row' ? (
+                renderRow(
+                  block.item,
+                  isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, block.index),
+                  block.item.id === lastAssistantId,
+                  pairs,
+                )
+              ) : (
+                <SignalGroup
+                  key={block.id}
+                  id={block.id}
+                  items={block.items}
+                  open={openGroups.has(block.id)}
+                  onOpenChange={setGroupOpen}
+                >
+                  {block.items.map((item, offset) =>
+                    renderRow(
+                      item,
+                      isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, block.index + offset),
+                      item.id === lastAssistantId,
+                      pairs,
+                    ),
+                  )}
+                </SignalGroup>
               ),
             )}
             {streamingItems.map((item, i, arr) =>

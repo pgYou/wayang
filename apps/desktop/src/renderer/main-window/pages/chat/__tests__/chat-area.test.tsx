@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import type { ControllerSignal, ConversationEntry, UserEntry } from '@wayang-ai/protocol';
-import { EEntryType } from '@wayang-ai/protocol/types/conversation';
+import { EEntryType, ESignalSubtype, type AssistantEntry, type SignalEntry, type SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { ChatArea } from '@/renderer/main-window/pages/chat/chat-area';
@@ -164,5 +164,169 @@ describe('ChatArea pending block', () => {
     expect(queryByTestId('pending-divider', container)).toBeNull();
     expect(allByTestId('pending-item', container)).toHaveLength(0);
     expect(container.textContent).toContain('帮我把测试也跑了');
+  });
+});
+
+/**
+ * Signal 组（见 signal-groups.ts）：时间线里「非用户、非正文」的连续段落收成一组、默认
+ * 收起；用户消息、有正文的输出、向用户提问的记录、系统错误行留在明面上。流式中的
+ * 那一轮由 ChatArea 单独渲染，永远在组外。
+ */
+describe('ChatArea signal groups', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(<ChatArea busy={false} />);
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    setConversation([]);
+    setStreaming([]);
+  });
+
+  const stamp = '2026-01-01T00:00:00.000Z';
+  const base = { parentUuid: null, sessionId: 's-1', timestamp: stamp };
+  const proseEntry = (n: number, text: string): AssistantEntry =>
+    ({ ...base, type: EEntryType.Assistant, uuid: `a-${n}`, message: { role: 'assistant', content: text } }) as AssistantEntry;
+  const toolEntry = (n: number, toolName: string, args: unknown): AssistantEntry =>
+    ({
+      ...base,
+      type: EEntryType.Assistant,
+      uuid: `a-${n}`,
+      message: { role: 'assistant', content: '' },
+      toolCalls: [{ toolCallId: `c-${n}`, toolName, arguments: JSON.stringify(args) }],
+      toolResults: [{ toolCallId: `c-${n}`, toolName, output: { type: 'text', value: 'ok' } }],
+    }) as AssistantEntry;
+  const signalEntry = (n: number, subtype: ESignalSubtype): SignalEntry =>
+    ({
+      ...base,
+      type: EEntryType.Signal,
+      uuid: `s-${n}`,
+      subtype,
+      workerId: 'w1',
+      workerType: 'puppet',
+      emoji: '🧸',
+      taskId: 't1',
+      taskTitle: '清理日志库',
+      content: '',
+    }) as SignalEntry;
+  const errorEntry = (n: number): SystemEntry =>
+    ({ ...base, type: EEntryType.System, uuid: `e-${n}`, subtype: 'error', content: 'LLM request failed after 3 attempts' }) as SystemEntry;
+  const setStreaming = (entries: ConversationEntry[]): void => {
+    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: entries });
+  };
+
+  /** Document order, as a list: a before b ⇔ a.compareDocumentPosition(b) has the FOLLOWING bit. */
+  const precedes = (a: Element, b: Element): boolean => (a.compareDocumentPosition(b) & 4) === 4;
+  const toggleGroup = (): void => {
+    act(() => {
+      byTestId('signal-group-toggle', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it('consecutive background rows between prose collapse into one closed group', () => {
+    act(() => {
+      setConversation([
+        userEntry(1),
+        proseEntry(2, '好，我分给两个 worker。'),
+        signalEntry(3, ESignalSubtype.WorkerStarted),
+        toolEntry(4, 'add_task', { title: '清理日志库' }),
+        signalEntry(5, ESignalSubtype.WorkerCompleted),
+        proseEntry(6, '两件事都做完了。'),
+      ]);
+    });
+    const groups = allByTestId('signal-group', container);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].getAttribute('data-state')).toBe('closed');
+    expect(byTestId('signal-group-toggle', groups[0]).textContent).toContain('添加 1 个任务');
+    // The group sits between the two prose rows; the user message and both prose rows stay outside.
+    const prose = [...container.querySelectorAll('.wayang-assistant-row')];
+    expect(prose.map((row) => row.closest('[data-testid="signal-group"]') === null)).toEqual([true, false, true]);
+    expect(precedes(prose[0], groups[0])).toBe(true);
+    expect(precedes(groups[0], prose[2])).toBe(true);
+    expect(container.querySelector('[data-turn-uuid]')?.closest('[data-testid="signal-group"]')).toBeNull();
+  });
+
+  it('the toggle opens and closes the group; an open trailing group stays open while more rows arrive', () => {
+    const first = [signalEntry(1, ESignalSubtype.TaskQueued), signalEntry(2, ESignalSubtype.WorkerStarted)];
+    act(() => {
+      setConversation(first);
+    });
+    expect(byTestId('signal-group', container).getAttribute('data-state')).toBe('closed');
+    expect(byTestId('signal-group-toggle', container).textContent).toContain('2 个任务启动');
+
+    toggleGroup();
+    expect(byTestId('signal-group', container).getAttribute('data-state')).toBe('open');
+    expect(container.querySelectorAll('.wayang-signal-row')).toHaveLength(2);
+
+    // Rows keep arriving at the end: the group keeps its id (and so its state), the summary follows.
+    act(() => {
+      setConversation([...first, signalEntry(3, ESignalSubtype.WorkerProgress)]);
+    });
+    expect(byTestId('signal-group', container).getAttribute('data-state')).toBe('open');
+    expect(container.querySelectorAll('.wayang-signal-row')).toHaveLength(3);
+    expect(byTestId('signal-group-toggle', container).textContent).toContain('1 次进度上报');
+
+    toggleGroup();
+    expect(byTestId('signal-group', container).getAttribute('data-state')).toBe('closed');
+  });
+
+  it('the streaming row is never folded: a trailing group ends right before it', () => {
+    act(() => {
+      root.render(<ChatArea busy />);
+    });
+    act(() => {
+      setConversation([userEntry(1), signalEntry(2, ESignalSubtype.WorkerStarted), signalEntry(3, ESignalSubtype.WorkerProgress)]);
+      setStreaming([proseEntry(9, '正在输出的那一轮')]);
+    });
+    const group = byTestId('signal-group', container);
+    const live = [...container.querySelectorAll('.wayang-assistant-row')].find((row) => row.textContent?.includes('正在输出的那一轮')) as HTMLElement;
+    expect(live.closest('[data-testid="signal-group"]')).toBeNull();
+    expect(precedes(group, live)).toBe(true);
+  });
+
+  it('a lone background row between prose stays as it is', () => {
+    act(() => {
+      setConversation([proseEntry(1, '先看一下。'), signalEntry(2, ESignalSubtype.WorkerCompleted), proseEntry(3, '做完了。')]);
+    });
+    expect(queryByTestId('signal-group', container)).toBeNull();
+    expect(container.querySelectorAll('.wayang-signal-row')).toHaveLength(1);
+  });
+
+  it('ask-the-user records and system errors stay in the open and split the groups around them', () => {
+    act(() => {
+      setConversation([
+        proseEntry(1, '可以。先确认一件事：'),
+        signalEntry(2, ESignalSubtype.WorkerStarted),
+        toolEntry(3, 'ask_user_question', { questions: [{ message: '归档保留多久？', type: 'select', options: ['30 天', '90 天'] }] }),
+        signalEntry(4, ESignalSubtype.WorkerProgress),
+        errorEntry(5),
+        signalEntry(6, ESignalSubtype.WorkerProgress),
+        signalEntry(7, ESignalSubtype.WorkerFailed),
+      ]);
+    });
+    // Each of them cuts the run: only the two rows after the error are left to form a group.
+    const groups = allByTestId('signal-group', container);
+    expect(groups).toHaveLength(1);
+    expect(byTestId('signal-group-toggle', groups[0]).textContent).toBe('1 次进度上报，1 个任务失败');
+    const ask = byTestId('ask-record', container);
+    const error = container.querySelector('.wayang-system-row') as HTMLElement;
+    expect(error.textContent).toContain('LLM request failed');
+    expect(ask.closest('[data-testid="signal-group"]')).toBeNull();
+    expect(error.closest('[data-testid="signal-group"]')).toBeNull();
+    expect(precedes(ask, error)).toBe(true);
+    expect(precedes(error, groups[0])).toBe(true);
   });
 });

@@ -113,6 +113,13 @@
 - 实机验收（Apple Silicon macOS）：解包 `.app` 在隔离数据目录启动——欢迎页、server 连接、第二实例退出、退出无残留进程均通过；dmg 挂载核验通过（`Applications` 快捷方式、卷图标）。「发消息 → worker 跑 bash → 设置热更」的装包实测待人工验收
 - 测试：`packaging.test.ts` 随配置重写（arm64 目标、ad-hoc 形态、icns 10 档、版本守卫、仓库根入口）；新增 dev Dock 图标单测
 
+### desktop：时间线里的 signal 组折叠与思考框行头
+
+- 时间线里连续的「非用户、非正文」行（worker 信号、只有工具调用或只有思考的 controller 步骤）收成一组，默认收起成一行概要：按事件类别计数（处理 N 次权限审批，添加 N 个任务，答复 N 次提问，N 次进度上报，N 个任务完成 / 失败……权限申请与它的回应算一件事）加「历时」。用户消息、有正文的输出、向用户提问的记录、系统错误行留在明面上并把前后切开；少于 2 条不成组。流式中的那一轮与待处理段永远在组外
+- 组头与时间线的行头是同一个形式（Activity 图标、概要、箭头在后），展开后组内的行照常平铺、不套卡片不缩进；展开时组头吸顶（贴在 header 下沿渐隐遮罩之下）并带一条分隔线，贴顶后往上铺一条页面底色的阴影盖住会漏出的行；点一下收起。组内的行常驻 DOM，点开的工具卡不因收起而丢；「查看申请 / 查看提问」的跳转遇到收起的组先展开再定位
+- 思考框（`ui/thinking.tsx`）行头统一：大脑图标在最前（进行中带进行色），文字，折叠箭头跟在文字后面；hover 与工具行一样是灰底胶囊
+- 测试：`signal-groups.test.ts`（分组规则、概要、历时）、`parts/__tests__/signal-group.test.tsx`（组头、切换、贴顶检测、跳转展开）、`chat-area.test.tsx`（组与流式行 / 提问记录 / 错误行的边界）、`thinking.test.tsx`（行头形式）
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

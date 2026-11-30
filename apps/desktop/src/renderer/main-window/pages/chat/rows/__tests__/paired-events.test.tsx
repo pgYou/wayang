@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
-import { act } from 'react';
+import { act, useState } from 'react';
 import {
   ESignalSubtype,
   type ControllerSignal,
@@ -14,6 +14,7 @@ import { signalToDisplayItem } from '@/renderer/shared/lib/display';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { AssistantRow } from '@/renderer/main-window/pages/chat/rows/assistant-row';
 import { SignalRow } from '@/renderer/main-window/pages/chat/rows/signal-row';
+import { SignalGroup } from '@/renderer/main-window/pages/chat/parts/signal-group';
 import { formatToolCall } from '@/renderer/main-window/pages/chat/rows/paired-events';
 import { inView } from '@/renderer/main-window/pages/chat/rows/paired-event-line';
 import {
@@ -535,6 +536,63 @@ describe('controller response rows (assistant side)', () => {
       rowBox = { top: 200, bottom: 224 };
       click(byTestId('worker-answer-jump', container));
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(target.hasAttribute('data-flash')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      scrollerEl.remove();
+    }
+  });
+
+  it('the request row sits in a collapsed signal group: the jump opens it first, then scrolls and flashes', async () => {
+    const originalComputed = globalThis.getComputedStyle;
+    const scrollIntoView = vi.fn();
+    const scrollerEl = document.createElement('div');
+    scrollerEl.getBoundingClientRect = () => ({ top: 100, bottom: 900 }) as DOMRect;
+    document.body.appendChild(scrollerEl);
+    scrollerEl.appendChild(container);
+    vi.stubGlobal(
+      'getComputedStyle',
+      (el: Element) => (el === scrollerEl ? { overflowY: 'auto' } : originalComputed(el)),
+    );
+    vi.useFakeTimers();
+    try {
+      const pairs = answered();
+      /** The request row lives in a collapsed group; whoever owns the group opens it on request. */
+      function Timeline() {
+        const [open, setOpen] = useState(false);
+        return (
+          <>
+            <SignalGroup id="q" items={[questionItem()]} open={open} onOpenChange={(_id, next) => setOpen(next)}>
+              <SignalRow item={questionItem()} pairs={pairs} />
+            </SignalGroup>
+            <AssistantRow
+              item={step(call('t1', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: '先删 30 天前的' }, { text: 'Answer delivered' }))}
+              pairs={pairs}
+            />
+          </>
+        );
+      }
+      act(() => {
+        root.render(<Timeline />);
+      });
+      const target = byTestId('worker-question', container).closest<HTMLElement>('.wayang-paired-event') as HTMLElement;
+      const group = target.closest<HTMLElement>('.wayang-signal-group') as HTMLElement;
+      expect(group.getAttribute('data-state')).toBe('closed');
+      // Out of view once it is on screen.
+      target.getBoundingClientRect = () => ({ top: 0, bottom: 24 }) as DOMRect;
+      target.scrollIntoView = scrollIntoView;
+
+      click(byTestId('worker-answer-jump', container));
+      // Asked to open right away; the scroll waits for the expand animation.
+      expect(group.getAttribute('data-state')).toBe('open');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(360);
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.calls[0][0]).toMatchObject({ block: 'center' });
       expect(target.hasAttribute('data-flash')).toBe(true);
     } finally {
       vi.useRealTimers();

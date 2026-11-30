@@ -49,6 +49,8 @@ src/
   例外：**动画驱动的动态测量值**（如折叠 max-height）允许命令式 `el.style.x` 设置——
   JSX 里仍禁 `style={{}}`（散落静态样式才是反模式）。
 - **间距走 4/8 网格**（py-1、gap-2…，不用 0.5 步进）；行类组件行高统一 `h-6`（24px）。
+- **时间线的行头是同一个形式**：语义图标在最前，文字，折叠箭头跟在文字后面；24px 高、hover 灰底胶囊（工具行 / 成对事件行用 `rows/line-parts`，思考框、signal 组头同形）。
+- **时间线里的背景信息折成 signal 组**（`pages/chat/signal-groups.ts`）：只有用户消息、有正文的输出、向用户提问的记录、系统错误行自己占位；新加的行类型先想清楚归哪边。
 - **样式模块化**：组件样式放同名 `.scss` 就近 import，`globals.css` 只保留 token 与 Tailwind 入口；
   `.scss` 里不用 `@apply`（Tailwind 的 Vite 插件不处理 scss 入口）。
 - **语义类名前缀 `wayang-*`**：需要 DevTools 定位 / 测试选择器 / 样式覆盖锚点时加（如 `wayang-user-row`）。
