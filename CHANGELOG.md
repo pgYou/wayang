@@ -104,6 +104,15 @@
 - 界面：desktop 与 CLI 本来就按「推理非空画思考块、`interrupted` 带中断标识」渲染，不依赖正文——只有思考的被中断条目显示思考块（desktop 默认折叠）加「已被中断」/ `⏹ interrupted`，中断标记行不变。desktop 思考框默认折叠时补上 `aria-expanded="false"`（原来这个状态下属性整个没渲染）
 - 测试：`controller-agent.test.ts` 新增「思考阶段中断保留思考」，正文阶段中断的用例补上「带上已输出的思考」；回放层新增「空正文的被中断条目回放成占位文本、不带 reasoning」「带正文的被中断条目只回放正文」；desktop、CLI 各补「只有思考的被中断条目」的显示用例
 
+### desktop：打包链路收口（Apple Silicon macOS）与应用图标
+
+- 应用图标：从品牌标 `assets/logo/wayang-mark-icon.svg` 生成 `wayang-app-icon.icns`（10 档 16 → 1024）与 1024 母版，留边到 Apple 图标网格（圆角方块占 824/1024），和 Dock 里的邻居等大；生成器是 `scripts/gen-app-icon.mjs`，产物入库，打包不依赖它。dev 的 Dock 图标此前一直是 Electron 的（dev 跑的是 node_modules 里的 `Electron.app`），现在启动时经 `app.dock.setIcon()` 显示带左上角 DEV 缎带的变体 `wayang-app-icon-dev-1024.png`（同一个生成器产出；仅 dev，和打包版同时开着时在 Dock 里分得清。macOS 上 `BrowserWindow` 的 icon 参数本就被忽略）
+- 打包配置从 `package.json` 的 `build` 字段迁到 `electron-builder.config.ts`（带注释、tsc 类型检查）；目标锁定 Apple Silicon，只出 `Wayang-<version>-arm64.dmg`
+- 签名：ad-hoc（本仓没有 Developer ID 证书）。electron-builder 26 找不到证书会整个跳过签名，而打包会改写 Info.plist；现在显式重签，`codesign --verify --deep --strict` 通过。Gatekeeper 不放行别的机器上下载来的包——对外分发要等证书（Developer ID + 公证）
+- 构建入口：`dist` / `dist:dir` 去掉内嵌的 `npm run build`；仓库根新增 `pnpm run desktop:dist` / `desktop:dist:dir`（turbo 自动先构建 cli / core / protocol）；desktop 与 CLI 版本不一致时构建直接失败（发布 tag 以 CLI 版本为准）
+- 实机验收（Apple Silicon macOS）：解包 `.app` 在隔离数据目录启动——欢迎页、server 连接、第二实例退出、退出无残留进程均通过；dmg 挂载核验通过（`Applications` 快捷方式、卷图标）。「发消息 → worker 跑 bash → 设置热更」的装包实测待人工验收
+- 测试：`packaging.test.ts` 随配置重写（arm64 目标、ad-hoc 形态、icns 10 档、版本守卫、仓库根入口）；新增 dev Dock 图标单测
+
 ### 阶段工作流（临时记录）
 
 - desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。

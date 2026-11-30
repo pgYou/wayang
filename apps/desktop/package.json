@@ -15,41 +15,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "dist": "npm run build && node scripts/stage-runtime-deps.mjs && electron-builder --mac",
-    "dist:dir": "npm run build && node scripts/stage-runtime-deps.mjs && electron-builder --mac --dir"
-  },
-  "build": {
-    "appId": "ai.wayang.desktop",
-    "productName": "Wayang",
-    "extraMetadata": {
-      "productName": "Wayang"
-    },
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "out/**",
-      {
-        "from": ".runtime-node-modules",
-        "to": "node_modules",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
-    "asarUnpack": [
-      "out/main/**"
-    ],
-    "mac": {
-      "category": "public.app-category.developer-tools",
-      "target": [
-        "dmg"
-      ],
-      "icon": "../../assets/logo/wayang-mark-icon-512.png"
-    },
-    "dmg": {
-      "backgroundColor": "#f7f9fc"
-    }
+    "dist": "pnpm run build && node scripts/stage-runtime-deps.mjs && electron-builder --mac --config electron-builder.config.ts",
+    "dist:dir": "pnpm run build && node scripts/stage-runtime-deps.mjs && electron-builder --mac --dir --config electron-builder.config.ts"
   },
   "dependencies": {
     "ajv": "^8.18.0",
