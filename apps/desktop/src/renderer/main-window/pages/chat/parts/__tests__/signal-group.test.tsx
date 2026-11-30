@@ -210,6 +210,8 @@ describe('SignalGroup — stuck header', () => {
     // A scroller that pads its top by 24px: the header sticks at its content top (48 + 24).
     scroller = document.createElement('div');
     document.body.appendChild(scroller);
+    // happy-dom lays nothing out: the scroller reports the box we hand it.
+    scroller.getBoundingClientRect = () => ({ top: 48, bottom: 713 }) as DOMRect;
     container = document.createElement('div');
     scroller.appendChild(container);
     root = createRoot(container);
@@ -253,6 +255,10 @@ describe('SignalGroup — stuck header', () => {
     expect(sentinel.getAttribute('aria-hidden')).toBe('true');
     expect(observers[0].observe).toHaveBeenCalledWith(sentinel);
     expect(observers[0].options?.root).toBe(scroller);
+    // The watch starts at the content top, not the scrollport top: a zero-height target keeps a
+    // ratio of 1 while it sits in the scroller's top padding, so without the negative rootMargin
+    // no report would come in while the header is already stuck.
+    expect(observers[0].options?.rootMargin).toBe('-24px 0px 0px 0px');
     expect(shadowed()).toBe(false);
 
     // Resting exactly on the content top (48 + 24): nothing has passed under the header yet.
@@ -263,6 +269,9 @@ describe('SignalGroup — stuck header', () => {
     expect(shadowed()).toBe(true);
     // Scrolled back down: resting again.
     report(0, 140);
+    expect(shadowed()).toBe(false);
+    // The group still below the viewport: the sentinel is outside the watch area, not stuck.
+    report(0, 900);
     expect(shadowed()).toBe(false);
   });
 

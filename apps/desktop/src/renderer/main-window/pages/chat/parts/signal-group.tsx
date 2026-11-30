@@ -50,7 +50,7 @@ export function SignalGroup({
     return () => el.removeEventListener(REVEAL_ITEM_EVENT, reveal);
   }, [id, onOpenChange]);
 
-  // 贴顶检测（只在展开时有意义）：组头前放一个零高的哨兵，它滚过滚动容器内容区的上沿，
+  // 贴顶检测（只在展开时有意义）：组头前放一个零高的哨兵，它越过滚动容器内容区的上沿，
   // 组头就是贴顶状态。贴顶时才往上铺一条页面底色的阴影（signal-group.scss），盖住 header
   // 渐隐遮罩与组头之间漏出来的行；没贴顶时那片区域是上一行的下半截，不能盖。
   useEffect(() => {
@@ -60,14 +60,18 @@ export function SignalGroup({
       return;
     }
     const scroller = scrollParent(sentinel);
+    // 内容区上沿 = 容器上沿 + 容器的 padding-top，组头就吸在这条线上。零高的目标在容器
+    // 里交集比例恒为 1，不跨阈值就不回调——哨兵待在顶部那段内边距里时组头其实已经贴顶，
+    // 所以用负的 rootMargin 把观察区的上沿收到内容区上沿，哨兵一越过就有回调。
+    const inset = scroller ? Number.parseFloat(getComputedStyle(scroller).paddingTop) || 0 : 0;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (!entry) return;
-        // 内容区上沿 = 容器上沿 + 容器的 padding-top：组头就吸在这条线上。
-        const inset = scroller ? Number.parseFloat(getComputedStyle(scroller).paddingTop) || 0 : 0;
-        setStuck(entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0) + inset - 0.5);
+        const contentTop = (scroller?.getBoundingClientRect().top ?? 0) + inset;
+        // 只认「在内容区上沿之上」：组还在视口下方时哨兵在观察区外，那不是贴顶。
+        setStuck(entry.boundingClientRect.top < contentTop - 0.5);
       },
-      { root: scroller, threshold: [0, 0.25, 0.5, 0.75, 1] },
+      { root: scroller, rootMargin: `-${inset}px 0px 0px 0px`, threshold: [0, 1] },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
