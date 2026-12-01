@@ -31,20 +31,27 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
 - release 收口：版本号与 `CHANGELOG.md` 按实际交付校准、`pnpm run lint` / `pnpm exec vitest run` / `pnpm run build` 全绿后，开 PR（`release/x.y.z` → `main`）。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
-- 维护者合入后：切到 main、`git pull` 拉最新，再在 main 上打 tag `vX.Y.Z` 并推送（push tag 即正式发布，见下节）。
+- 维护者合入后：切到 main、`git pull` 拉最新，再在 main 上打 tag `vX.Y.Z` 并推送（push tag 即正式发布，见下节）；桌面端再打 `desktop-vX.Y.Z` 并推送（自动构建 dmg 并发布 GitHub Release）。
 - 具体发布流程见下方《发布与 tag》。
 - 小改动（文档、文案、单文件修补）可直接在 release 分支上提交，不必单开 feat 分支。
 
 ### 发布与 tag
 
-tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分支上打 tag。
+tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分支上打 tag。两个产品靠 tag 前缀分流，各触发各的 workflow（`v*` 与 `desktop-v*` 互不重叠，推哪个 tag 只跑哪一条）：
 
-发布由 tag 驱动，只有两种入口，语义完全不同：
+| tag              | 触发                   | 结果                                                                              |
+| ---------------- | ---------------------- | --------------------------------------------------------------------------------- |
+| `vX.Y.Z`         | `release.yml`          | 立即正式发布 `@wayang-ai/cli` 到 npm                                                |
+| `desktop-vX.Y.Z` | `desktop-release.yml`  | 在 GitHub 的 arm64 macOS runner 上构建 dmg，建 GitHub Release 并挂上 `Wayang-<version>-arm64.dmg` |
+
+npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 
 - push 形如 `v0.9.4` 的 tag：立即正式发布到 npm。没有 dry-run、没有二次确认，推送即生效。
 - 手动 workflow_dispatch：`dry_run` 默认 `true`，只执行 `npm publish --dry-run`；要正式发布必须把 `dry_run` 显式设为 `false`。
 
-发布前置条件：`package.json` 的 `version` 与 tag 名一致（tag 必须是 `v` + version，不一致会在 `Verify tag matches package.json version` 步骤失败）；CHANGELOG.md 已按实际交付校准；`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
+桌面端的手动 workflow_dispatch 是演练：只构建、把 dmg 作为 workflow artifact 上传，不建 Release。
+
+发布前置条件：tag 名与对应包的 `version` 一致——npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）；CHANGELOG.md 已按实际交付校准（桌面端的 Release 说明直接取自该版本段落，找不到段落就中止）；`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 
 ### 工作区布局
 

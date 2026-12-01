@@ -47,6 +47,12 @@ pnpm run dist:dir
 `Wayang-<version>-arm64.dmg` 是分发物。dmg 构建需要 macOS 宿主（electron-builder 的
 vendor `dmgbuild` 是 macOS 二进制）。
 
+发版走 tag：在 main 上打 `desktop-v<version>` 并推送，`.github/workflows/desktop-release.yml`
+在 GitHub 的 arm64 macOS runner（`macos-15`）上校验 tag、跑 lint / test、`pnpm run desktop:dist`，
+然后建 GitHub Release 并挂上 dmg（说明取自 `CHANGELOG.md` 的对应段落；版本带 prerelease 段的
+标为 pre-release）。这个前缀与 npm 发布的 `v*` 互不重叠。手动 `workflow_dispatch` 只构建、
+把 dmg 作为 workflow artifact 上传，用来演练。
+
 打包形态要点（设计文档 §2.10）：
 
 - **配置**：`electron-builder.config.ts`（脚本经 `--config` 显式加载；package.json
