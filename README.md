@@ -6,7 +6,7 @@
 
 Orchestrate multiple AI agents with natural language — plan, dispatch, and coordinate in parallel.
 
-[中文文档](docs/README.zh-CN.md)
+[中文文档](docs/README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Configuration guide](docs/guides/configuration.md)
 
 </div>
 
@@ -14,291 +14,243 @@ Orchestrate multiple AI agents with natural language — plan, dispatch, and coo
 
 ## Why Wayang
 
-Complex AI workflows need more than a single chat. Wayang acts as an intelligent **Controller** that understands your intent, decomposes tasks, dispatches them to parallel **Workers**, and synthesizes the results — all through natural conversation.
+Complex AI workflows need more than a single chat. Wayang puts an intelligent **Controller** in charge: it understands your intent, decomposes the work into tasks, dispatches them to parallel **Workers**, and synthesizes the results — all through natural conversation.
 
-|                | Capability                                                  |
-| -------------- | ----------------------------------------------------------- |
-| **Plan**       | Decompose complex requests into parallelizable sub-tasks    |
-| **Dispatch**   | Automatically assign Workers, control concurrency           |
-| **Coordinate** | Aggregate results, maintain coherent context                |
-| **Respond**    | Continue chatting with the Controller while Workers execute |
+|                | Capability                                                                              |
+| -------------- | --------------------------------------------------------------------------------------- |
+| **Plan**       | Decompose complex requests into parallelizable sub-tasks                                |
+| **Dispatch**   | Assign Workers, control concurrency, queue what does not fit                             |
+| **Coordinate** | Aggregate results, keep context coherent, react to progress, questions and failures     |
+| **Respond**    | Keep talking to the Controller while Workers run — messages queue and are answered in turn |
+
+**Core principle:** _the LLM handles intelligence (understanding, judgment, response); code handles mechanics (scheduling, queuing, state management)._
+
+## Two ways to run it
+
+- **CLI** — `wayang` in your terminal: an Ink / React TUI that is a thin client of the headless server. Installed from npm.
+- **Desktop app** — a native macOS app (Electron + React) on the same server and protocol: chat with the Controller, watch Workers in a card panel and a side page, read each Worker's conversation, edit the config in a settings page. In development — run it from source (see below).
 
 ## Features
 
-- **Intelligent Scheduling** — Controller uses LLM to decompose tasks and dispatch Workers in parallel
-- **Non-blocking Interaction** — Keep talking to the Controller while tasks run; never wait idle
-- **Task Lifecycle** — Full tracking: create → execute → progress → complete / fail
-- **Multi-Worker Parallelism** — Multiple Workers run simultaneously with configurable concurrency limits
-- **Rich TUI** — Ink-powered (React for CLI) interface with streaming output, slash commands, and keyboard shortcuts
-- **Session Recovery** — `wayang --resume` restores interrupted sessions with automatic crash cleanup
-- **Extensible Workers** — Built-in Puppet Worker and Claude Code Worker; plug in custom third-party Workers. 0.9.0 起亦可通过 ACP 接入 codebuddy / opencode。
-- **Headless Server + RPC** — `wayang server` runs the orchestration core as a headless process driven over a JSON-RPC-style stdio protocol; the TUI is a thin client on the same protocol (WebSocket reserved for the upcoming WebUI)
-- **Context Compression** — Automatic compact to prevent token overflow
+**Orchestration**
 
-## Architecture
+- Full task lifecycle — create → execute → progress → complete / fail — with cancellable tasks and a configurable concurrency limit
+- Non-blocking interaction: keep talking while tasks run; messages sent while the Controller is busy are queued and shown in the timeline
+- Workers report progress; the Controller can read any Worker's conversation and message a Worker while it runs
+- The Controller can ask _you_ — several questions at once, each skippable — instead of guessing
 
-```
-┌────────────────────────────────────────────────────────┐
-│                    CLI (Ink / React)                   │
-├──────────────────────┬─────────────────────────────────┤
-│     Controller       │           Worker Pool           │
-│    (Orchestrator)    │      (Parallel Execution)       │
-│  - Understand intent │  - bash / read / write          │
-│  - Plan & decompose  │  - call_agent                   │
-│  - Synthesize result │  - done / fail termination      │
-├──────────────────────┴─────────────────────────────────┤
-│           Supervisor (Orchestration + Lifecycle)       │
-├────────────────────────────────────────────────────────┤
-│  Signal Queue · Task Pool · Task Scheduler             │
-│  Event Bus · State Persistence · Crash Recovery        │
-└────────────────────────────────────────────────────────┘
-```
+**Workers**
 
-**Core principle:** _LLM handles intelligence (understanding, judgment, response); code handles mechanics (scheduling, queuing, state management)._
+- Built-in **puppet** Workers: LLM-driven, with bash / file / search tools and an explicit `done` / `fail` contract
+- **Claude Code** as a Worker, through the Claude Agent SDK
+- Any **ACP** agent CLI as a Worker (generic `acp` type; `codebuddy` and `opencode` ship with defaults)
+- Every task can declare its own workspace, so one Controller dispatches into several projects at once
 
-## Quick Start
+**Safety**
 
-### Prerequisites
+- A permission gate decides every file and bash access: inside the task workspace is allowed, sensitive directories ask or deny, bash commands are classified before they run
+- Task-level approval memory: approve a read once per task, not once per call
+- An audit log records every permission decision — what was decided, never file contents
 
-- Node.js >= 20
+**Sessions**
 
-### Install
+- Crash-recoverable sessions; `wayang --resume` picks up where you left off
+- Headless server + JSON-RPC: the TUI and the desktop app are thin clients of the same server
+- Automatic context compaction for the Controller and for puppet Workers
+
+**Extensibility**
+
+- Skills (`SKILL.md` packages) that any agent can load at runtime
+- Optional web search through [Tavily](https://tavily.com)
+
+## Quick start
+
+### CLI
+
+Requires Node.js >= 20.
 
 ```bash
 npm install -g @wayang-ai/cli
 ```
 
-After installation, the global command `wayang` (alias `waya`) is available in your terminal:
+This installs the global command `wayang` (alias `waya`):
 
 ```bash
-wayang          # start a new session
-waya            # shorthand alias
-wayang --resume # resume last session
+wayang                # new session (or resume the latest one for this workspace)
+wayang --resume       # pick a session to resume
+wayang --resume <id>  # resume a specific session
+wayang --new          # start a new session regardless of the latest one
+wayang server         # headless server only (RPC over stdio)
 ```
 
-On first run, an interactive setup wizard will guide you through configuring your LLM provider.
+On first run, with no config file, an interactive setup asks for your provider and model.
 
-### Configure
+| Flag                        | Description                                                                            | Default                 |
+| --------------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
+| `--wayang-root <path>`      | Root for Wayang state: data at `<path>/.wayang`, config at `<path>/.wayang.config.json` | `~` (`$HOME`)           |
+| `-w, --workspace-dir <path>`| Working directory for tools (alias `--workspace`)                                      | cwd                     |
+| `-c, --config <path>`       | Config file path                                                                       | `~/.wayang.config.json` |
+| `-r, --resume [id]`         | Resume a session; without an id, an interactive picker                                 | —                       |
+| `--all`                     | With `--resume`: list sessions from every workspace                                     | —                       |
+| `-n, --new`                 | Start a new session                                                                    | —                       |
+| `--verbose`                 | Debug logging                                                                          | —                       |
+| `-h, --help` / `-v, --version` | Help / version                                                                       | —                       |
 
-On first run, Wayang launches an interactive setup wizard. Just fill in your LLM provider details.
+### Desktop app (from source)
 
-For every field, worker type, and troubleshooting, see the [configuration guide](docs/guides/configuration.md).
+The desktop app is not published yet; it runs from a checkout. macOS on Apple Silicon only.
 
-Or create `~/.wayang.config.json` manually:
+```bash
+git clone https://github.com/pgYou/wayang.git
+cd wayang
+pnpm install
+pnpm run build        # cli / core / protocol build outputs
+pnpm run desktop      # electron-vite dev, with hot reload
+```
+
+Dev data, logs and caches stay inside the checkout (`.wayang-desktop/`). `pnpm run desktop:dist` builds a dmg under `apps/desktop/release/`; it is ad-hoc signed, so Gatekeeper will not accept it on another Mac until the project has a Developer ID certificate. Details: [apps/desktop/README.md](apps/desktop/README.md).
+
+## Configure
+
+The config lives at `~/.wayang.config.json` (or the file given to `--config`). Providers describe *how to connect*; models are named entries that the Controller and the Workers reference:
 
 ```json
 {
   "providers": {
-    "anthropic": {
-      "baseURL": "https://api.anthropic.com",
-      "apiKey": "xxx"
-    }
+    "default": { "baseURL": "https://api.anthropic.com", "apiKey": "sk-xxx" }
   },
   "models": {
-    "sonnet": {
-      "provider": "anthropic",
-      "name": "claude-sonnet-4-20250514",
-      "contextWindowTokens": 200000
-    }
+    "sonnet": { "provider": "default", "name": "claude-sonnet-4-20250514", "contextWindowTokens": 200000 }
   },
   "controller": { "model": "sonnet" },
   "worker": { "model": "sonnet", "maxConcurrency": 3 }
 }
 ```
 
-Configs written before #88 (a provider-level `modelName`, `controller.provider` / `worker.provider` bindings) keep working without a migration: they are translated once when the config is loaded. New configs use the shape above.
+- `apiKey` can be left empty and supplied through `WAYANG_LLM_API_KEY`. With no config file at all, `WAYANG_ENDPOINT` + `WAYANG_MODEL` + `WAYANG_LLM_API_KEY` are enough to start.
+- `contextWindowTokens` is the model's context budget; the Controller and puppet Workers compact the conversation once it reaches 60% of that budget. It defaults to 256K (K / M are 1024-based).
+- Configs written before 1.0 (`modelName` on a provider, `controller.provider` / `worker.provider` bindings, `permission.deniedDirs`, …) still work: they are translated once, when the config is loaded. New configs use the shape above.
+- Third-party Workers are declared under `workers.<id>` — see the next section.
 
-API key can be set via config or the `WAYANG_LLM_API_KEY` environment variable.
+Every field, with defaults: [configuration guide](docs/guides/configuration.md).
 
-`contextWindowTokens` (optional, per `models` entry) is the model's context window in tokens: the input budget the prompt must fit into, not the protocol's `max_tokens` output cap. Both the controller and puppet workers compact the conversation once it reaches 60% of this budget. It defaults to 262144 (256K; K/M are binary, 1024-based, everywhere); set it explicitly for smaller-window models (e.g. `128000`), otherwise the provider rejects requests before compaction triggers. With env-only configuration use `WAYANG_CONTEXT_WINDOW_TOKENS`. A model entry's `temperature` and `maxOutputTokens` are sent on every request when configured; unset means "use the provider default".
+## Workers
 
-Workers default to `"toolChoice": "auto"` — the model decides whether to call a tool, since thinking endpoints (DeepSeek/GLM) reject `tool_choice: "required"` with HTTP 400. On endpoints that support it, set `"required"` to force a tool call every step, so a worker always finishes via its `done`/`fail` tools:
-
-```json
-"worker": { "model": "sonnet", "maxConcurrency": 3, "toolChoice": "required" }
-```
-
-### Run
-
-```bash
-wayang                # new session
-waya                  # alias
-wayang --resume       # resume last session
-wayang --resume 20260403-143052   # resume specific session
-wayang --resume --all             # list all sessions to pick
-```
-
-### CLI Options
-
-| Flag                  | Description             | Default                 |
-| --------------------- | ----------------------- | ----------------------- |
-| `--wayang-root`       | Wayang root directory: data (sessions, audit, skills) at `<path>/.wayang`, config at `<path>/.wayang.config.json`. Never the OS user home the permission policy anchors on. | `~` (`$HOME`) |
-| `-w, --workspace-dir` | Agent working directory | cwd                     |
-| `-c, --config`        | Config file path        | `~/.wayang.config.json` |
-| `-r, --resume [id]`   | Resume a session        | —                       |
-| `--verbose`           | Enable verbose logging  | —                       |
-| `-h, --help`          | Show help               | —                       |
-| `-v, --version`       | Show version            | —                       |
-
-`--home-dir <path>` still works as a deprecated alias of `--wayang-root`
-(identical semantics; the CLI warns once when it is used).
-
-## ACP Worker（外部 Agent 接入，0.9.0+）
-
-0.9.0 起，Wayang 支持通过 ACP（Agent Client Protocol）接入外部 agent CLI（codebuddy、opencode），与内置 puppet worker 并存，统一由 Controller 调度。
-
-### 前置条件
-
-- codebuddy CLI：安装并完成登录后用 `codebuddy --version` 确认（实测 2.180.0）。
-- opencode CLI：安装并完成配置后用 `opencode --version` 确认（实测 2.2.5）。
-
-### 配置示例
-
-在 `~/.wayang.config.json` 的 `workers` 中加入：
+| Type                       | What it is                                                                              | Needs                                       |
+| -------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `puppet` (built-in)        | Wayang's own LLM Worker: bash, file and search tools, an explicit `done` / `fail`        | A model binding (`worker.model`)            |
+| `claude-code`              | Claude Code, driven through the Claude Agent SDK                                         | The Claude Code CLI, installed and logged in |
+| `acp`                      | Any agent CLI that speaks the Agent Client Protocol, launched by your own `command` / `args` / `env` | That CLI                    |
+| `codebuddy` / `opencode`   | `acp` with the defaults for these two CLIs                                               | The respective CLI                          |
 
 ```json
 "workers": {
-  "codebuddy": { "type": "codebuddy", "description": "Tencent CodeBuddy Code (ACP)", "capabilities": ["code","refactor","shell"] },
-  "opencode":  { "type": "opencode", "description": "OpenCode (ACP)", "capabilities": ["code","refactor","shell"] }
+  "claude-code": { "type": "claude-code", "description": "Coding assistant powered by Claude Code", "capabilities": ["code", "debug", "refactor", "git"] },
+  "opencode": { "type": "opencode", "description": "OpenCode (ACP)", "capabilities": ["code", "refactor", "shell"] }
 }
 ```
 
-### 启动方式
+The Controller picks among the Workers that are enabled, going by each one's `description` and `capabilities`. ACP Workers get two Wayang tools over MCP (`update_progress`, `ask_controller`), and their tool calls pass through the same permission gate as puppet Workers. A disabled row (`"enable": false`) is not validated, so an unfinished definition can stay in the file.
 
-默认分别以 `codebuddy --acp` / `opencode acp` 启动；如需覆盖，可用 `command` / `args` / `env` 三个字段（不必展开全部），例如给 opencode 子进程注入环境变量：
+Prerequisites, launch overrides and the permission gate of each type: the “四类 worker 怎么选” chapter of the [configuration guide](docs/guides/configuration.md). Design: [docs/develop/design/acp](docs/develop/design/acp).
 
-```json
-"env": { "HTTPS_PROXY": "http://127.0.0.1:7890" }
-```
+## Permissions
 
-### 权限闸
+Workers act on your machine, so nothing runs unchecked:
 
-ACP worker 的工具调用会经 wayang 的权限闸（`decideToolAccess` + 任务级审批记忆），敏感或越界操作会弹出审批。特别注意 opencode：它自身默认权限是全放行，wayang 默认给它注入 ask-all 的 `OPENCODE_CONFIG`（写入 worker 专属目录，run 结束自动删除），把裁决权收回。三条跳过/接管路径（均在启动日志 warn 一次）：
-
-- `"protocol": { "gatePermissions": false }`：不注入权限闸，此后 opencode 的工具操作**不经 wayang 审批**（含越界写）。
-- `"permissionMode": "agent"`：agent 自管权限，wayang 既不注入闸也不桥接审批（优先级高于 `gatePermissions`）；agent 仍发来的权限请求会被拒绝并审计。
-- 父进程已有 `OPENCODE_CONFIG`：wayang 会**校验其内容**——含 ask-all 规则（且 allow 只涉及只读工具）才放行，否则**拒绝启动**并在任务结果里说明原因与修复建议。
-
-### 能力与限制
-
-- ACP worker 没有 `update_progress` / `done` 工具，进度与收尾由协议层事件映射处理。
-- `chat_worker` 的消息在回合边界交付，回合内不实时送达。
-- 敏感操作会发起 permission request，Controller 需用 `respond_permission` 处理。
-- 被用户拒绝时任务以 `Permission denied by user: <tool>` 失败（真取消才标记为 `Aborted`）。
-
-### 参考文档
-
-设计文档见 `docs/design/acp/`：03 providers、04 permissions、05 config、07 readiness。
+- **Inside a task's workspace** (plus `allowedDirs` and `autoAllowRoots`), file reads and writes are allowed.
+- **Sensitive directories** (`.ssh`, `.aws`, `.gnupg`, … plus your own `sensitiveDirs`) are never silent: `sensitiveMode: "ask"` (default) sends an approval request to the Controller, `"deny"` refuses outright.
+- **bash** is classified before it runs (read / write / inert / exec / network / unknown); anything dynamic, nested or outside the workspace asks first.
+- **Approval memory** (`permission.approvalMemory`, default `"task"`): within one task, the same read path is approved once.
+- Every decision lands in the session's audit log — the decision and the path, never the file contents.
 
 ## Skills
 
-**Skills** are on-demand expertise packages (Anthropic-style `SKILL.md` + optional resource scripts) that any agent — Controller or Worker — can load at runtime via the `use_skill` tool. Skills are discovered once at startup and shared across all agents through the in-memory registry.
+Skills are on-demand expertise packages — a directory with a `SKILL.md` (Anthropic style) and optional resource files — that any agent can load at runtime with the `use_skill` tool. They are discovered once at startup from:
 
-### Discovery
+1. `~/.wayang/skills/` — global, cross-project (under the Wayang root: `<wayang-root>/.wayang/skills/`)
+2. `<workspace>/.wayang/skills/` — project-level; commit these to share them with a team
+3. Any extra directory listed in `config.skillsDirs`
 
-Wayang scans these directories (later ones override earlier ones on name conflict):
+Only the `description` frontmatter is required. The Controller and puppet Workers see the catalog in their system prompt and load a skill's body on demand; Claude Code Workers read `SKILL.md` with their own file tools. Wayang never executes a skill's scripts itself — a Worker's shell tool does.
 
-1. `~/.wayang/skills/` — global, cross-project skills (under the wayang root: `<wayang-root>/.wayang/skills/`)
-2. `<workspace>/.wayang/skills/` — project-level skills (commit these to share with your team)
-3. Any extra dirs listed in `config.skillsDirs`
-
-Each skill is a directory containing a `SKILL.md` with YAML frontmatter. Only `description` is required:
+## Architecture
 
 ```
-.wayang/skills/
-└── my-skill/
-    ├── SKILL.md          # required, with `description` frontmatter
-    └── run.sh            # optional resource files (scripts, templates, ...)
+┌──────────────────────────────┐        ┌──────────────────────────────┐
+│ CLI · Ink / React TUI        │        │ Desktop · Electron + React   │
+│ thin client                  │        │ thin client                  │
+└──────────────┬───────────────┘        └──────────────┬───────────────┘
+               │ JSON-RPC over stdio                    │ JSON-RPC over MessagePort
+┌──────────────┴───────────────────────────────────────┴─────────────────┐
+│ Headless server - @wayang-ai/core                                      │
+│   ┌──────────────────────┐        ┌────────────────────────────────┐   │
+│   │ Controller           │        │ Worker pool                    │   │
+│   │ plan · dispatch      │        │ puppet · claude-code · ACP     │   │
+│   │ synthesize results   │        │ bash · files · search          │   │
+│   └──────────┬───────────┘        └──────────────┬─────────────────┘   │
+│   ┌──────────┴───────────────────────────────────┴─────────────────┐   │
+│   │ Signal queue · Task scheduler · Permission gate · Sessions     │   │
+│   └────────────────────────────────────────────────────────────────┘   │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
-```markdown
----
-description: One-line summary the LLM sees in the skill catalog.
----
+The Controller is **signal-driven**: it waits on the signal queue and runs when something arrives — your message, a Worker's progress, completion, failure or question. There is no polling loop. Workers never call the Controller directly; everything goes through the queue, and the record of it is the session.
 
-# my-skill
+## Repository layout
 
-Detailed instructions the agent loads on demand via use_skill.
-Resource scripts are invoked by the worker's own shell tool — Wayang never
-executes them for you.
-```
-
-### How agents share skills
-
-- **Controller** sees the skill catalog in its system prompt and can call `use_skill` to load domain knowledge before writing a task description.
-- **Puppet Worker** sees the same catalog and has the `use_skill` tool, so it can load skill instructions while executing a task.
-- **Claude Code Worker** has no Wayang tools, so its catalog lists each skill's directory — it reads `SKILL.md` with its own file tools.
-
-Skills are read-only config: a worker that has already started won't pick up newly added skills until the next session (or the next worker spawn).
-
-## Project Structure
+A pnpm workspace driven by turborepo:
 
 ```
-src/
-├── cli.ts               CLI entry point (client + `server` subcommand)
-├── bootstrap.ts         Client startup orchestration (config/session/spawn)
-├── onboard.ts           First-run setup
-├── session-select.ts    Session picker
-├── rpc/                 RPC v1 protocol, stdio transport, server & client
-├── server/              Headless logic process (`wayang server`)
-├── client/              Client-side RemoteSupervisor + server connector
-├── tui/                 TUI layer (Ink components + hooks + page)
-├── services/
-│   ├── supervisor.ts     DI container + lifecycle
-│   ├── controller-loop.ts Main control loop
-│   ├── agents/           Agent layer (Controller + Worker + Prompts + State)
-│   ├── skills/           Skill registry (discovery + lazy content loading)
-│   ├── task/             Task domain (pool + scheduler + state)
-│   ├── signal/           Signal domain (queue + event sourcing state)
-│   ├── session/          Session domain (manager + state)
-│   └── tools/            Tool implementations (incl. use_skill)
-├── infra/                Infrastructure (event-bus, logger, state framework, persistence)
-├── types/                Shared types
-└── utils/                Utility functions
-
-e2e/                      E2E tests (fake OpenAI provider + server harness + scenarios)
+apps/
+  cli/        @wayang-ai/cli — the published package: the TUI, config loading and
+              first-run setup, the headless server entry, the MCP bridge ACP workers use
+  desktop/    @wayang-ai/desktop (private) — Electron shell + React renderer
+packages/
+  core/       @wayang-ai/core — Controller, Workers, task engine, signal queue, server
+  protocol/   @wayang-ai/protocol — shared types, config schema, RPC framing
+e2e/          end-to-end scenarios: a fake LLM provider against a real server process
+docs/         guides and design documents
 ```
 
-## Tech Stack
+`core` and `protocol` are compiled into the CLI bundle, so the npm package is self-contained. The desktop app embeds the same server in a utility process.
 
-| Layer             | Choice              |
-| ----------------- | ------------------- |
-| Language          | TypeScript          |
-| LLM SDK           | Vercel AI SDK       |
-| CLI Framework     | Ink (React for CLI) |
-| CLI Parser        | meow                |
-| Pre-start Prompts | prompts             |
-| Agent Invocation  | Claude Agent SDK    |
-| Persistence       | JSONL + JSON files  |
-| Logging           | pino                |
-| Build             | tsup                |
-| Testing           | vitest              |
-
-## Testing
+## Development
 
 ```bash
-pnpm test           # 39 test files, 332 tests
-pnpm run test:e2e   # build + e2e scenarios (spawns dist server, fake LLM provider)
-pnpm run lint       # type check + lint
+pnpm install
+pnpm run build        # turbo: packages → apps, in dependency order
+pnpm run lint         # boundary check + typecheck + eslint, every package
+pnpm test             # unit tests, every package
+pnpm run test:e2e     # build + end-to-end scenarios
+pnpm run cli          # run the CLI from source against this repo (local .env.local / config.local.json)
+pnpm run desktop      # run the desktop app in dev mode
 ```
 
-CI runs lint + unit + build + e2e on every push and pull request.
+- Node.js >= 20; pnpm (the version is pinned in `package.json`).
+- CI runs lint, unit tests, build and e2e on every push and pull request.
+- Package boundaries are enforced by a script: apps use `@wayang-ai/*` by name, the desktop renderer never imports core, and the CLI and the desktop app never import each other.
+- Releases: work lands on `release/x.y.z` branches, a PR brings the branch to `main`, and pushing a `vX.Y.Z` tag on `main` publishes to npm. The full flow, and the rules agents working in this repo follow, are in [AGENTS.md](AGENTS.md).
+
+## Documentation
+
+- [Configuration guide](docs/guides/configuration.md) — every field, the Worker types, permissions, troubleshooting
+- [Monorepo design](docs/develop/monorepo-design.md) — package model, build and release pipeline
+- [Desktop app design](docs/develop/desktop-app-design.md) — architecture and current state of the desktop app
+- [Server / RPC design](docs/develop/v0.5-server-rpc-design.md) — the headless server and its protocol
+- [ACP design](docs/develop/design/acp) — the ACP Worker adapter: protocol, base, providers, permissions, config
+- [Permission policy](docs/develop/design/permission-policy-0.8.1.md) and [Worker adapter](docs/develop/design/worker-adapter-0.9.0.md)
+- [Changelog](CHANGELOG.md)
 
 ## Roadmap
 
-**Vision:** evolve from a multi-agent CLI into a **multi-agent collaboration workbench**. The themes below are ordered by priority, not locked to specific versions — scope shifts as real usage feeds back.
+A direction, not a schedule — the scope shifts as real usage feeds back. Shipped so far: headless server + RPC, ACP Workers, the desktop app. Still ahead:
 
-1. **Collaboration core** — structured planning (`plan` / `replan`), task groups & dependencies with topology-aware dispatch, human-readable task IDs (`WAY-N`), git worktree isolation so multiple workers can edit one repo in parallel, worker-to-worker channel, cross-session backlog
-2. **Execution power** — MCP tool mounting, richer built-in tools (git, code navigation, web fetch), per-worker tool allowlists & skill packs, long-session hardening
-3. **Open integration** — ACP client: run Gemini CLI, Claude Code, Codex CLI, and OpenCode as workers over the Agent Client Protocol
-4. **Workbench WebUI** — chat, task board, approval center, and worker session replay in the browser, with terminal and browser connected at the same time; lands once the collaboration core gives it a rich data model
-5. **Always-on & remote** — daemon mode with scheduled backlog ("perpetual" mode, human-in-the-loop), secure remote access, notifications
-6. **Memory & quality loop** — workspace knowledge base, searchable task archive, review worker, tests as the definition of done
-7. **Ecosystem** — worker plugin protocol + scaffolding, community skill directory, sandboxing, distribution
-
-**Standing principles:** the Controller stays the single orchestration source — LMs decide, code enforces mechanics; the TUI stays a thin chat client, richer interaction lands on the Web; everything mounts on the headless server + RPC foundation.
-
-Shipped: Controller ↔ Worker chat & permission approval (v0.3), persistent multi-stage workers & sessionless long-running (v0.4), headless server + RPC + e2e & CI (v0.5).
+- **Collaboration core** — structured planning (`plan` / `replan`), task groups and dependencies with topology-aware dispatch, human-readable task IDs (`WAY-N`), git worktree isolation so several Workers can edit one repo in parallel, a Worker-to-Worker channel, a cross-session backlog
+- **Execution power** — MCP tool mounting, richer built-in tools (git, code navigation, web fetch), per-Worker tool allowlists and skill packs
+- **Always-on & remote** — a daemon with a scheduled backlog, human-in-the-loop by default; secure remote access; notifications
+- **Memory & quality loop** — a workspace knowledge base, a searchable task archive, review Workers, tests as the definition of done
+- **Ecosystem** — a Worker plugin protocol and scaffolding, a community skill directory, sandboxing
 
 ## License
 
