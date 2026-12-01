@@ -1,0 +1,122 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
+import type { ConversationEntry } from '@wayang-ai/protocol';
+import { EEntryType, ESystemSubtype, type AssistantEntry, type SystemEntry, type UserEntry } from '@wayang-ai/protocol/types/conversation';
+import { INITIAL_WORKER_CONVERSATION, type WorkerConversationState } from '../use-worker-conversation';
+import { WorkerConversation } from '../worker-conversation';
+
+/**
+ * worker 会话列表：加载中是 wayang 标的律动动画；条目里的「用户消息」是任务说明（prompt 形态，
+ * 左对齐）；worker 运行期间尾部有进行中圆点。
+ */
+
+const user: ConversationEntry = {
+  type: EEntryType.User,
+  uuid: 'u1',
+  parentUuid: null,
+  sessionId: 's',
+  timestamp: '2026-11-30T08:10:00.000Z',
+  message: { role: 'user', content: '归档产物写到仓库 cold/ 目录' },
+} as UserEntry;
+
+const step: ConversationEntry = {
+  type: EEntryType.Assistant,
+  uuid: 'a1',
+  parentUuid: null,
+  sessionId: 's',
+  timestamp: '2026-11-30T08:10:05.000Z',
+  message: { role: 'assistant', content: '先看源库大小。' },
+} as AssistantEntry;
+
+describe('WorkerConversation', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const render = (state: WorkerConversationState, active: boolean): void => {
+    act(() => {
+      root.render(<WorkerConversation state={state} active={active} />);
+    });
+  };
+  const loaded = (entries: ConversationEntry[]): WorkerConversationState => ({ entries, loading: false, found: true, error: null });
+
+  it('while the first page loads: the animated Wayang mark, nothing else', () => {
+    render(INITIAL_WORKER_CONVERSATION, true);
+    const loading = container.querySelector('[data-testid="worker-conversation-loading"]') as HTMLElement;
+    expect(loading).not.toBeNull();
+    expect(loading.querySelector('svg')).not.toBeNull();
+    expect(container.querySelector('.wayang-user-row')).toBeNull();
+    expect(container.querySelector('[data-testid="worker-busy-indicator"]')).toBeNull();
+  });
+
+  it('the task brief is a left-aligned prompt, assistant steps use the shared rows', () => {
+    render(loaded([user, step]), false);
+    const brief = container.querySelector('.wayang-user-row') as HTMLElement;
+    expect(brief.dataset.variant).toBe('prompt');
+    expect(brief.className).toContain('justify-start');
+    expect(brief.textContent).toContain('归档产物写到仓库 cold/ 目录');
+    expect(container.querySelector('.wayang-assistant-row')?.textContent).toContain('先看源库大小。');
+    expect(container.querySelector('[data-testid="worker-busy-indicator"]')).toBeNull();
+  });
+
+  it('a third-party worker\'s closing "task result" entry is a left-aligned block, not a centred pill', () => {
+    const result: ConversationEntry = {
+      type: EEntryType.System,
+      uuid: 's-result',
+      parentUuid: null,
+      sessionId: 's',
+      timestamp: '2026-11-30T08:11:00.000Z',
+      subtype: ESystemSubtype.TaskResult,
+      content: '已完成：在工作区下创建了 fizzbuzz.py，输出文件共 30 行。',
+    } as SystemEntry;
+    render(loaded([user, step, result]), false);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('.wayang-system-row'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].dataset.variant).toBe('result');
+    expect(rows[0].className).toContain('flex-col');
+    expect(rows[0].className).not.toContain('justify-center');
+    expect(rows[0].textContent).toContain('任务结果');
+    expect(rows[0].textContent).toContain('创建了 fizzbuzz.py');
+    expect(container.querySelector('.rounded-full.bg-muted')).toBeNull();
+  });
+
+  it('other system entries keep the centred pill', () => {
+    const compact: ConversationEntry = {
+      type: EEntryType.System,
+      uuid: 's-compact',
+      parentUuid: null,
+      sessionId: 's',
+      timestamp: '2026-11-30T08:10:30.000Z',
+      subtype: ESystemSubtype.Compact,
+      content: '上下文已压缩',
+    } as SystemEntry;
+    render(loaded([user, compact, step]), false);
+    const row = container.querySelector('.wayang-system-row') as HTMLElement;
+    expect(row.dataset.variant).toBeUndefined();
+    expect(row.className).toContain('justify-center');
+    expect(row.querySelector('.rounded-full.bg-muted')?.textContent).toBe('上下文已压缩');
+  });
+
+  it('the activity dots sit at the tail while the worker runs', () => {
+    render(loaded([user, step]), true);
+    const dots = container.querySelector('[data-testid="worker-busy-indicator"]') as HTMLElement;
+    expect(dots).not.toBeNull();
+    expect(dots.querySelector('.wayang-loading-dots')).not.toBeNull();
+    expect((container.querySelector('.wayang-assistant-row') as Node).compareDocumentPosition(dots) & 4).toBeTruthy();
+  });
+});

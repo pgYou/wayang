@@ -330,3 +330,85 @@ describe('ChatArea signal groups', () => {
     expect(precedes(error, groups[0])).toBe(true);
   });
 });
+
+/**
+ * 进行中指示只在列表尾部（思考框自己不画圆点）：controller 在忙、且最后一行还没有可见输出时
+ * 才亮——没有流式行，或流式行还在思考阶段（只有 reasoning）。正文或工具一出来就让位。
+ */
+describe('ChatArea tail activity dots', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+    wayangStore.applyState({ target: 'signalQueue', path: 'signals', data: [] });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const live = (patch: Record<string, unknown>): AssistantEntry =>
+    ({ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant' }, ...patch }) as AssistantEntry;
+  const setStreaming = (entries: ConversationEntry[]): void => {
+    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: entries });
+  };
+  const dots = (): HTMLElement | null => queryByTestId('busy-indicator', container);
+  const renderBusy = (busy: boolean): void => {
+    act(() => {
+      root.render(<ChatArea busy={busy} />);
+    });
+  };
+
+  it('busy with nothing streaming yet: dots at the tail', () => {
+    renderBusy(true);
+    expect(dots()?.querySelector('.wayang-loading-dots')).not.toBeNull();
+  });
+
+  it('the live row is still thinking (reasoning only): the thinking box stays plain, the dots stay at the tail', () => {
+    renderBusy(true);
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant', reasoning: '先看源库大小' } })]);
+    });
+    const thinking = container.querySelector('.wayang-thinking');
+    expect(thinking).not.toBeNull();
+    expect(thinking?.querySelector('.wayang-loading-dots')).toBeNull();
+    expect(dots()).not.toBeNull();
+    // The dots come after the live row.
+    expect((thinking!.compareDocumentPosition(dots()!) & 4) === 4).toBe(true);
+  });
+
+  it('a live row that exists but has nothing visible yet — the first instant of a new step — keeps the dots on', () => {
+    // sections is transiently empty right as a new step starts; the dots must not blink off.
+    renderBusy(true);
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant' } })]);
+    });
+    expect(dots()).not.toBeNull();
+  });
+
+  it('once the live row shows output — text or a tool call — the dots step aside', () => {
+    renderBusy(true);
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant', reasoning: '想一下', content: '好，' } })]);
+    });
+    expect(dots()).toBeNull();
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant', reasoning: '想一下' }, toolCalls: [{ toolCallId: 'c1', toolName: 'bash', arguments: '{}' }] })]);
+    });
+    expect(dots()).toBeNull();
+  });
+
+  it('never when the controller is not busy', () => {
+    renderBusy(false);
+    expect(dots()).toBeNull();
+  });
+});

@@ -1,0 +1,124 @@
+/*
+ * worker 卡片面板（workers/worker-panel）：悬浮态是一张磨砂半透明的玻璃片，固定态是紧贴对话区
+ * 右侧的一栏（宽度缓动在 components/ui/reveal-column）。两种形态里的卡片落在同一位置，悬浮 ⇄
+ * 固定时卡片不跳。面板里不放按钮（图钉 / × 在 header 的指示器旁边）。
+ */
+
+/*
+ * 两种形态共用的几何与材质。卡片宽随窗口宽度分档（媒体查询）：窗口大于 1440px 用 260px，
+ * 1440px 及以下窄一档——卡片三行都是单行省略号，窄一点只是多截几个字。
+ *   --worker-card-w        卡片宽
+ *   --worker-panel-width   固定栏展开后的宽 = 卡片 + 左 12 / 右 24（右侧多留 12，卡片才和
+ *                          悬浮态落在同一位置；这个变量由 reveal-column 读）
+ * 悬浮玻璃片的宽 = 卡片 + 左右各 12，见 .wayang-worker-floating。
+ */
+.wayang-worker-panel {
+  --worker-card-w: 260px;
+  --worker-panel-width: calc(var(--worker-card-w) + 36px);
+
+  --worker-card-bg: color-mix(in oklch, var(--popover) 74%, transparent);
+  --worker-card-bg-hover: color-mix(in oklch, var(--popover) 90%, transparent);
+  --worker-card-bg-active: color-mix(in oklch, var(--popover) 62%, transparent);
+}
+
+@media (max-width: 1440px) {
+  .wayang-worker-panel {
+    --worker-card-w: 232px;
+  }
+}
+
+/*
+ * 悬浮态：定位基准是对话区（已经在 header 下面 48px），所以 top 只要 2px——紧贴 header 下沿。
+ * 宽 = 卡片 + 左右各 12、离窗口右缘 12px。一层 backdrop-filter 模糊 + 很淡的底色，要透；
+ * 不描边、不投影——面板边界是弱的。z-30 压在 header（z-10）之上，不吃它下沿的渐隐带。
+ * 整个面板只有这一层 backdrop-filter（卡片不带）：它很吃 GPU，背后内容每变一帧都要重新
+ * 模糊，多一层就多一份每帧开销。
+ */
+.wayang-worker-floating {
+  position: absolute;
+  top: 2px;
+  right: 12px;
+  z-index: 30;
+  width: calc(var(--worker-card-w) + 24px);
+  max-height: calc(100% - 4px);
+  border-radius: 22px;
+  background: color-mix(in oklch, var(--popover) 8%, transparent);
+  -webkit-backdrop-filter: blur(5px) saturate(120%);
+  backdrop-filter: blur(5px) saturate(120%);
+  transform-origin: top right;
+  animation: wayang-worker-floating-in 180ms ease-out;
+}
+
+/* 转固定时：玻璃片淡出（卡片在同一位置由固定栏接手），对话区同时被推窄。 */
+.wayang-worker-floating--closing {
+  pointer-events: none;
+  animation: wayang-worker-floating-out 180ms ease-in both;
+}
+
+@keyframes wayang-worker-floating-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes wayang-worker-floating-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/*
+ * 固定态：栏本身是相对定位的裁切容器（宽度缓动时裁掉溢出），内容层绝对定位钉在右缘——
+ * 在它的 z-index 上再抬到 header 之上：这一栏在 header 正下方，header 下沿那 24px 的渐隐带
+ * 本来会盖住栏顶部的内容，层级提上去就不受影响，顶部也就不用留白去躲。
+ * 不画分隔线、不换底色——它就是页面的一部分，卡片靠阴影浮着。
+ */
+.wayang-worker-pinned__inner {
+  z-index: 30;
+  padding: 2px 24px 12px 12px;
+}
+
+.wayang-worker-panel__empty {
+  margin: 0;
+  padding: 16px 14px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+/*
+ * 卡片列表（滚动容器）：滚动容器会裁掉溢出，卡片四周的阴影就会被切成直边。所以让容器比
+ * 卡片大一圈（内边距 + 等量负外边距，左右各 36），阴影有地方落，容器的高度也随之撑开；
+ * 多出来的那几条不接指针，底下的内容照常能点。卡片自己恢复接指针。
+ * 阴影（--card-shadow：贴地 2px + 偏移 8px、模糊 24px 的柔影）向下伸出约 32px、向上约 16px，
+ * 上下留白按这个给。
+ */
+.wayang-worker-list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  margin: -16px -36px -32px;
+  padding: 16px 36px 32px;
+  pointer-events: none;
+}
+
+.wayang-worker-list > * {
+  pointer-events: auto;
+}
+
+/*
+ * 悬浮态：玻璃片从卡片四周露出一圈 12（左右各 12，再加 36 的阴影空间）。负外边距比内边距
+ * 少收 12，玻璃片的高度就比卡片多出这一圈；阴影多出来的部分落在玻璃片外面。
+ */
+.wayang-worker-list--floating {
+  margin: -4px -36px -20px;
+  padding: 16px 48px 32px;
+}

@@ -20,6 +20,7 @@ import type {
   PendingInquiry,
   TaskDetail,
   WayangConfig,
+  WorkerConversationPage,
 } from '@wayang-ai/protocol';
 import type { OnboardState } from './onboard';
 import type { ImportCliConfigResult } from './config-envelope';
@@ -93,6 +94,8 @@ export const IPC = {
   respondPermission: 'wayang:respondPermission',
   listTasks: 'wayang:listTasks',
   cancelTask: 'wayang:cancelTask',
+  /** A worker's conversation from an entry offset on (live while tracked, else its on-disk transcript). */
+  readWorkerConversation: 'wayang:readWorkerConversation',
   contextUsage: 'wayang:contextUsage',
   /** Full snapshot pull (§2.7): first-paint hydration and refresh replay. */
   getInitialState: 'wayang:getInitialState',
@@ -214,6 +217,18 @@ export interface ReadConfigResult {
   desktop: Record<string, unknown>;
 }
 
+/**
+ * `wayang:readWorkerConversation` arguments: which worker, and the number of
+ * entries the renderer already holds (the server answers with the rest).
+ * `taskId` lets the server locate the on-disk transcript once the worker is
+ * no longer tracked (it is filed under the task's `workerTranscriptId`).
+ */
+export interface ReadWorkerConversationRequest {
+  workerId: string;
+  offset: number;
+  taskId?: string;
+}
+
 /** `wayang:chooseDirectory` payload (§4.3 工作项②): picked path or null. */
 export interface ChooseDirectoryResult {
   path: string | null;
@@ -243,6 +258,7 @@ export interface IpcInvokeContract {
   };
   [IPC.listTasks]: { args: [status?: TaskDetail['status']]; result: TaskDetail[] };
   [IPC.cancelTask]: { args: [taskId: string]; result: void };
+  [IPC.readWorkerConversation]: { args: [request: ReadWorkerConversationRequest]; result: WorkerConversationPage };
   [IPC.contextUsage]: { args: []; result: ContextUsage | null };
   /**
    * The full renderer initial state (§2.7): every subscribed slice's current
@@ -324,6 +340,17 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
   [IPC.cancelTask]: (args) => {
     if (args.length !== 1) return 'cancelTask takes exactly one argument';
     return requireString(args[0], 'cancelTask taskId');
+  },
+  [IPC.readWorkerConversation]: (args) => {
+    if (args.length !== 1) return 'readWorkerConversation takes exactly one argument';
+    const request = args[0];
+    if (!isRecord(request)) return 'readWorkerConversation request must be an object';
+    if (typeof request.workerId !== 'string' || request.workerId.length === 0) return 'readWorkerConversation workerId must be a non-empty string';
+    if (typeof request.offset !== 'number' || !Number.isInteger(request.offset) || request.offset < 0) {
+      return 'readWorkerConversation offset must be a non-negative integer';
+    }
+    if (request.taskId !== undefined && typeof request.taskId !== 'string') return 'readWorkerConversation taskId must be a string';
+    return null;
   },
   [IPC.contextUsage]: (args) => (args.length === 0 ? null : 'contextUsage takes no arguments'),
   [IPC.getInitialState]: (args) => (args.length === 0 ? null : 'getInitialState takes no arguments'),

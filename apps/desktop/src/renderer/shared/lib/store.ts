@@ -17,7 +17,7 @@
  * path.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { isPendingInquiry } from '@wayang-ai/protocol';
 import type {
   ActiveWorkerInfo,
@@ -247,6 +247,17 @@ export function useTasks(): { pending: TaskDetail[]; running: TaskDetail[]; comp
     running: running ?? [],
     completed: (history ?? []).filter((t) => t.status === 'completed'),
   };
+}
+
+/**
+ * 所有任务平铺（排队 / 运行 / 全部终态）。侧边页按 worker 找它的任务——失败、取消的也要找得到，
+ * 所以不看 useTasks 那个只留「干净完成」的 completed。
+ */
+export function useAllTasks(): TaskDetail[] {
+  const pending = useSliceValue<TaskDetail[]>(SLICE.tasksPending) ?? [];
+  const running = useSliceValue<TaskDetail[]>(SLICE.tasksRunning) ?? [];
+  const history = useSliceValue<TaskDetail[]>(SLICE.tasksHistory) ?? [];
+  return useMemo(() => [...pending, ...running, ...history], [pending, running, history]);
 }
 
 /* -------- Typed selectors with the same `?? fallback` tolerance the TUI uses -------- */

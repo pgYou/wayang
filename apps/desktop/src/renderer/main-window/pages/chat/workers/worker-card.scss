@@ -1,0 +1,127 @@
+/*
+ * worker 卡片（workers/worker-card）：三行单行文字，左对齐——任务名 / emoji 类型 · 已运行时长 /
+ * 更新时间 + 最新进展。整卡可点（非标准按钮样式的交互容器，所以用原生 button）；半透明底，
+ * 阴影走 --card-shadow（近处细影 + 远处弥散影），卡片浮在页面上。材质变量由面板给
+ * （--worker-card-bg 等）。
+ * 卡片自己不带 backdrop-filter：它很吃 GPU（背后内容每变一帧都要重新模糊），N 张卡片就是
+ * N 层每帧重算。悬浮态的卡片坐在一张已经磨砂的玻璃片上，背后内容早就糊过了；固定态的
+ * 卡片坐在纯白页面上。两种都不需要卡片再模糊一遍。
+ */
+
+.wayang-worker-card {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  text-align: left;
+  background: var(--worker-card-bg);
+  box-shadow: var(--card-shadow);
+  transition: background-color 120ms ease-out;
+}
+
+.wayang-worker-card:hover {
+  background: var(--worker-card-bg-hover);
+}
+
+.wayang-worker-card:active {
+  background: var(--worker-card-bg-active);
+}
+
+/* 三行都是单行、溢出省略号；min-width 0 让它们在 flex 列里能收到容器宽度。 */
+.wayang-worker-card__title,
+.wayang-worker-card__meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 18px;
+}
+
+.wayang-worker-card__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.wayang-worker-card__meta {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/*
+ * 最新进展行：一个定高的视窗（溢出隐藏），换进展时两行文字像一条往上推的纸带——旧行推出
+ * 视窗上沿，新行从下沿推进来。同一条缓动曲线、同一段时间，看起来是一个整体在推。
+ * 每一行 = 更新时间（在最前，固定显示，不参与截断）+ 进展文字（可截断）。
+ */
+.wayang-worker-progress {
+  position: relative;
+  display: block;
+  height: 18px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: color-mix(in oklch, var(--foreground) 82%, transparent);
+}
+
+.wayang-worker-progress__line {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wayang-worker-progress__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wayang-worker-progress__time {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 还没有进展上报：占位一行，卡片高度不变。 */
+.wayang-worker-progress--empty {
+  color: var(--muted-foreground);
+}
+
+.wayang-worker-progress__line--in {
+  animation: wayang-worker-progress-push 260ms cubic-bezier(0.3, 1, 0.5, 1) both;
+}
+
+.wayang-worker-progress__line--out {
+  animation: wayang-worker-progress-push-out 260ms cubic-bezier(0.3, 1, 0.5, 1) both;
+}
+
+@keyframes wayang-worker-progress-push {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes wayang-worker-progress-push-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateY(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wayang-worker-progress__line--in,
+  .wayang-worker-progress__line--out {
+    animation: none;
+  }
+}

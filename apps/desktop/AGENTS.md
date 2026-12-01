@@ -28,7 +28,7 @@ src/
   renderer/
     main-window/   # 主窗口（多入口之一；未来窗口并列同层级）
       App.tsx / main.tsx / index.html
-      pages/<page>/        # 页面：chat-page 编排 + rows/（消息行）+ parts/（部件）+ markdown/
+      pages/<page>/        # 页面：chat-page 编排 + rows/（消息行）+ parts/（部件）+ markdown/；chat 页另有 workers/（worker 卡片面板与会话侧边页：开关状态在 use-worker-panel）
       components/          # 窗口级共享组件（不属于任何单一页面，暂不为其他窗口所用）
         settings/          # 设置页与 onboard 向导共用的配置组件：原子表单 + 卡片容器
     shared/       # 跨窗口公共代码：components/ui（原子组件）、lib、styles、types
@@ -51,6 +51,11 @@ src/
 - **间距走 4/8 网格**（py-1、gap-2…，不用 0.5 步进）；行类组件行高统一 `h-6`（24px）。
 - **时间线的行头是同一个形式**：语义图标在最前，文字，折叠箭头跟在文字后面；24px 高、hover 灰底胶囊（工具行 / 成对事件行用 `rows/line-parts`，思考框、signal 组头同形）。
 - **时间线里的背景信息折成 signal 组**（`pages/chat/signal-groups.ts`）：只有用户消息、有正文的输出、向用户提问的记录、系统错误行自己占位；新加的行类型先想清楚归哪边。
+- **进行中指示只在列表尾部**：Thinking 组件自己不画跳动圆点（只变标题与耗时，计时每 500ms 刷新、对齐秒沿）；列表在「还在进行」时于尾部画 `LoadingDots`（controller 列表：忙且最后一行无可见输出；worker 会话列表：worker 运行期间）。
+- **窗口拖动区（`-webkit-app-region: drag`）只能挂在展开着的内容上**：Electron 按元素自身的布局矩形算拖动区、不管祖先裁切，`no-drag` 按文档顺序叠加——收起的内容若留着 drag 区，会盖住 header 右端的按钮，把点击全吃成拖窗口。侧边页的 tab 栏只在宽度过渡走完（reveal-column 的 `data-settled`）时才是 drag 区，收起后内容不留在 DOM 里。这类问题 happy-dom 测不出来，动了 header / 侧边页的层级或拖动区，必须在真实应用里点一遍。
+- **header 正下方的内容要压过它的渐隐带**：header（z-10）下沿有一条 24px 的渐隐遮罩。贴着 header 顶边排、又不想被它盖住的内容（如固定态的 worker 卡片栏），内容层用绝对定位把 z-index 提到 30，不要靠顶部留白去躲。
+- **传给 memo 化行的对象要引用稳定**：时间线的行（AssistantRow / SignalRow / UserRow）靠 `memo` + 稳定的 `item` 跳过重渲染；任何逐行传下去的对象（如成对事件索引 `pairs`）若是每次渲染新建的，行的 memo 就全部失效，流式期间整条时间线每个片段重渲染一遍、随会话长度线性变慢。派生对象按「真正读到的内容」判断是否重建（`rows/use-pair-lookups`），列表的分段也 memo 住（`parts/timeline-block`）。
+- **backdrop-filter 是每帧开销**：背后内容每变一帧都要重新模糊，一个视图最多一层（worker 面板只有悬浮的玻璃片带，卡片各自不带）。
 - **样式模块化**：组件样式放同名 `.scss` 就近 import，`globals.css` 只保留 token 与 Tailwind 入口；
   `.scss` 里不用 `@apply`（Tailwind 的 Vite 插件不处理 scss 入口）。
 - **语义类名前缀 `wayang-*`**：需要 DevTools 定位 / 测试选择器 / 样式覆盖锚点时加（如 `wayang-user-row`）。

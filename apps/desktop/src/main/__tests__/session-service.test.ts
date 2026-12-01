@@ -225,6 +225,19 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     expect(stopped).toMatchObject({ ok: false, error: expect.stringContaining('server not ready') });
   });
 
+  it('readWorkerConversation forwards worker id, offset and task id to the server and returns the page', async () => {
+    const service = makeService();
+    await service.start(validConfig);
+    const result = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
+    expect(result).toMatchObject({ ok: true, data: { entries: [], total: 3, head: null, found: true } });
+    expect(servers[0].workerConversationRequests).toEqual([{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
+    // Invalid arguments never reach the server.
+    const invalid = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: -1 }]);
+    expect(invalid).toMatchObject({ ok: false });
+    expect(servers[0].workerConversationRequests).toHaveLength(1);
+    await service.stop();
+  });
+
   it('listSessions returns the core session index (time + summary)', async () => {
     const service = makeService();
     await service.start(validConfig);

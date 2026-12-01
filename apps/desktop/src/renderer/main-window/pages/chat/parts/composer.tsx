@@ -77,7 +77,8 @@ export function Composer({
   return (
     // 定位容器由 chat-page 的浮层持有；本组件只负责内容布局：居中限宽 +
     // 底距 + 点击穿透（卡片本体恢复可点）。
-    <div className="pointer-events-none flex h-full justify-center px-11 pb-4">
+    // 左右留白用对话区容器上的变量（chat-page.scss），和阅读栏在一起维护。
+    <div className="pointer-events-none flex h-full justify-center pb-4 pl-(--chat-card-inset-left) pr-(--chat-card-inset-right)">
       <div className="wayang-composer-float pointer-events-auto relative w-full max-w-240 rounded-xl">
         {/* 悬浮元素层（架构锚点）：bottom-full 锚在卡片上缘——卡片伸缩
             自动跟随，子元素只做排布不再各自定位；层穿透，可点元素自行

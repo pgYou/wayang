@@ -31,6 +31,8 @@ export class LoopbackServer {
   readonly argv: string[] = [];
   readonly subscribeRequests: Array<{ target: string; path: string }> = [];
   readonly snapshotRequests: Array<{ target: string; path: string }> = [];
+  /** Worker-conversation reads (desktop worker view) as received. */
+  readonly workerConversationRequests: Array<{ workerId: string; offset: number; taskId?: string }> = [];
   /** Config hot-update RPCs (§2.4 eight fine-grained methods) as received. */
   readonly updateRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   shutdownRequests = 0;
@@ -83,6 +85,10 @@ export class LoopbackServer {
     this.rpc.register(METHOD.GET_SNAPSHOT, (params) => {
       this.snapshotRequests.push({ target: String(params.target), path: String(params.path) });
       return { data: { fixture: true, target: params.target, path: params.path } };
+    });
+    this.rpc.register(METHOD.WORKER_CONVERSATION, (params) => {
+      this.workerConversationRequests.push({ workerId: String(params.workerId), offset: Number(params.offset), taskId: params.taskId as string | undefined });
+      return { entries: [], total: Number(params.offset), head: null, found: true };
     });
     this.rpc.register(METHOD.SHUTDOWN, () => {
       this.shutdownRequests += 1;

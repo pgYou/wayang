@@ -5,18 +5,39 @@ import { FOLD_THRESHOLD_PX, formatMessageTime } from '@/renderer/shared/lib/chat
 import { Button } from '@/renderer/shared/components/ui/button';
 import { cn } from '@/renderer/shared/lib/cn';
 
-/** 收起态高度（与 line-clamp-11 的截断高度对齐）。 */
-const FOLD_COLLAPSED_PX = 260;
+export interface UserRowProps {
+  item: DisplayItem;
+  /**
+   * `user`（默认）：controller 会话里的用户消息——右侧灰蓝气泡。
+   * `prompt`：worker 会话里的任务说明（controller 对 worker 说的话）——左侧、淡灰底，
+   * 超过 2 行就折叠：这里看的是 worker 做了什么，不是在读一条长消息。
+   */
+  variant?: 'user' | 'prompt';
+}
+
+/**
+ * 两种形态的折叠参数。收起高度与 line-clamp 的截断高度对齐：正文 text-sm（14px）×
+ * leading-relaxed（1.625）≈ 22.75px 一行，加上下 py-2（16px）——11 行 266 收成 260，
+ * 2 行 61.5 取 62。
+ */
+const FOLD = {
+  // actions：操作条的排布。气泡在右时「显示更多」贴气泡左缘、时间在右；气泡在左时镜像过来。
+  user: { collapsedPx: 260, thresholdPx: FOLD_THRESHOLD_PX, clamp: 'line-clamp-11', row: 'justify-end', column: 'items-end', bubble: 'bg-sky-soft', actions: 'flex-row' },
+  prompt: { collapsedPx: 62, thresholdPx: 63, clamp: 'line-clamp-2', row: 'justify-start', column: 'items-start', bubble: 'bg-grey-2', actions: 'flex-row-reverse' },
+} as const;
 
 /**
  * 用户消息行——右侧灰蓝气泡（sky 系特殊位：用户在场感）。
- * 长消息折叠（>300px 默认收起）：`grid-template-rows: 260px ↔ 1fr` 高度缓动，
+ * 长消息折叠（>300px 默认收起）：`max-height 260px ↔ 测量高度` 高度缓动，
  * 省略号 line-clamp 延迟到收起动画结束后再上，避免内容瞬跳。
- * 气泡下操作条：左侧常驻「显示更多/收起」文本胶囊（对齐气泡左缘，小号灰字，
- * hover 恢复前景色 + 胶囊底）；右侧 hover 显示时间与复制。
+ * 气泡下操作条：一侧常驻「显示更多/收起」文本胶囊（对齐气泡内缘，小号灰字，
+ * hover 恢复前景色 + 胶囊底），另一侧 hover 显示时间与复制。气泡在右时前者在左、后者在右；
+ * 气泡在左（prompt）时镜像：时间与复制在左，「显示更多」在右。
+ * 长串没有断点的英文（路径、commit hash）靠 wrap-anywhere 在任意处断行：气泡不会被顶宽。
  * Memoized：行组件接收 memo 化的稳定 item 引用，流式更新不重绘历史行。
  */
-export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
+export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRowProps) {
+  const fold = FOLD[variant];
   const contentRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -24,7 +45,10 @@ export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
   const [copied, setCopied] = useState(false);
   const clampTimer = useRef<number | undefined>(undefined);
 
-  // 折叠动画走 max-height 精确值（260px ↔ 测量高度）：两端都是具体像素，
+  // 任务说明是「标题 / 空行 / 正文」：折叠时空行会白占一行、省略号孤零零落在那一行，
+  // 所以收起时把多出来的空行并掉；展开后是原文。
+  const text = variant === 'prompt' && !expanded ? item.content.replace(/\n{2,}/g, '\n') : item.content;
+  // 折叠动画走 max-height 精确值（收起高度 ↔ 测量高度）：两端都是具体像素，
   // 标准可插值、速度均匀（grid-rows 的 px↔fr 在 Chromium 不插值，已试错弃用）。
   // 首帧 paint 前完成测量 + 上限设置（同批 layout effect），无闪帧；clamp 前
   // 提下 scrollHeight 是截断值，所以测量发生在加 clamp 之前。
@@ -32,12 +56,12 @@ export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
     const el = contentRef.current;
     if (!el) return;
     if (height === null) setHeight(el.scrollHeight);
-    el.style.maxHeight = expanded && height !== null ? `${height}px` : `${FOLD_COLLAPSED_PX}px`;
-  }, [item.content, expanded, height]);
+    el.style.maxHeight = expanded && height !== null ? `${height}px` : `${fold.collapsedPx}px`;
+  }, [text, expanded, height, fold.collapsedPx]);
 
   useEffect(() => () => window.clearTimeout(clampTimer.current), []);
 
-  const expandable = height !== null && height > FOLD_THRESHOLD_PX;
+  const expandable = height !== null && height > fold.thresholdPx;
   const folded = expandable && !expanded;
   const clamped = folded && clampOn;
 
@@ -61,20 +85,22 @@ export const UserRow = memo(function UserRow({ item }: { item: DisplayItem }) {
   };
 
   return (
-    <div className="wayang-user-row group flex justify-end">
-      <div className="flex max-w-[78%] flex-col items-end">
+    <div className={cn('wayang-user-row group flex', fold.row)} data-variant={variant}>
+      <div className={cn('flex min-w-0 max-w-[78%] flex-col', fold.column)}>
         <div
           ref={contentRef}
           className={cn(
             // 渐变曲率圆角（squircle）：radius 档位大一档补偿视觉显瘦。
-            'overflow-hidden whitespace-pre-wrap rounded-squircle bg-sky-soft px-4 py-2 text-sm leading-relaxed text-foreground transition-[max-height] duration-300 ease-in-out',
-            clamped && 'line-clamp-11',
+            'wrap-anywhere overflow-hidden rounded-squircle px-4 py-2 text-sm leading-relaxed text-foreground transition-[max-height] duration-300 ease-in-out',
+            fold.bubble,
           )}
         >
-          {item.content}
+          {/* 省略号截断放在文字块上，不放在气泡上：气泡有上下留白，截断落在留白外沿，
+              被截掉的那一行会从底部留白里露出字头。 */}
+          <div className={cn('whitespace-pre-wrap', clamped && fold.clamp)}>{text}</div>
         </div>
-        {/* 操作条与气泡同宽（self-stretch）：左缘对齐气泡左外边缘。 */}
-        <div className="flex self-stretch h-6 items-center justify-between gap-2">
+        {/* 操作条与气泡同宽（self-stretch）：缘对齐气泡外缘。左对齐的气泡把两端镜像过来。 */}
+        <div className={cn('flex self-stretch h-6 items-center justify-between gap-2', fold.actions)}>
           {/* 常驻折叠/展开：小号灰字胶囊，hover 恢复前景色与底色。 */}
           <span>
             {expandable && (

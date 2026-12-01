@@ -18,12 +18,14 @@ import type {
   OnboardState,
   ReadConfigResult,
   RendererLogEntry,
+  ReadWorkerConversationRequest,
   SaveConfigResult,
   StateUpdate,
   WayangConfig,
   WindowControlAction,
   WindowStateUpdate,
 } from '@/shared/ipc-contract';
+import type { WorkerConversationPage } from '@wayang-ai/protocol';
 
 function bridge(): WayangBridge {
   if (typeof window === 'undefined' || !window.wayang) {
@@ -45,6 +47,8 @@ export const wayang = {
   listTasks: (status?: Parameters<WayangBridge['listTasks']>[0]): ReturnType<WayangBridge['listTasks']> =>
     bridge().listTasks(status),
   cancelTask: (taskId: string): Promise<void> => bridge().cancelTask(taskId),
+  readWorkerConversation: (request: ReadWorkerConversationRequest): Promise<WorkerConversationPage> =>
+    bridge().readWorkerConversation(request),
   getContextUsage: (): ReturnType<WayangBridge['getContextUsage']> => bridge().getContextUsage(),
   getInitialState: (): ReturnType<WayangBridge['getInitialState']> => bridge().getInitialState(),
   newSession: (): ReturnType<WayangBridge['newSession']> => bridge().newSession(),

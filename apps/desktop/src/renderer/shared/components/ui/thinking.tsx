@@ -54,23 +54,36 @@ export interface ThinkingProps {
 
 /**
  * 思考耗时状态机：
- * - 进行中（active）：elapsed = now - startedAt（缺省 mount 时刻），1s 间隔 tick；
+ * - 进行中（active）：elapsed = now - startedAt（缺省 mount 时刻），每 500ms tick（对齐刻度）；
  * - 同一 mount 内 active→false：定时器已停，定格在最后的 tick；若此刻
  *   durationMs（权威记录）已到，覆盖为它；
  * - 挂载即完成态：elapsed = durationMs（无则 null——不显示秒数）。
  */
+/** 进行中计时的刷新间隔：思考结束前每 500ms 看一次表。 */
+export const THINKING_TICK_MS = 500;
+
 function useThinkingElapsed(active: boolean, startedAt?: number, durationMs?: number): number | null {
   const [elapsed, setElapsed] = useState<number | null>(() =>
     active ? 0 : durationMs !== undefined ? durationMs : null,
   );
   const startRef = useRef(startedAt ?? Date.now());
 
+  // 思考结束前每 500ms 刷一次。不能直接 setInterval(500)：那样第一次跳动落在挂载后 500ms，
+  // 秒数的翻转和真实秒沿错开、最多拖后近一秒，看着像卡住。所以每次都算到「下一个 500ms 刻度」
+  // 还有多久再排下一次——刻度对齐 startedAt，秒数一到就翻。
   useEffect(() => {
     if (!active) return;
-    const tick = (): void => setElapsed(Date.now() - startRef.current);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+      const elapsedNow = Date.now() - startRef.current;
+      setElapsed(elapsedNow);
+      const wait = THINKING_TICK_MS - (elapsedNow % THINKING_TICK_MS);
+      timer = setTimeout(tick, wait);
+    };
     tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [active]);
 
   // Same-mount completion: prefer the recorded duration over the last tick.
@@ -87,12 +100,13 @@ function useThinkingElapsed(active: boolean, startedAt?: number, durationMs?: nu
 
 /**
  * Thinking — 可折叠思考过程展示，支持 loading 态、自定义 title。
+ * loading 态下组件自己不画加载圆点（进行中指示统一由列表放在尾部），只变标题「思考中 Xs」。
  *
  * 折叠逻辑：
  * - 用户未操作过：按 defaultExpanded 决定初始状态；loading→true 时自动展开；loading→false（reasoning 结束）时自动收起
  * - 用户操作过（点击了折叠/展开）：始终以用户操作结果为准，不再自动收起/展开
  *
- * 默认标题带耗时：进行中「思考中 Xs」（每秒更新），完成「已思考 Xs」
+ * 默认标题带耗时：进行中「思考中 Xs」（每 500ms 刷新，秒数到点就翻），完成「已思考 Xs」
  * （durationMs 未知的历史数据退化为「已思考」）。显式 title 传入时完全优先。
  */
 export function Thinking({
@@ -165,8 +179,9 @@ export function Thinking({
   const hasContent = children !== undefined && children !== null && children !== '';
   if (!hasContent && !loading) return null;
 
-  const loadingContent: React.ReactNode =
-    loading === true ? <LoadingDots /> : loading || null;
+  // 加载指示不在这里画：列表统一在自己的尾部放 LoadingDots。loading 只管标题、耗时和自动展开；
+  // 传 ReactNode 时仍作为加载区内容渲染。
+  const loadingContent: React.ReactNode = loading === true ? null : loading || null;
 
   // 默认标题：进行中「思考中 Xs」（每秒更新）；完成「已思考 Xs」——历史
   // 数据无 timing（elapsed=null）时退化为不带秒数的「已思考」。

@@ -57,6 +57,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 | invoke | `wayang:sendInput` / `wayang:abort` / `wayang:answerInquiry` / `wayang:listTasks` / `wayang:cancelTask` / `wayang:contextUsage` | 转发 `RemoteSupervisor` 调用 |
 | invoke | `wayang:respondPermission` | 声明不接线；worker 级权限卡片列为后续按需，届时启用 |
 | invoke（状态重构新增） | `wayang:getInitialState` | 全量快照拉取，首屏 hydrate 与刷新重放共用 |
+| invoke（worker 会话查看新增） | `wayang:readWorkerConversation` | worker 的会话按条目偏移量增量读（`{ workerId, offset, taskId? }` → `{ entries, total, head, found }`）；转发 RPC `worker_conversation`：worker 在跑读内存、结束后读落盘 transcript |
 | invoke（会话切换新增） | `wayang:newSession` / `wayang:switchSession` / `wayang:listSessions` | new-session 开新会话；switch-session 入参目标 sessionId（宿主以 `resume:<id>` 重新 boot），切换完成后全部订阅重放（复用既有重放机制，2.7）；list-sessions 返回 core 会话索引（Supervisor conversation index，含时间 / 摘要） |
 | 订阅 | `wayang:state` | `NOTIFY state.event` 逐条转发（target + path + data） |
 | 订阅 | `wayang:status` | 连接状态机（现状 connecting / reconnecting / ready / crashed；目标态相位随 ServerProcessHost 扩展，见 2.9） |
@@ -175,6 +176,16 @@ worker 发起 ⇄ controller 回应的成对事件（提问 ⇄ `respond_inquiry
 - **必要核心配置（决定 onboard 哪些步骤不可跳过）**：① ≥1 个 provider（type / baseURL / apiKey 齐备）；② controller 与 worker 的模型绑定可解析（指向真实存在的 provider 与 model 条目）。其余全部可跳过（workers 第三方定义、`maxConcurrency`、日志级别等）。向导两步，与设置页的分组一一对应（模型 → Agent；步骤指示是横向 timeline `ui/timeline`，向导页不套最外层卡片，步骤自己的卡片保留）：每一步直接渲染设置页对应的分组组件（`ModelsGroup` / `AgentGroup`）；编辑 / 删除是图标按钮，provider 与模型在弹窗里新增 / 编辑；第三方 worker 不在 onboard 里添加（之后在设置页加）；从零填写与修改已有配置（导入的、或磁盘上不完整的）走同一条流程，只是草稿的起点不同——原先内建的「创建默认 provider + model」兜底步骤已被这条分步流程取代（兜底会写入占位值）；
 - **首启流程**：冷启动判定——`config.json` 不存在、或 `validateConfig` 失败、或必要核心配置缺失 → 展示欢迎页。欢迎页不套卡片：W 形标（`WayangMark`：assets/logo 的无边框 SVG 内联，浅色底 / 深色底两版（light / dark）、渐变曲率圆角的底色方块、尺寸档位与可选律动；律动是三道折线位置不动、从底部依次亮起）、标题、副标题与入口按钮整组居中；首次启动（文件不存在）不显示原因，其余原因（文件读不出来、现有配置缺什么）以一行小字显示。欢迎页两入口（磁盘上已有「结构合法但必要核心不完整」的配置时另加「修改现有配置」，以它为草稿进向导，落在第一个没填好的步骤；「导入 CLI 配置」只在磁盘上有 `~/.wayang.config.json` 时出现）：「开始配置」→ onboard 向导（模型 → Agent 两步；本步校验不过不能前进）；「导入 CLI 配置」→ 读 `~/.wayang.config.json` → 翻译后把不合法的第三方 worker 行置为停用（`disableInvalidWorkers`：停用的行不参与协议校验）→ 校验 → 不走向导，直接以它为草稿落到确认页，点「进入应用」才写入；有被停用的行时 toast 逐条列出（读取失败显示具体校验错误；文件选择器支持非默认路径为可选增强）。确认页：两步的分组（模型、Agent）一起摆出，和向导里一样可原地修改，不再是只读清单；整份配置合法（与保存路径同口径：结构合法 + 必要核心齐备）才能点「进入应用」→ 写入 userData 信封 → 进入主界面（server 以新配置 boot）；底栏另有「返回初始页」；
 - **二次修改**：设置页（域三工作项）与最终确认页同源同校验；运行中修改走既有 8 个细粒度热更方法（2.4）。设置页与向导共用同一套设置组件（`renderer/main-window/components/settings/`）：原子表单（Provider / Model / 模型绑定 / Worker / puppet 默认参数的受控表单，各自带表单值 ⇄ 配置的转换与校验）和卡片容器（`ProviderCard` / `ModelCard` / `WorkerCard` / `ModelsGroup` / `AgentGroup`、`FormDialog`）都在这里，两处的交互因此一致（图标按钮、弹窗编辑）；组件只管表单和卡片不管持久化，提交口统一是 `ConfigCommit`（`commit.ts`）——设置页接后端保存，向导接进本地草稿。向导的两步就是设置页的「模型」「Agent」两个分组原样渲染，只靠入参略作裁剪（`ModelsGroup` 的 `title={null}`、`AgentGroup` 的 `thirdPartyWorkers={false}`；卡片的边框 / 投影按设置页的灰底调，白底的向导页经分组组件的 `cardClassName` 换成细边框、无投影），不另写一套。第三方 worker 停用的行不参与协议校验，设置页在打开启用开关前先校验这一行（`workerEntryProblem`），不合法就拦下并显示原因。字段随枚举变化的实体按取值定制：`workers.<id>` 公共字段一组、claude-code 与 ACP 类的专属字段各一组，只摆该类型真正会读的键；claude-code 不提供模型引用；ACP 类的 MCP 注入、进度空闲回退、取消后保留迟到的结果、opencode 的权限闸不提供配置、一律用默认值，三种 ACP 类型的表单因此完全一样——这些表单不展示的键，配置行上已有的原样保留）；
+
+### 2.12 worker 会话查看（卡片面板 + 侧边页）
+
+入口是 header 右上角恒展示的 worker 指示器（hover 出悬浮面板、点击固定；图钉内嵌、只在悬浮时可见且占位）。页面左右两块：左块 = header + 对话区（对话列表 → 卡片面板，固定态才占宽度，开合走 `components/ui/reveal-column` 的宽度缓动）；右块 = worker 会话侧边页（`pages/chat/workers/`），通到窗口顶，tab 栏即它这一块的标题栏。
+
+- **层级**：header（z-10）下沿有一条 24px 的渐隐带会盖住正下方的内容。卡片面板的内容层用绝对定位把 z-index 提到 30，不受它影响——不靠顶部留白去躲。
+- **拖动区**（`-webkit-app-region: drag`）：Electron 按元素自身的布局矩形计算，不管祖先有没有裁切；`no-drag` 按文档顺序叠加。所以 drag 区只能挂在「展开着」的内容上（侧边页的 tab 栏只在宽度过渡走完、`data-settled` 时才是 drag 区），收起的内容不留在 DOM 里——否则一块透明的 drag 区会盖住 header 右端的按钮，把点击全吃成拖窗口。
+- **backdrop-filter 预算**：它要合成器在背后内容变化的每一帧重新模糊，一个视图最多一层。worker 面板只有悬浮的玻璃片带（blur 5px），卡片各自不带。
+- **数据**：worker 的会话不在订阅面里（worker 状态不挂在任何 RPC 目标下），走只读 RPC `worker_conversation` 增量轮询（worker 在跑时每秒一次，通常什么也不传；回包的首条 uuid 变了就整份重读）。卡片第三行的「最新进展」不需要新通道：从 controller 会话里的进度信号与队列里未读的进度信号推导。
+- **进行中指示**只在列表尾部（Thinking 组件自己不画圆点）：controller 列表在「忙且最后一行无可见输出」时画，worker 列表在 worker 运行期间画。
 
 ## 3. 现状基线（88ae400）
 

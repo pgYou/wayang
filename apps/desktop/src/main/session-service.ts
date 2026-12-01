@@ -381,6 +381,9 @@ export class SessionService {
     });
     typedHandle(IPC.listTasks, router, ([status]) => this.requireSupervisor().engine.list(status));
     typedHandle(IPC.cancelTask, router, ([taskId]) => this.requireSupervisor().engine.cancel(taskId));
+    typedHandle(IPC.readWorkerConversation, router, ([request]) =>
+      this.requireSupervisor().engine.readWorkerConversation(request.workerId, request.offset, request.taskId),
+    );
     typedHandle(IPC.contextUsage, router, () => this.requireSupervisor().getContextUsage());
     typedHandle(IPC.getInitialState, router, () => this.getInitialState());
     typedHandle(IPC.newSession, router, () => this.newSession());

@@ -73,6 +73,8 @@ const api = {
   listTasks: (status?: IpcInvokeContract[typeof IPC.listTasks]['args'][number]): Promise<IpcInvokeContract[typeof IPC.listTasks]['result']> =>
     typedInvoke(IPC.listTasks, status),
   cancelTask: (taskId: string): Promise<void> => typedInvoke(IPC.cancelTask, taskId),
+  readWorkerConversation: (request: IpcInvokeContract[typeof IPC.readWorkerConversation]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readWorkerConversation]['result']> =>
+    typedInvoke(IPC.readWorkerConversation, request),
   getContextUsage: (): Promise<IpcInvokeContract[typeof IPC.contextUsage]['result']> => typedInvoke(IPC.contextUsage),
   /** Full snapshot pull (§2.7): first-paint hydration and refresh replay. */
   getInitialState: (): Promise<IpcInvokeContract[typeof IPC.getInitialState]['result']> =>

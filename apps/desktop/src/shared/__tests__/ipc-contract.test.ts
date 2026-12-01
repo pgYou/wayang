@@ -34,6 +34,7 @@ describe('IPC channel contract', () => {
       'wayang:respondPermission',
       'wayang:listTasks',
       'wayang:cancelTask',
+      'wayang:readWorkerConversation',
       'wayang:contextUsage',
       'wayang:getInitialState',
       'wayang:newSession',
@@ -81,6 +82,8 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['minimize'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['toggleZoom'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['close'])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 3 }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 'task-1' }])).toBeNull();
   });
 
   it('rejects malformed arguments with a precise message', () => {
@@ -91,6 +94,10 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.rendererLog]([{ level: 'loud', message: 'x' }])).toMatch(/level/);
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['explode'])).toMatch(/minimize/);
     expect(IPC_ARG_VALIDATORS[IPC.windowControl]([])).toMatch(/exactly one/);
+     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ offset: 0 }])).toMatch(/workerId/);
+    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: -1 }])).toMatch(/offset/);
+    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 1.5 }])).toMatch(/offset/);
+    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 7 }])).toMatch(/taskId/);
   });
 });
 

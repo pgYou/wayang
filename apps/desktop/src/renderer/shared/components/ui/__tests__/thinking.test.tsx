@@ -5,7 +5,8 @@ import { act } from 'react';
 
 /**
  * Thinking 耗时标签（fake timers）：
- * - 进行中每秒 tick「思考中 Xs」（起点 startedAt，晚挂载不漂移；≥1m 转 xm ys）；
+ * - 进行中每 500ms 刷新「思考中 Xs」，刻度对齐秒沿——秒数一到就翻，不拖半拍
+ *   （起点 startedAt，晚挂载不漂移；≥1m 转 xm ys）；
  * - 同一 mount 内结束：定格；durationMs（权威记录）已知时覆盖为它；
  * - 挂载即完成：有 durationMs →「已思考 Xs」；无（历史数据无 timing）→「已思考」；
  * - 显式 title 传入时完全优先（既有语义保持）。
@@ -50,6 +51,29 @@ describe('Thinking — 耗时标签', () => {
     });
     vi.useRealTimers();
     container.remove();
+  });
+
+  it('进行中每 500ms 看一次表，刻度对齐秒沿：秒数一到就翻', () => {
+    // 挂载时已经思考了 300ms：刻度落在 +200 / +700 / +1200 / +1700ms。
+    const startedAt = Date.now() - 300;
+    render(container, { loading: true, startedAt, children: '推理文本' });
+    expect(headerText(container)).toBe('思考中 0s');
+    act(() => {
+      vi.advanceTimersByTime(199);
+    });
+    expect(headerText(container)).toBe('思考中 0s');
+    act(() => {
+      vi.advanceTimersByTime(501); // 越过 1s 沿（+700ms 的那一跳）
+    });
+    expect(headerText(container)).toBe('思考中 1s');
+    act(() => {
+      vi.advanceTimersByTime(500); // +1200：1.5s，还是 1s
+    });
+    expect(headerText(container)).toBe('思考中 1s');
+    act(() => {
+      vi.advanceTimersByTime(500); // +1700：2s 沿
+    });
+    expect(headerText(container)).toBe('思考中 2s');
   });
 
   it('进行中每秒 tick「思考中 Xs」，起点取 startedAt（晚挂载不漂移）', () => {
@@ -190,5 +214,32 @@ describe('Thinking — 内容区限高与滚动', () => {
     expect(content.scrollTop).toBe(0);
 
     act(() => root.unmount());
+  });
+});
+
+describe('Thinking — 加载指示不在组件里', () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    container.remove();
+  });
+
+  it('loading 态只变标题和耗时，不画跳动圆点（圆点统一由列表放在尾部）', () => {
+    render(container, { loading: true, startedAt: Date.now(), children: '推理文本' });
+    expect(headerText(container)).toContain('思考中');
+    expect(container.querySelector('.wayang-loading-dots')).toBeNull();
+  });
+
+  it('显式传 ReactNode 时仍作为加载区内容渲染', () => {
+    const root = render(container, { loading: true, children: '推理文本' });
+    act(() => {
+      root.render(<Thinking loading={<span data-testid="custom-loader" />} children="推理文本" />);
+    });
+    expect(container.querySelector('[data-testid="custom-loader"]')).not.toBeNull();
   });
 });

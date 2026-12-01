@@ -1,0 +1,223 @@
+/*
+ * worker 侧边页（workers/worker-side-page）：顶部 tab 条 → 任务详情卡 → 会话列表 → 底部状态条。
+ * 宽度的开合缓动在外层（components/ui/reveal-column）；这里是内容层。
+ */
+
+.wayang-worker-side {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+}
+
+/*
+ * tab 栏通到窗口顶、上面没有 header：它就是这一块的标题栏——整条可拖动窗口（自定义标题栏下
+ * 拖动窗口唯一来源就是 CSS drag region），里面的按钮逐个 no-drag 恢复点击。
+ *
+ * 只在侧边页展开到位后才是拖动区（data-settled：宽度过渡走完）。Electron 算拖动区用的是元素
+ * 自己的布局矩形，不管祖先有没有裁切：收起的侧边页只是栏宽为 0，内容还在，这块 drag 区会
+ * 原样盖在 header 右端（指示器、设置、会话菜单位置），把它们的点击全吃成拖窗口。no-drag 是
+ * 按文档顺序叠加减的，header 里那些按钮在前面、这块 drag 区在后面，后面的一加回来就盖住了。
+ * 过渡期间也不算：那时左块还在收窄，header 的按钮正从这块区域里让出来。
+ */
+.wayang-reveal-column[data-settled='true'] .wayang-worker-side__tabs {
+  -webkit-app-region: drag;
+}
+
+.wayang-worker-side__tabs {
+  display: flex;
+  height: 40px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  padding: 0 8px;
+}
+
+/*
+ * 一个 worker 一个 tab：外层负责底色，里面是选中按钮（emoji + 任务名截断 + 状态点）和关闭叉
+ * （IconButton，hover / 当前 tab 才显形）。叉不能嵌在按钮里，所以外面包这一层。
+ */
+.wayang-worker-tab {
+  display: flex;
+  height: 32px;
+  min-width: 0;
+  max-width: 208px;
+  align-items: center;
+  border-radius: 6px;
+  padding-right: 4px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease-out;
+}
+
+.wayang-worker-tab:hover {
+  background: var(--grey-1);
+  color: var(--foreground);
+}
+
+.wayang-worker-tab--active,
+.wayang-worker-tab--active:hover {
+  background: var(--grey-2);
+  color: var(--foreground);
+}
+
+.wayang-worker-side__tabs button {
+  -webkit-app-region: no-drag;
+}
+
+.wayang-worker-tab__select {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 0 8px;
+  text-align: left;
+  color: inherit;
+}
+
+.wayang-worker-tab__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wayang-worker-tab__dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--success);
+}
+
+.wayang-worker-tab__dot--running {
+  background: var(--sky);
+  animation: wayang-worker-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes wayang-worker-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.wayang-worker-tab__close {
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.wayang-worker-tab--active .wayang-worker-tab__close,
+.wayang-worker-tab:hover .wayang-worker-tab__close {
+  opacity: 1;
+}
+
+.wayang-worker-side__detail {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 12px;
+}
+
+.wayang-worker-side__notice {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+/* 运行中：底部状态条（状态 + 已运行 + 取消任务）。 */
+.wayang-worker-side__status {
+  display: flex;
+  height: 40px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.wayang-worker-side__status-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--sky);
+  animation: wayang-worker-pulse 1.6s ease-in-out infinite;
+}
+
+/* 结束后：底部横幅，一眼看得出状态变了。 */
+.wayang-worker-banner {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.wayang-worker-banner--done {
+  background: color-mix(in oklch, var(--success) 12%, var(--background));
+  color: color-mix(in oklch, var(--success) 55%, var(--foreground));
+}
+
+.wayang-worker-banner--failed {
+  background: var(--destructive-soft);
+  color: var(--destructive);
+}
+
+.wayang-worker-banner--cancelled {
+  background: var(--grey-1);
+  color: var(--muted-foreground);
+}
+
+.wayang-worker-banner svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 左缘的拖拽把手：6px 宽的热区，中间一段 2px 的短竖条，hover / 拖动时才显形。 */
+.wayang-worker-side__resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 5;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.wayang-worker-side__resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 2px;
+  height: 32px;
+  margin-top: -16px;
+  border-radius: 1px;
+  background: var(--grey-4);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.wayang-worker-side__resizer:hover::after,
+.wayang-resizing .wayang-worker-side__resizer::after {
+  opacity: 1;
+  background: var(--grey-6);
+}
+
+body.wayang-resizing {
+  cursor: col-resize;
+  user-select: none;
+}

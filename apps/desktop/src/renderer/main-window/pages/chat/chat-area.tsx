@@ -10,14 +10,12 @@ import {
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
-import { UserRow } from './rows/user-row';
-import { SystemRow } from './rows/system-row';
 import { AssistantRow } from './rows/assistant-row';
-import { SignalRow } from './rows/signal-row';
-import { buildPairLookups, type PairLookups } from './rows/paired-events-model';
+import { renderRow } from './rows/render-row';
+import { usePairLookups } from './rows/use-pair-lookups';
 import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
-import { SignalGroup } from './parts/signal-group';
+import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
 
 interface ChatAreaProps {
@@ -52,59 +50,6 @@ export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void }
     scrollBottomAction?.();
   }, []);
   return { atBottom, scrollToBottom };
-}
-
-/** Row renderer shared by the conversation and unread-signal sections. */
-function renderRow(
-  item: ReturnType<typeof buildConversationItems>[number],
-  /** 连续 assistant 块的最后一条（操作栏只在这里渲染）。 */
-  isAssistantBlockLast = false,
-  /** 拼接序列的最后一条 assistant（操作栏常驻展示，不需 hover）。 */
-  isLatestAssistant = false,
-  pairs?: PairLookups,
-) {
-  switch (item.role) {
-    case 'user':
-      return (
-        // 提问行是 TurnNav 跳转的锚点（data-turn-uuid）。scroll-margin-top 让
-        // scrollIntoView(block: 'start') 在行上方留出 48px——不顶着 header，
-        // 也不压进 header 下沿那 24px 的渐隐遮罩。
-        <div key={item.id} data-turn-uuid={item.id} className="scroll-mt-12">
-          <UserRow item={item} />
-        </div>
-      );
-    case 'assistant':
-      return (
-        <AssistantRow
-          key={item.id}
-          item={item}
-          showActions={isAssistantBlockLast}
-          pinnedActions={isLatestAssistant}
-          pairs={pairs}
-        />
-      );
-    case 'signal':
-      return <SignalRow key={item.id} item={item} pairs={pairs} />;
-    case 'system':
-      return <SystemRow key={item.id} item={item} />;
-  }
-}
-
-/**
- * 连续 assistant 块尾判定：该行是 assistant，且下一行（conversation → streaming →
- * unread 的拼接顺序）不是 assistant。conversation 的末尾要看后面是否还跟着
- * streaming / 未读信号里的 assistant 行。
- */
-function isAssistantBlockLast(
-  conversationItems: ReturnType<typeof buildConversationItems>,
-  streamingItems: ReturnType<typeof buildStreamingItems>,
-  unreadSignalItems: ReturnType<typeof buildUnreadSignalItems>,
-  index: number,
-): boolean {
-  const item = conversationItems[index];
-  if (item.role !== 'assistant') return false;
-  const next = conversationItems[index + 1] ?? streamingItems[0] ?? unreadSignalItems[0];
-  return next?.role !== 'assistant';
 }
 
 /**
@@ -146,10 +91,10 @@ export function ChatArea({ busy }: ChatAreaProps) {
 
   // 成对事件的双向索引（见 paired-events-model）：请求行据此拿到回应，回应行据此知道
   // 答给谁。请求可能来自会话，也可能还是未读信号；回应一开始只在流式区——三处都收。
-  const pairs = useMemo(
-    () => buildPairLookups([...conversationItems, ...streamingItems, ...unreadSignalItems]),
-    [conversationItems, streamingItems, unreadSignalItems],
-  );
+  // 引用稳定（use-pair-lookups）：它是每一行的 props，流式期间每次重建会让行的 memo 全失效。
+  const pairs = usePairLookups(conversationItems, [...streamingItems, ...unreadSignalItems]);
+  // 已提交会话的最后一行后面跟着的角色：流式行，或者未读信号的第一条。
+  const followingCommittedRole = streamingItems[0]?.role ?? unreadSignalItems[0]?.role;
 
   // 轮次导航目录：每条 user 提问一项 + 所属轮次的 assistant 正文摘要
   // （buildTurnDirectory 派生；流式中的尾轮标 running）。
@@ -217,6 +162,16 @@ export function ChatArea({ busy }: ChatAreaProps) {
     };
   }, []);
 
+  // 尾部的进行中指示（跳动圆点）：controller 在忙，且最后一行还没有可见输出——没有流式行，
+  // 或流式行还没有正文和工具（只有 reasoning，甚至 sections 一时还是空的：新一步刚开始的那
+  // 一瞬）。只看「有没有可见输出」，不看「有没有 reasoning」：否则那个空的一瞬会让圆点闪灭。
+  // 思考框自己不画圆点。
+  const lastLive = streamingItems[streamingItems.length - 1]?.sections ?? [];
+  const liveHasOutput = lastLive.some(
+    (section) => section.kind === 'content' || section.kind === 'tool_call' || section.kind === 'tool_result',
+  );
+  const showBusy = busy && !liveHasOutput;
+
   const isEmpty =
     conversationItems.length === 0 &&
     streamingItems.length === 0 &&
@@ -241,34 +196,19 @@ export function ChatArea({ busy }: ChatAreaProps) {
           </div>
         ) : (
           // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
-          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 px-12 pb-36">
-            {blocks.map((block) =>
-              block.kind === 'row' ? (
-                renderRow(
-                  block.item,
-                  isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, block.index),
-                  block.item.id === lastAssistantId,
-                  pairs,
-                )
-              ) : (
-                <SignalGroup
-                  key={block.id}
-                  id={block.id}
-                  items={block.items}
-                  open={openGroups.has(block.id)}
-                  onOpenChange={setGroupOpen}
-                >
-                  {block.items.map((item, offset) =>
-                    renderRow(
-                      item,
-                      isAssistantBlockLast(conversationItems, streamingItems, unreadSignalItems, block.index + offset),
-                      item.id === lastAssistantId,
-                      pairs,
-                    ),
-                  )}
-                </SignalGroup>
-              ),
-            )}
+          // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
+          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-36 pl-(--chat-inset-left) pr-(--chat-inset-right)">
+            {blocks.map((block, index) => (
+              <TimelineBlock
+                key={blockKey(block)}
+                block={block}
+                open={block.kind === 'group' && openGroups.has(block.id)}
+                onOpenChange={setGroupOpen}
+                pairs={pairs}
+                followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
+                pinnedAssistantId={lastAssistantId}
+              />
+            ))}
             {streamingItems.map((item, i, arr) =>
               item.role === 'assistant' ? (
                 <AssistantRow
@@ -281,9 +221,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
                 />
               ) : null,
             )}
-            {/* 实时的忙碌指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
-                只画 Thinking 组件那套跳动圆点，不带文案。 */}
-            {busy && streamingItems.length === 0 && (
+            {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
+                只跳动圆点，不带文案。 */}
+            {showBusy && (
               <div data-testid="busy-indicator">
                 <LoadingDots />
               </div>
@@ -295,7 +235,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
                 <PendingDivider count={unreadSignalItems.length} />
                 {unreadSignalItems.map((item) => (
                   <div key={item.id} data-testid="pending-item" className="opacity-60">
-                    {renderRow(item, false, false, pairs)}
+                    {renderRow(item, false, { pairs })}
                   </div>
                 ))}
               </>
