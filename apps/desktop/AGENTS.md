@@ -62,6 +62,7 @@ src/
 - hover 高亮需要 padding 但不能破坏左对齐时，用负外边距抵消（`-mx-2 px-2`）。
 - 多行输入用 `ui/textarea`：高度跟内容走（一行时与 Input 等高，随内容长高，7 行封顶后框内滚动），不要传 `rows` 或手写测量——靠 CSS `field-sizing` 实现。
 - **一次性提示（保存反馈、操作结果）用 sonner toast**：`ui/sonner` 的 `Toaster` 已挂在 App 根上，业务代码只调 `toast()`（来自 `sonner`）；不在页面里手写提示条。toast 的配色经 `ui/sonner.scss` 接回 token。
+- **外链用普通 `<a href>`**（`Button variant="link" asChild` 包一个 `<a>`）：点下去的导航由 SecurityGuard 的 `will-navigate` 拦下、交给系统浏览器。不能加 `target="_blank"`——这个应用里 `window.open` 一律被拒，加了就没反应。
 
 ## 设置组件（`main-window/components/settings/`）——设置页与 onboard 向导共用
 
@@ -79,9 +80,10 @@ src/
 
 ## 设置页自有的分组（`pages/settings/parts/`）
 
-只放只有设置页用的分组：`DraftRow` 与权限 / 工作区 / 高级分组。
+只放只有设置页用的分组：`DraftRow` 与权限 / 工作区 / 高级 / 关于分组。
 - 分区用 `SettingsSection`（大标题 + 卡片，标题行右侧可放 `action`）；「输入类」的一行用 `DraftRow`：标签 + 控件 + 草稿 + 保存 / 取消，控件由 children 渲染，校验用 `problem` 就近显示。不要在业务代码里手拼 `useDraftSection` + `SaveCancelBar`。
 - 保存 / 取消只在有改动时出现；新增 / 编辑走弹窗（`FormDialog`），卡片本身只读。
+- 「关于」（标 / 版本 / 仓库地址）不读配置，渲染在配置就绪的门槛之外：配置读失败时它照常显示。版本经 IPC `getAppInfo` 问主进程。
 
 ## import 规范
 

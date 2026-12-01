@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AppHeader } from '@/renderer/shared/components/shared/app-header';
 import { Skeleton } from '@/renderer/shared/components/ui/skeleton';
+import { AboutGroup } from './parts/about-group';
 import { AdvancedGroup } from './parts/advanced-group';
 import { ModelsGroup } from '@/renderer/main-window/components/settings/models-group';
 import { PermissionGroup } from './parts/permission-group';
@@ -18,6 +19,7 @@ interface SettingsPageProps {
  * 选项/开关类字段即时生效，输入类字段走草稿+显式保存（见 parts/draft-section）。
  * 唯一 config 读写落点是 useConfigCommit；没有页面级整体保存按钮。保存后的
  * 反馈（已生效 / 需重启）是 toast（config-save-notice），页面本身不放提示条。
+ * 「关于」不读配置，所以不在配置就绪的门槛之内：配置还在读、或者读失败了，它照常显示。
  */
 export function SettingsPage({ onClose }: SettingsPageProps) {
   const [active, setActive] = useState<SettingsGroup>('models');
@@ -49,6 +51,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                 {active === 'advanced' && <AdvancedGroup config={config} commit={commit} />}
               </>
             )}
+            {active === 'about' && <AboutGroup />}
           </div>
         </div>
       </div>

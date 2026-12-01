@@ -1,8 +1,8 @@
-import { ArrowLeftIcon, BotIcon, CpuIcon, FolderIcon, ShieldIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { ArrowLeftIcon, BotIcon, CpuIcon, FolderIcon, InfoIcon, ShieldIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Menu, type MenuItem } from '@/renderer/shared/components/ui/menu';
 
-export type SettingsGroup = 'models' | 'agent' | 'permission' | 'workspace' | 'advanced';
+export type SettingsGroup = 'models' | 'agent' | 'permission' | 'workspace' | 'advanced' | 'about';
 
 const GROUP_ITEMS: ReadonlyArray<MenuItem<SettingsGroup>> = [
   { value: 'models', label: '模型', icon: <CpuIcon />, testId: 'nav-models' },
@@ -10,6 +10,7 @@ const GROUP_ITEMS: ReadonlyArray<MenuItem<SettingsGroup>> = [
   { value: 'permission', label: '权限', icon: <ShieldIcon />, testId: 'nav-permission' },
   { value: 'workspace', label: '工作区', icon: <FolderIcon />, testId: 'nav-workspace' },
   { value: 'advanced', label: '高级', icon: <SlidersHorizontalIcon />, testId: 'nav-advanced' },
+  { value: 'about', label: '关于', icon: <InfoIcon />, testId: 'nav-about' },
 ];
 
 /**

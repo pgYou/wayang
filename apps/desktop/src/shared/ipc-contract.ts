@@ -128,6 +128,12 @@ export const IPC = {
    * the same typed surface.
    */
   windowControl: 'wayang:windowControl',
+  /**
+   * The running app's own facts (§2.4 设置页「关于」): its version, from the
+   * main process — the renderer has no other way to know it. A shell concern,
+   * it answers before the server is up.
+   */
+  getAppInfo: 'wayang:getAppInfo',
 } as const;
 
 export const IPC_SUBSCRIBE = {
@@ -234,6 +240,12 @@ export interface ChooseDirectoryResult {
   path: string | null;
 }
 
+/** `wayang:getAppInfo` payload: what the settings page's「关于」group shows. */
+export interface AppInfo {
+  /** The app version (`app.getVersion()` in the main process). */
+  version: string;
+}
+
 /**
  * `wayang:windowControl` action — the custom header's traffic-light dots.
  * `toggleZoom` is the green button: macOS system fullscreen, maximize on the
@@ -280,6 +292,7 @@ export interface IpcInvokeContract {
   [IPC.chooseDirectory]: { args: []; result: ChooseDirectoryResult };
   [IPC.restartServer]: { args: []; result: { sessionId: string } };
   [IPC.windowControl]: { args: [action: WindowControlAction]; result: void };
+  [IPC.getAppInfo]: { args: []; result: AppInfo };
 }
 
 /** Snapshot payload of `wayang:getInitialState` (§2.7). */
@@ -391,6 +404,7 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
     }
     return null;
   },
+  [IPC.getAppInfo]: (args) => (args.length === 0 ? null : 'getAppInfo takes no arguments'),
 };
 
 /* ------------------------------------------------------------------ *

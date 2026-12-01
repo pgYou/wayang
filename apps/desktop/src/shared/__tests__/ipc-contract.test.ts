@@ -48,6 +48,7 @@ describe('IPC channel contract', () => {
       'wayang:chooseDirectory',
       'wayang:restartServer',
       'wayang:windowControl',
+      'wayang:getAppInfo',
     ]);
     expect(Object.values(IPC_SUBSCRIBE)).toEqual(['wayang:state', 'wayang:status', 'wayang:window']);
   });
@@ -84,6 +85,7 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['close'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 3 }])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 'task-1' }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.getAppInfo]([])).toBeNull();
   });
 
   it('rejects malformed arguments with a precise message', () => {
@@ -98,6 +100,7 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: -1 }])).toMatch(/offset/);
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 1.5 }])).toMatch(/offset/);
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 7 }])).toMatch(/taskId/);
+    expect(IPC_ARG_VALIDATORS[IPC.getAppInfo](['x'])).toMatch(/no arguments/);
   });
 });
 

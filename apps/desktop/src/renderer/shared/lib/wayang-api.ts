@@ -11,6 +11,7 @@
 
 import type { WayangBridge } from '@/preload/index';
 import type {
+  AppInfo,
   ChooseDirectoryResult,
   ConnectionStatus,
   InitialStateSnapshot,
@@ -63,6 +64,7 @@ export const wayang = {
   chooseDirectory: (): Promise<ChooseDirectoryResult> => bridge().chooseDirectory(),
   restartServer: (): Promise<{ sessionId: string }> => bridge().restartServer(),
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
+  getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
 };
 
 /** Bridge surface subset the store boot needs (DI seam for tests). */

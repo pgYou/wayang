@@ -26,6 +26,7 @@ import {
   IPC,
   IPC_INVOKE_CHANNELS,
   IPC_SUBSCRIBE,
+  type AppInfo,
   type ChooseDirectoryResult,
   type ConnectionStatus,
   type InitialStateSnapshot,
@@ -75,6 +76,8 @@ export interface SessionServiceDeps {
     toggleZoom(): void;
     close(): void;
   };
+  /** The app's own facts behind `wayang:getAppInfo` (§2.4 设置页「关于」), e.g. `app.getVersion()`. */
+  appInfo: AppInfo;
 }
 
 export class SessionService {
@@ -404,6 +407,7 @@ export class SessionService {
       else if (action === 'toggleZoom') controls.toggleZoom();
       else controls.close();
     });
+    typedHandle(IPC.getAppInfo, router, () => this.deps.appInfo);
   }
 
   private unregisterIpc(): void {

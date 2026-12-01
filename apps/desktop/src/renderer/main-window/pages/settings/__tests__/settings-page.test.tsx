@@ -7,7 +7,7 @@ import type { WayangConfig } from '@wayang-ai/protocol';
 import { renameModel, renameProvider } from '@/renderer/shared/lib/config-draft';
 
 /**
- * 设置页挂载/切组回归：进入设置页与在五个分组间切换都不能自激更新
+ * 设置页挂载/切组回归：进入设置页与在六个分组间切换都不能自激更新
  * （"Maximum update depth exceeded" 曾由 useDraftSection 的对象字面量
  * committed 触发，见 components/settings/__tests__/draft-section.test.tsx）。
  *
@@ -20,6 +20,7 @@ const hoisted = vi.hoisted(() => ({
   readConfig: vi.fn(),
   saveConfig: vi.fn(),
   restartServer: vi.fn(),
+  getAppInfo: vi.fn(),
 }));
 
 vi.mock('@/renderer/shared/lib/wayang-api', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/renderer/shared/lib/wayang-api', () => ({
     saveConfig: hoisted.saveConfig,
     chooseDirectory: vi.fn(),
     restartServer: hoisted.restartServer,
+    getAppInfo: hoisted.getAppInfo,
     onWindowState: () => () => undefined,
   },
 }));
@@ -98,12 +100,15 @@ vi.mock('@/renderer/shared/components/ui/label', () => ({
   Label: ({ children, ...rest }: React.LabelHTMLAttributes<HTMLLabelElement>) => <label {...rest}>{children}</label>,
 }));
 
+// asChild 时真 Button 是把样式并到子元素上、不另出 <button>（「关于」的仓库链接是
+// 一个 <a>）；shim 照此只渲染子元素——否则 asChild 会落到 DOM 上，React 会告警。
 vi.mock('@/renderer/shared/components/ui/button', () => ({
-  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" {...props}>
-      {children}
-    </button>
-  ),
+  Button: ({ children, asChild, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) =>
+    asChild ? children : (
+      <button type="button" {...props}>
+        {children}
+      </button>
+    ),
 }));
 
 vi.mock('@/renderer/shared/components/ui/badge', () => ({
@@ -129,6 +134,8 @@ vi.mock('lucide-react', () => {
     LoaderIcon: Icon,
     RotateCcwIcon: Icon,
     FolderOpenIcon: Icon,
+    InfoIcon: Icon,
+    ExternalLinkIcon: Icon,
   };
 });
 
@@ -158,6 +165,7 @@ beforeEach(() => {
   hoisted.readConfig.mockReset().mockResolvedValue({ config, desktop: { defaultWorkerWorkspace: '/Users/me/work' } });
   hoisted.saveConfig.mockReset().mockResolvedValue({ applied: [], restartRequired: [], booted: false });
   hoisted.restartServer.mockReset().mockResolvedValue({ sessionId: 'preview' });
+  hoisted.getAppInfo.mockReset().mockResolvedValue({ version: '1.0.0' });
   toast.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
@@ -179,7 +187,7 @@ afterEach(() => {
 const button = (id: string): HTMLButtonElement => byTestId(id) as HTMLButtonElement;
 /** 某一行（provider / 模型 / worker）上的动作按钮。 */
 const rowButton = (id: string, rowId: string): HTMLButtonElement => rowAction(id, rowId) as HTMLButtonElement;
-type Group = 'models' | 'agent' | 'permission' | 'workspace' | 'advanced';
+type Group = 'models' | 'agent' | 'permission' | 'workspace' | 'advanced' | 'about';
 const navButton = (group: Group): HTMLButtonElement => button(`nav-${group}`);
 
 /** 按标签找控件。只认带 for 的表单标签——卡片里的只读字段也有同名标签，但没有关联控件。 */
@@ -241,7 +249,7 @@ describe('SettingsPage', () => {
     expect(queryByTestId('models-group', container!)).not.toBeNull();
     expect(queryByTestId('agent-bindings', container!)).toBeNull();
 
-    for (const group of ['agent', 'permission', 'workspace', 'advanced', 'models'] as const) {
+    for (const group of ['agent', 'permission', 'workspace', 'advanced', 'about', 'models'] as const) {
       act(() => navButton(group).click());
     }
     expect(queryByTestId('agent-bindings', container!)).toBeNull();
@@ -249,6 +257,24 @@ describe('SettingsPage', () => {
     act(() => navButton('agent').click());
     expect(queryByTestId('agent-bindings', container!)).not.toBeNull();
     expect(hoisted.saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('the About group shows the version from the main process and the repository link — config or no config', async () => {
+    // 「关于」不读配置：配置读失败了它照常显示。
+    hoisted.readConfig.mockRejectedValue(new Error('envelope unreadable'));
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('about').click());
+    await settle();
+    expect(hoisted.getAppInfo).toHaveBeenCalledTimes(1);
+    expect(byTestId('about-version', container!).textContent).toBe('版本 1.0.0');
+    expect(queryByTestId('settings-about', container!)!.querySelector('[data-slot="wayang-mark"]')).not.toBeNull();
+    // 仓库地址是一个普通链接：外链由 SecurityGuard 的 will-navigate 交给系统浏览器。
+    // 不能走 target=_blank（window.open 在这个应用里一律被拒）。
+    const repo = byTestId('about-repo', container!) as HTMLAnchorElement;
+    expect(repo.getAttribute('href')).toBe('https://github.com/pgYou/wayang');
+    expect(repo.hasAttribute('target')).toBe(false);
   });
 
   it('renders the loaded config values, not placeholders', async () => {

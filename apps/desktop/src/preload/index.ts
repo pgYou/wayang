@@ -110,6 +110,8 @@ const api = {
   /** Custom-header window controls (§2.1): minimize / zoom / close. */
   windowControl: (action: IpcInvokeContract[typeof IPC.windowControl]['args'][0]): Promise<void> =>
     typedInvoke(IPC.windowControl, action),
+  /** The running app's version (§2.4 设置页「关于」). */
+  getAppInfo: (): Promise<IpcInvokeContract[typeof IPC.getAppInfo]['result']> => typedInvoke(IPC.getAppInfo),
 };
 
 export type WayangBridge = typeof api;

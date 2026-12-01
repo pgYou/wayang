@@ -59,6 +59,7 @@ preload 白名单即 renderer 的全部能力面（通道名一律 `wayang:` 前
 | invoke（状态重构新增） | `wayang:getInitialState` | 全量快照拉取，首屏 hydrate 与刷新重放共用 |
 | invoke（worker 会话查看新增） | `wayang:readWorkerConversation` | worker 的会话按条目偏移量增量读（`{ workerId, offset, taskId? }` → `{ entries, total, head, found }`）；转发 RPC `worker_conversation`：worker 在跑读内存、结束后读落盘 transcript |
 | invoke（会话切换新增） | `wayang:newSession` / `wayang:switchSession` / `wayang:listSessions` | new-session 开新会话；switch-session 入参目标 sessionId（宿主以 `resume:<id>` 重新 boot），切换完成后全部订阅重放（复用既有重放机制，2.7）；list-sessions 返回 core 会话索引（Supervisor conversation index，含时间 / 摘要） |
+| invoke（设置页「关于」新增） | `wayang:getAppInfo` | 应用自身的信息（`{ version }`，取主进程的 `app.getVersion()`）——renderer 没有别的途径知道版本；不依赖 server，onboard 模式下也答得上 |
 | 订阅 | `wayang:state` | `NOTIFY state.event` 逐条转发（target + path + data） |
 | 订阅 | `wayang:status` | 连接状态机（现状 connecting / reconnecting / ready / crashed；目标态相位随 ServerProcessHost 扩展，见 2.9） |
 

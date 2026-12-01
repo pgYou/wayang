@@ -196,6 +196,9 @@ export class Application {
         toggleZoom: () => windows.toggleZoom(),
         close: () => windows.close(),
       },
+      // What the settings page's「关于」group shows; the same version the
+      // "app ready" log line reports.
+      appInfo: { version: app.getVersion() },
     });
     this.session = session;
 
