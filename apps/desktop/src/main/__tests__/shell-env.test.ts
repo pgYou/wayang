@@ -53,6 +53,11 @@ describe('shell-env (login-shell PATH probe)', () => {
     previousPath = process.env.PATH;
     previousPlatform = process.platform;
     process.env.PATH = PREVIOUS;
+    // The probe only runs on darwin; every other platform keeps the env as is
+    // (the last test covers that). Say we are on macOS whatever the host is, so
+    // the probe paths are exercised everywhere — CI runs this suite on Linux,
+    // where the real `process.platform` would short-circuit all of them.
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
     vi.useFakeTimers();
   });
 
