@@ -13,6 +13,7 @@ import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget } from '@wayang-ai/protocol/rpc/protocol';
 import { parseConfigUpdateRequest } from '@wayang-ai/protocol';
 import { serializeTurnView, summarizeTurn, DEFAULT_TURN_TEXT_LIMIT } from '../services/conversation/turn-serialize';
+import { readWorkerTranscript } from '../services/worker-transcript';
 import { ConfigUpdateService, applyConfigUpdate } from '../services/config/config-update';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
@@ -223,6 +224,29 @@ export async function runWayangServer(
       // Optional — falls back to the serializer's DEFAULT_TURN_TEXT_LIMIT.
       maxTextLength: optionalInt(params, 'maxTextLength', DEFAULT_TURN_TEXT_LIMIT, 1, 100_000),
     });
+  });
+
+  // --- Worker conversation (the desktop worker view): live while the engine tracks
+  // the worker, its on-disk transcript afterwards. Polled with an entry offset. ---
+
+  rpc.register(METHOD.WORKER_CONVERSATION, params => {
+    const workerId = requiredString(params, 'workerId');
+    const offset = optionalInt(params, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
+    const live = supervisor.engine.getWorkerConversationByWorkerId(workerId);
+    if (live !== undefined) {
+      return { entries: live.slice(offset), total: live.length, head: live[0]?.uuid ?? null, found: true };
+    }
+    // No longer tracked. The transcript lives under the worker instance's OWN id,
+    // which the task remembers (workerTranscriptId); the given id is the fallback.
+    const taskId = params.taskId;
+    const task = typeof taskId === 'string' ? supervisor.engine.list().find(t => t.id === taskId) : undefined;
+    const entries = readWorkerTranscript(supervisor.ctx.sessionDir, task?.workerTranscriptId ?? workerId);
+    return {
+      entries: entries?.slice(offset) ?? [],
+      total: entries?.length ?? 0,
+      head: entries?.[0]?.uuid ?? null,
+      found: entries !== null,
+    };
   });
 
   rpc.register(METHOD.SHUTDOWN, () => {

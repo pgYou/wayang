@@ -120,6 +120,14 @@ describe('WayangServer over RPC', () => {
       const snap = await client.request<{ data: unknown[] }>(METHOD.GET_SNAPSHOT, { target: 'engine', path: 'tasks.pending' });
       expect(snap.data).toEqual([]);
 
+      // --- worker_conversation against the real Supervisor: an unknown worker is found=false, not an error ---
+      expect(await client.request(METHOD.WORKER_CONVERSATION, { workerId: 'w-nope', offset: 0 })).toEqual({
+        entries: [],
+        total: 0,
+        head: null,
+        found: false,
+      });
+
       // --- subscribe: initial snapshot then live events ---
       const signalsSeen: unknown[] = [];
       const conversationSeen: unknown[] = [];

@@ -78,7 +78,7 @@ export { getSignalField } from './signal';
 
 export type { StateEvent } from './state';
 
-export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus } from './worker';
+export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus, WorkerConversationPage } from './worker';
 
 export type { WayangLanguageModel as WayangModel } from './agent';
 
