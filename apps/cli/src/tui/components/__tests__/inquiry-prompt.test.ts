@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { createElement as h, type ReactElement } from 'react';
+import { act, createElement as h, type ReactElement } from 'react';
 import { render } from 'ink';
 import { InquiryPrompt } from '@/tui/components/inquiry-prompt';
+// The render, every keystroke and the unmount run inside `act`, so a key is
+// never handled against the state of a commit that has not landed yet — the
+// flake input-area.test.ts documents in full. One `setImmediate` per key only
+// holds while React's scheduler is not made to yield; `act` always does.
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 import {
   INQUIRE_OTHER_OPTION,
   INQUIRE_CUSTOM_ANSWER_PREFIX,
@@ -95,24 +100,34 @@ function renderInteractive(element: ReactElement) {
       return stdin;
     },
   };
-  const app = render(element, {
-    stdout: stdout as unknown as NodeJS.WriteStream,
-    stdin: stdin as unknown as NodeJS.ReadStream,
-    debug: true,
-    patchConsole: false,
+  let app!: ReturnType<typeof render>;
+  act(() => {
+    app = render(element, {
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      debug: true,
+      patchConsole: false,
+    });
   });
   return {
     frame: () => stripAnsi(frame),
+    /** One chunk of terminal input, handled and committed before this returns. */
     send(data: string) {
-      pending.push(data);
-      for (const fn of [...readableListeners]) fn();
+      act(() => {
+        pending.push(data);
+        for (const fn of [...readableListeners]) fn();
+      });
     },
-    unmount: () => app.unmount(),
+    unmount: () => act(() => app.unmount()),
   };
 }
 
 /** Let React flush effects and commits between keystrokes. */
-const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+const flush = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  });
+};
 
 function selectInquiry(overrides?: Partial<InquireQuestion>): InquireQuestion {
   return { message: 'Which framework?', type: 'select', options: ['react', 'vue'], ...overrides };

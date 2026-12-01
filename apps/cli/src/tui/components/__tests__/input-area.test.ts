@@ -1,5 +1,5 @@
 import { afterAll, describe, it, expect, vi } from 'vitest';
-import { createElement as h } from 'react';
+import { act, createElement as h } from 'react';
 import { render } from 'ink';
 import { InputArea } from '@/tui/components/input-area';
 import { stringWidth } from '@/tui/utils/text-width';
@@ -23,6 +23,17 @@ afterAll(() => {
   if (previousForceColor === undefined) delete process.env.FORCE_COLOR;
   else process.env.FORCE_COLOR = previousForceColor;
 });
+
+// Every step that schedules React work — the first render, each keystroke, the
+// unmount — runs inside `act`. The key handler reads its state from the render
+// closure, and React commits a keystroke asynchronously: a keystroke that is
+// handled before the previous one's commit sees stale state (an Enter right
+// after a paste then finds an empty draft and submits nothing). Waiting one
+// `setImmediate` per key only holds while React's scheduler gets through the
+// update in one go — on a loaded CI runner it yields, and the suite failed
+// that way. `act` is deterministic: when it returns, the update, its effects
+// and the frame (`debug: true` writes it synchronously) are all committed.
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 interface HarnessOptions {
   width?: number;
@@ -95,22 +106,25 @@ function renderInteractive(options: HarnessOptions = {}) {
       return stdin;
     },
   };
-  const app = render(
-    h(InputArea, {
-      onSubmit: (input: string) => submitted.push(input),
-      onExit: () => {},
-      onEscape,
-      busy,
-      width,
-    }),
-    {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
-      debug: true,
-      patchConsole: false,
-      exitOnCtrlC,
-    },
-  );
+  let app!: ReturnType<typeof render>;
+  act(() => {
+    app = render(
+      h(InputArea, {
+        onSubmit: (input: string) => submitted.push(input),
+        onExit: () => {},
+        onEscape,
+        busy,
+        width,
+      }),
+      {
+        stdout: stdout as unknown as NodeJS.WriteStream,
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        debug: true,
+        patchConsole: false,
+        exitOnCtrlC,
+      },
+    );
+  });
   return {
     /**
      * The frame as text: styles stripped and per-row trailing blanks trimmed,
@@ -120,11 +134,14 @@ function renderInteractive(options: HarnessOptions = {}) {
     /** The frame exactly as Ink wrote it, style sequences included. */
     rawFrame: () => rawFrame,
     submitted,
+    /** One chunk of terminal input, handled and committed before this returns. */
     send(data: string) {
-      pending.push(data);
-      for (const fn of [...readableListeners]) fn();
+      act(() => {
+        pending.push(data);
+        for (const fn of [...readableListeners]) fn();
+      });
     },
-    unmount: () => app.unmount(),
+    unmount: () => act(() => app.unmount()),
   };
 }
 
@@ -219,7 +236,11 @@ function boxRows(rawFrame: string): string[] {
 }
 
 /** Let React flush effects and commits between keystrokes. */
-const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+const flush = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  });
+};
 
 /** Real-timer wait; used to let an undo merge window (MERGE_WINDOW_MS) close. */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
