@@ -1,6 +1,6 @@
 {
   "name": "@wayang-ai/desktop",
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0",
   "private": true,
   "description": "Wayang desktop — Electron shell; UtilityProcess hosts the wayang server, renderer is React + shadcn-style UI",
   "author": "pgYou",

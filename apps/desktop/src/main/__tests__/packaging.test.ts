@@ -61,8 +61,13 @@ describe('electron-builder packaging config (§2.10, 4.4 域四)', () => {
     expect(pkg.build).toBeUndefined();
   });
 
-  it('pins the version and the main entry', () => {
-    expect(pkg.version).toBe('1.0.0-alpha.1');
+  it("takes its version from the CLI package — the one the release tag is checked against — with no literal to bump by hand", () => {
+    // The release workflow checks the tag against apps/cli's version; the dmg
+    // name and Info.plist follow desktop's. So the two must be equal. Asserting
+    // the equality (rather than a version literal) keeps this test out of every
+    // release's diff; a divergence also throws at the config's import above.
+    const cliVersion = (JSON.parse(readFileSync(join(repoRoot, 'apps/cli/package.json'), 'utf-8')) as { version: string }).version;
+    expect(pkg.version).toBe(cliVersion);
     expect(pkg.main).toBe('./out/main/index.js');
   });
 
