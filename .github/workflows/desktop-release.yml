@@ -79,7 +79,9 @@ jobs:
         run: |
           NOTES="$RUNNER_TEMP/release-notes.md"
           {
-            echo "## Wayang Desktop $VERSION（Apple Silicon macOS）"
+            # `${VERSION}`，不能写 `$VERSION`：runner 用的是 macOS 自带的 bash 3.2，变量名后面
+            # 直接跟多字节字符时会把它的第一个字节并进变量名——版本号没了、括号也成了乱码。
+            echo "## Wayang Desktop ${VERSION}（Apple Silicon macOS）"
             echo
             echo "> 安装包是 ad-hoc 签名、未公证：首次打开请右键点安装包里的 Wayang → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」。"
             echo

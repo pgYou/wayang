@@ -53,6 +53,8 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 
 发布前置条件：tag 名与对应包的 `version` 一致——npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）；CHANGELOG.md 已按实际交付校准（桌面端的 Release 说明直接取自该版本段落，找不到段落就中止）；`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 
+改 workflow 的 `run:` 块时，变量展开一律写 `${VAR}`：macOS runner 的 `run:` 用的是系统自带的 bash 3.2，`$VAR` 后面紧跟非 ASCII 字符时它会把该字符的第一个字节并进变量名——展开为空、字符成乱码（1.0.0 桌面端 Release 说明的首行就栽在这里）。验证 `run:` 块要把它抽出来用 `/bin/bash` 真正执行一遍，`bash -n` 查不出这类问题。
+
 ### 工作区布局
 
 - 主仓常驻 `release/x.y.z` 分支，不用于直接开发需求；它承担合流与发布收口的角色（正式发布在 main 上打 tag）。
