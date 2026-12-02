@@ -6,6 +6,8 @@ A Controller agent understands your intent, decomposes it into tasks, and dispat
 
 This package ships the whole CLI as one self-contained bundle (the internal `@wayang-ai/core` / `@wayang-ai/protocol` workspace libraries are compiled in; only public npm dependencies are installed).
 
+Wayang also ships as a macOS desktop app on the same server and config format — see [GitHub Releases](https://github.com/pgYou/wayang/releases/latest).
+
 ## Install
 
 Requires Node.js >= 20.
@@ -17,9 +19,9 @@ npm install -g @wayang-ai/cli
 After installation, the global command `wayang` (alias `waya`) is available:
 
 ```bash
-wayang          # start a new session
-waya            # shorthand alias
-wayang --resume # resume last session
+wayang                # new session (or resume the latest one for this workspace)
+wayang --resume       # pick a session to resume
+wayang server         # headless server only (RPC over stdio)
 ```
 
 On first run, an interactive setup wizard will guide you through configuring your LLM provider.
@@ -52,7 +54,10 @@ The API key can also be set via the `WAYANG_LLM_API_KEY` environment variable (`
 
 ## Documentation
 
-Full documentation lives in the repository: <https://github.com/pgYou/wayang#readme>
+- [README](https://github.com/pgYou/wayang#readme) — what Wayang does: Workers, permissions, skills, architecture
+- [Configuration guide](https://github.com/pgYou/wayang/blob/main/docs/guides/configuration.md) — every field, with defaults
+- [Changelog](https://github.com/pgYou/wayang/blob/main/CHANGELOG.md)
+- [Desktop app](https://github.com/pgYou/wayang/releases/latest) — the macOS app, on the same server and config format
 
 ## License
 

@@ -6,6 +6,8 @@
 
 用自然语言指挥多个 AI Agent — 自动规划、调度、并行执行。
 
+[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![desktop](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Apple%20Silicon-2ea44f)](https://github.com/pgYou/wayang/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](../LICENSE)
+
 [English](../README.md) · [更新日志](../CHANGELOG.md) · [配置指南](guides/configuration.md)
 
 </div>
@@ -28,7 +30,7 @@
 ## 两种使用方式
 
 - **CLI** —— 终端里的 `wayang`：一个 Ink / React 写的 TUI，是无头 server 的瘦客户端。从 npm 安装。
-- **桌面端** —— 一个原生 macOS 应用（Electron + React），跑在同一个 server、同一套协议上：和 Controller 对话，在卡片面板和侧边页里看 Worker、读每个 Worker 的会话，在设置页里改配置。尚在开发中——从源码运行（见下文）。
+- **桌面端** —— 一个原生 macOS 应用（Electron + React），跑在同一个 server、同一套协议上：和 Controller 对话，在卡片面板和侧边页里看 Worker、读每个 Worker 的会话，在设置页里改配置。从 [GitHub Releases](https://github.com/pgYou/wayang/releases/latest) 下载（Apple Silicon macOS），或者从源码运行。
 
 ## 功能特性
 
@@ -96,9 +98,13 @@ wayang server         # 只起无头 server（stdio 上的 RPC）
 | `--verbose`                    | 调试日志                                                                                  | —                        |
 | `-h, --help` / `-v, --version` | 帮助 / 版本                                                                               | —                        |
 
-### 桌面端（从源码运行）
+### 桌面端
 
-桌面端还没有发布，目前从仓库 checkout 运行。只支持 Apple Silicon 的 macOS。
+从 [GitHub Releases](https://github.com/pgYou/wayang/releases/latest) 下载 `Wayang-<version>-arm64.dmg`——只支持 Apple Silicon 的 macOS。安装包是 ad-hoc 签名、未公证，所以第一次打开 macOS 会拦：右键点 Wayang 选**打开**（或在*系统设置 → 隐私与安全性*里放行）。
+
+第一次启动，应用会带你走一遍配置——也可以直接导入已有的 `~/.wayang.config.json`。桌面端的配置和 CLI 的配置是什么关系，见下面的[配置](#配置)一节。
+
+想从源码运行的话：
 
 ```bash
 git clone https://github.com/pgYou/wayang.git
@@ -108,11 +114,21 @@ pnpm run build        # 先有 cli / core / protocol 的构建产物
 pnpm run desktop      # electron-vite dev，带热更新
 ```
 
-开发期的数据、日志和缓存都在仓库目录里（`.wayang-desktop/`）。`pnpm run desktop:dist` 会在 `apps/desktop/release/` 下打出一个 dmg；它是 ad-hoc 签名的，在项目拿到 Developer ID 证书之前，别的 Mac 上的 Gatekeeper 不会放行。细节见 [apps/desktop/README.md](../apps/desktop/README.md)。
+开发期的数据、日志和缓存都在仓库目录里（`.wayang-desktop/`）。`pnpm run desktop:dist` 会在 `apps/desktop/release/` 下打出一个 dmg。细节见 [apps/desktop/README.md](../apps/desktop/README.md)。
 
 ## 配置
 
-配置文件在 `~/.wayang.config.json`（或 `--config` 指定的文件）。provider 只写*怎么连*；模型是命名条目，由 Controller 和 Worker 引用：
+CLI 和桌面端读的是同一种配置格式，但各存一份、改法也不同：
+
+|              | CLI                                               | 桌面端                                                                     |
+| ------------ | ------------------------------------------------- | -------------------------------------------------------------------------- |
+| 配置在哪     | `~/.wayang.config.json`（或 `--config` 指定的文件） | `~/Library/Application Support/Wayang/config.json`——由应用管理               |
+| 怎么改       | 任何编辑器                                         | 首次启动的配置向导，之后在**设置页**里改（大部分改动不用重启）               |
+| 怎么开始     | 首次运行有交互式引导，也可以自己写文件              | 欢迎页：走一遍配置，或者**导入**已有的 `~/.wayang.config.json`               |
+
+### 配置格式
+
+provider 只写*怎么连*；模型是命名条目，由 Controller 和 Worker 引用：
 
 ```json
 {
@@ -127,10 +143,19 @@ pnpm run desktop      # electron-vite dev，带热更新
 }
 ```
 
-- `apiKey` 可以留空，由 `WAYANG_LLM_API_KEY` 补上。完全没有配置文件时，`WAYANG_ENDPOINT` + `WAYANG_MODEL` + `WAYANG_LLM_API_KEY` 三个环境变量就能启动。
 - `contextWindowTokens` 是模型的上下文预算；Controller 和 puppet Worker 在会话用到预算的 60% 时压缩一次。默认 256K（K / M 按 1024 算）。
-- 1.0 之前写法的配置（provider 上的 `modelName`、`controller.provider` / `worker.provider` 绑定、`permission.deniedDirs` 等）不用迁移：加载时翻译一次。新配置按上面的写法。
+- 1.0 之前写法的配置（provider 上的 `modelName`、`controller.provider` / `worker.provider` 绑定、`permission.deniedDirs` 等）不用迁移，会翻译一次——CLI 是加载文件时，桌面端是导入时。新配置按上面的写法。
 - 第三方 Worker 声明在 `workers.<id>` 下——见下一节。
+
+### 只有 CLI 才有的
+
+- `apiKey` 可以留空，由 `WAYANG_LLM_API_KEY` 补上。完全没有配置文件时，`WAYANG_ENDPOINT` + `WAYANG_MODEL` + `WAYANG_LLM_API_KEY` 三个环境变量就能启动。
+
+### 只有桌面端才有的
+
+- 应用不会自己去读 `~/.wayang.config.json`。这个文件只作为欢迎页上的**导入**源出现：读一次，翻译成当前格式，存成应用自己的配置；原文件不动。
+- `WAYANG_LLM_API_KEY` / `WAYANG_ENDPOINT` / `WAYANG_MODEL` 只对 CLI 有效。桌面端的一切都来自它自己的配置——API Key 填在配置向导里，之后在**设置 → 模型**里改。
+- 会话存在应用自己的数据目录里，和 CLI 的 `~/.wayang` 是分开的。
 
 每个字段和默认值见[配置指南](guides/configuration.md)。
 

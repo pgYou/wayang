@@ -6,6 +6,8 @@
 
 Orchestrate multiple AI agents with natural language — plan, dispatch, and coordinate in parallel.
 
+[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![desktop](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Apple%20Silicon-2ea44f)](https://github.com/pgYou/wayang/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 [中文文档](docs/README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Configuration guide](docs/guides/configuration.md)
 
 </div>
@@ -28,7 +30,7 @@ Complex AI workflows need more than a single chat. Wayang puts an intelligent **
 ## Two ways to run it
 
 - **CLI** — `wayang` in your terminal: an Ink / React TUI that is a thin client of the headless server. Installed from npm.
-- **Desktop app** — a native macOS app (Electron + React) on the same server and protocol: chat with the Controller, watch Workers in a card panel and a side page, read each Worker's conversation, edit the config in a settings page. In development — run it from source (see below).
+- **Desktop app** — a native macOS app (Electron + React) on the same server and protocol: chat with the Controller, watch Workers in a card panel and a side page, read each Worker's conversation, edit the config in a settings page. Download it from [GitHub Releases](https://github.com/pgYou/wayang/releases/latest) (Apple Silicon macOS), or run it from source.
 
 ## Features
 
@@ -96,9 +98,13 @@ On first run, with no config file, an interactive setup asks for your provider a
 | `--verbose`                 | Debug logging                                                                          | —                       |
 | `-h, --help` / `-v, --version` | Help / version                                                                       | —                       |
 
-### Desktop app (from source)
+### Desktop app
 
-The desktop app is not published yet; it runs from a checkout. macOS on Apple Silicon only.
+Download `Wayang-<version>-arm64.dmg` from [GitHub Releases](https://github.com/pgYou/wayang/releases/latest) — macOS on Apple Silicon only. The dmg is ad-hoc signed and not notarized, so the first time macOS will refuse to open it: right-click Wayang and choose **Open** (or allow it under *System Settings → Privacy & Security*).
+
+On first launch the app walks you through its setup — or imports an existing `~/.wayang.config.json`. [Configure](#configure) below explains how the desktop app's config relates to the CLI's.
+
+To run it from source instead:
 
 ```bash
 git clone https://github.com/pgYou/wayang.git
@@ -108,11 +114,21 @@ pnpm run build        # cli / core / protocol build outputs
 pnpm run desktop      # electron-vite dev, with hot reload
 ```
 
-Dev data, logs and caches stay inside the checkout (`.wayang-desktop/`). `pnpm run desktop:dist` builds a dmg under `apps/desktop/release/`; it is ad-hoc signed, so Gatekeeper will not accept it on another Mac until the project has a Developer ID certificate. Details: [apps/desktop/README.md](apps/desktop/README.md).
+Dev data, logs and caches stay inside the checkout (`.wayang-desktop/`). `pnpm run desktop:dist` builds a dmg under `apps/desktop/release/`. Details: [apps/desktop/README.md](apps/desktop/README.md).
 
 ## Configure
 
-The config lives at `~/.wayang.config.json` (or the file given to `--config`). Providers describe *how to connect*; models are named entries that the Controller and the Workers reference:
+The CLI and the desktop app read the same config format, but each keeps its own copy and edits it differently:
+
+|                 | CLI                                                       | Desktop app                                                                               |
+| --------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Where it lives  | `~/.wayang.config.json` (or the file given to `--config`) | `~/Library/Application Support/Wayang/config.json` — managed by the app                    |
+| How you edit it | Any editor                                                | The first-run setup, then **Settings** (most changes apply without a restart)              |
+| Getting started | Interactive setup on first run, or write the file yourself | Welcome page: walk through the setup, or **import** an existing `~/.wayang.config.json`    |
+
+### The config format
+
+Providers describe *how to connect*; models are named entries that the Controller and the Workers reference:
 
 ```json
 {
@@ -127,10 +143,19 @@ The config lives at `~/.wayang.config.json` (or the file given to `--config`). P
 }
 ```
 
-- `apiKey` can be left empty and supplied through `WAYANG_LLM_API_KEY`. With no config file at all, `WAYANG_ENDPOINT` + `WAYANG_MODEL` + `WAYANG_LLM_API_KEY` are enough to start.
 - `contextWindowTokens` is the model's context budget; the Controller and puppet Workers compact the conversation once it reaches 60% of that budget. It defaults to 256K (K / M are 1024-based).
-- Configs written before 1.0 (`modelName` on a provider, `controller.provider` / `worker.provider` bindings, `permission.deniedDirs`, …) still work: they are translated once, when the config is loaded. New configs use the shape above.
+- Configs written before 1.0 (`modelName` on a provider, `controller.provider` / `worker.provider` bindings, `permission.deniedDirs`, …) still work: they are translated once — by the CLI when it loads the file, by the desktop app when it imports it. New configs use the shape above.
 - Third-party Workers are declared under `workers.<id>` — see the next section.
+
+### CLI specifics
+
+- `apiKey` can be left empty and supplied through `WAYANG_LLM_API_KEY`. With no config file at all, `WAYANG_ENDPOINT` + `WAYANG_MODEL` + `WAYANG_LLM_API_KEY` are enough to start.
+
+### Desktop app specifics
+
+- The app never reads `~/.wayang.config.json` on its own. That file appears only as an **import** source on the welcome page: it is read once, translated to the current format and saved as the app's own config; the original file is left untouched.
+- `WAYANG_LLM_API_KEY` / `WAYANG_ENDPOINT` / `WAYANG_MODEL` are CLI-only. The desktop app takes everything from its own config — the API key goes into the setup, or into **Settings → 模型** later.
+- Sessions live with the app's data, separately from the CLI's `~/.wayang`.
 
 Every field, with defaults: [configuration guide](docs/guides/configuration.md).
 
