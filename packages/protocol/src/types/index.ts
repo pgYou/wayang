@@ -1,7 +1,11 @@
 // Types barrel — re-export all for backward compatibility
 
 export type { ProviderConfig, ModelConfig, ModelRef, WayangConfig, WorkerConfig, WorkerType, AcpProtocolConfig, ToolChoice, PermissionConfig, SensitiveMode, LoggingConfig } from './config';
-export { validateConfig, collectWorkerWarnings, collectProviderWarnings, normalizeWorkerTypes, WORKER_TYPES } from './config';
+export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES } from './config';
+
+// --- Config normalization (legacy spellings → canonical shape; hosts call it at their config entry) ---
+export type { NormalizeConfigResult } from './config-normalize';
+export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig } from './config-normalize';
 
 // --- Config hot-update (monorepo-design 4.1 运行时热更) ---
 export type {
@@ -74,18 +78,23 @@ export { getSignalField } from './signal';
 
 export type { StateEvent } from './state';
 
-export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus } from './worker';
+export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus, WorkerConversationPage } from './worker';
 
 export type { WayangLanguageModel as WayangModel } from './agent';
 
-export type { InquireQuestion } from './inquiry';
+export type { InquireQuestion, PendingInquiry, InquireAnswer } from './inquiry';
 export {
   INQUIRE_OTHER_OPTION,
   INQUIRE_CUSTOM_ANSWER_PREFIX,
+  INQUIRE_SKIPPED_ANSWER,
+  INQUIRE_MAX_QUESTIONS,
   buildSelectChoices,
   isOtherChoice,
   formatCustomAnswer,
   isCustomAnswer,
+  isPendingInquiry,
+  formatInquireAnswers,
+  parseInquireAnswers,
 } from './inquiry';
 
 export type { ContextUsage, ContextBreakdown, ContextLastUsage } from './context-usage';

@@ -12,7 +12,7 @@
  *
  * The transport FACTORY stays a run-layer seam (`spawnTransport` below) so
  * provider classes and tests keep overriding one method instead of the whole
- * host; the tool semantics (`update_progress` / `ask_controller` invoker)
+ * host; the tool semantics (`update_progress` / `ask_question` invoker)
  * live in mcp-tools.ts, not here.
  */
 
@@ -38,7 +38,7 @@ export interface AcpMcpHostDeps {
   spawnTransport: (opts: StartMcpTransportOptions) => Promise<McpTransport>;
   /** `update_progress` tool → the progress choke point. */
   onProgress: (message: string) => void;
-  /** `ask_controller` tool implementation (the run layer's mcpAsk). */
+  /** `ask_question` tool implementation (the run layer's mcpAsk). */
   ask: (question: string, context?: string) => Promise<string>;
   /** Merge keys into runtimeState.acp (mcpAvailable evidence). */
   recordRuntime: (fields: Record<string, unknown>) => void;

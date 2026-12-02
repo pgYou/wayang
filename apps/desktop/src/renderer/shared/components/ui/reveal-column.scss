@@ -1,0 +1,32 @@
+/*
+ * 可展开的一栏（components/ui/reveal-column）：宽度在 0 ↔ 目标宽度之间缓动，同一行里的其他
+ * 栏（controller 会话列表）跟着平滑变窄、变宽。宽度这个运行期的值由组件写到元素上。
+ */
+
+.wayang-reveal-column {
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 展开到位后放开裁切：栏里卡片 / 把手伸出栏边的部分（阴影、拖拽热区）才不会被切掉。 */
+.wayang-reveal-column[data-settled='true'] {
+  overflow: visible;
+}
+
+/* 拖拽调宽时不要过渡。 */
+.wayang-reveal-column[data-instant='true'] {
+  transition: none;
+}
+
+/* 内容钉在栏的右缘：展开时它原地不动，只是左缘逐渐露出来。 */
+.wayang-reveal-column__inner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}

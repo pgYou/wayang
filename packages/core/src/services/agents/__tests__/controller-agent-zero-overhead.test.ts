@@ -32,12 +32,13 @@ vi.mock('@/services/agents/utils/llm-call-logging', async (importOriginal) => {
 
 import { streamText } from 'ai';
 import { buildLlmCallStartPayload } from '@/services/agents/utils/llm-call-logging';
+import { asParts } from './stream-parts';
 
 function mockStreamResponse(text: string) {
   vi.mocked(streamText).mockReturnValue({
-    textStream: (async function* () {
+    fullStream: asParts((async function* () {
       yield text;
-    })(),
+    })()),
     text: Promise.resolve(text),
     reasoningText: Promise.resolve(undefined),
     toolResults: Promise.resolve([]),

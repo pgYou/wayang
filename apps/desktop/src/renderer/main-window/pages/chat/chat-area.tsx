@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ConversationEntry, ControllerSignal } from '@wayang-ai/protocol';
+import {
+  SLICE,
+  buildConversationItems,
+  buildStreamingItems,
+  buildUnreadSignalItems,
+  useSliceValue,
+} from '@/renderer/shared/lib/store';
+import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
+import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
+import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
+import { AssistantRow } from './rows/assistant-row';
+import { renderRow } from './rows/render-row';
+import { usePairLookups } from './rows/use-pair-lookups';
+import { buildSignalGroups } from './signal-groups';
+import { PendingDivider } from './parts/pending-divider';
+import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
+import { TurnNav } from './parts/turn-nav';
+
+interface ChatAreaProps {
+  busy: boolean;
+}
+
+/**
+ * 滚动位置状态（页面级共享）：atBottom（距底 <64px）与 scrollToBottom。
+ * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
+ * Composer 悬浮卡内锚定的回底按钮。
+ */
+const atBottomListeners = new Set<(atBottom: boolean) => void>();
+let atBottomState = true;
+let scrollBottomAction: (() => void) | null = null;
+
+function setAtBottomState(next: boolean): void {
+  if (atBottomState === next) return;
+  atBottomState = next;
+  for (const listener of atBottomListeners) listener(next);
+}
+
+/** 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。 */
+export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void } {
+  const [atBottom, setAtBottom] = useState(atBottomState);
+  useEffect(() => {
+    atBottomListeners.add(setAtBottom);
+    return () => {
+      atBottomListeners.delete(setAtBottom);
+    };
+  }, []);
+  const scrollToBottom = useCallback((): void => {
+    scrollBottomAction?.();
+  }, []);
+  return { atBottom, scrollToBottom };
+}
+
+/**
+ * 会话流：居中阅读栏（max-w-250，1000px）+ 空状态欢迎建议 +
+ * 自动滚底与浮动回底按钮 + 侧边轮次圆点导航。
+ * 空态建议卡片是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍。
+ */
+export function ChatArea({ busy }: ChatAreaProps) {
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+
+  const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
+  const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
+  const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
+
+  const conversationItems = useMemo(
+    () => buildConversationItems({ [SLICE.conversation]: conversation }),
+    [conversation],
+  );
+  const streamingItems = useMemo(
+    () => buildStreamingItems({ [SLICE.conversation]: conversation, [SLICE.streaming]: streaming }),
+    [conversation, streaming],
+  );
+  const unreadSignalItems = useMemo(
+    () => buildUnreadSignalItems({ [SLICE.signals]: signals }),
+    [signals],
+  );
+
+  // 拼接序列（conversation → streaming → unread）里最后一条 assistant：其操作行常驻展示。
+  const lastAssistantId = useMemo(() => {
+    const seq = [...conversationItems, ...streamingItems, ...unreadSignalItems];
+    for (let i = seq.length - 1; i >= 0; i -= 1) {
+      if (seq[i].role === 'assistant') return seq[i].id;
+    }
+    return undefined;
+  }, [conversationItems, streamingItems, unreadSignalItems]);
+
+  // 成对事件的双向索引（见 paired-events-model）：请求行据此拿到回应，回应行据此知道
+  // 答给谁。请求可能来自会话，也可能还是未读信号；回应一开始只在流式区——三处都收。
+  // 引用稳定（use-pair-lookups）：它是每一行的 props，流式期间每次重建会让行的 memo 全失效。
+  const pairs = usePairLookups(conversationItems, [...streamingItems, ...unreadSignalItems]);
+  // 已提交会话的最后一行后面跟着的角色：流式行，或者未读信号的第一条。
+  const followingCommittedRole = streamingItems[0]?.role ?? unreadSignalItems[0]?.role;
+
+  // 轮次导航目录：每条 user 提问一项 + 所属轮次的 assistant 正文摘要
+  // （buildTurnDirectory 派生；流式中的尾轮标 running）。
+  const turnDots = useMemo<TurnDot[]>(
+    () => buildTurnDirectory(conversationItems, busy),
+    [conversationItems, busy],
+  );
+
+  // Signal 组（见 signal-groups.ts）：非用户、非正文的连续段落收成一组，默认收起。展开状态
+  // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
+  // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
+  const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const setGroupOpen = useCallback((id: string, open: boolean): void => {
+    setOpenGroups((prev) => {
+      if (prev.has(id) === open) return prev;
+      const next = new Set(prev);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setScrollEl(el);
+    const onScroll = (): void => {
+      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+      pinnedRef.current = bottom;
+      setAtBottomState(bottom);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底。
+  // 不用 scrollIntoView——commit 时刻浏览器尚未完成新行布局（markdown/
+  // 代码块高度延迟确定），读到的是旧 scrollHeight，滚完后内容继续长高
+  // 就停在半途。requestAnimationFrame 再压一次兜住异步布局。
+  useEffect(() => {
+    if (!pinnedRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    const raf = requestAnimationFrame((): void => {
+      if (pinnedRef.current && el.isConnected) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [conversationItems, streamingItems, unreadSignalItems, busy]);
+
+  // 注册回底动作（useAtBottom 的 scrollToBottom 消费端）：直接把滚动
+  // 容器压到底（scrollTop = scrollHeight），不依赖 bottomRef 锚点的
+  // scrollIntoView——锚点对齐语义受并行追加动画（streaming effect 的
+  // 非平滑滚动）干扰时会让 smooth 滚动半途失去目标，压底恒定到最底。
+  useEffect(() => {
+    scrollBottomAction = (): void => {
+      pinnedRef.current = true;
+      setAtBottomState(true);
+      const el = scrollRef.current;
+      if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    };
+    return () => {
+      scrollBottomAction = null;
+    };
+  }, []);
+
+  // 尾部的进行中指示（跳动圆点）：controller 在忙，且最后一行还没有可见输出——没有流式行，
+  // 或流式行还没有正文和工具（只有 reasoning，甚至 sections 一时还是空的：新一步刚开始的那
+  // 一瞬）。只看「有没有可见输出」，不看「有没有 reasoning」：否则那个空的一瞬会让圆点闪灭。
+  // 思考框自己不画圆点。
+  const lastLive = streamingItems[streamingItems.length - 1]?.sections ?? [];
+  const liveHasOutput = lastLive.some(
+    (section) => section.kind === 'content' || section.kind === 'tool_call' || section.kind === 'tool_result',
+  );
+  const showBusy = busy && !liveHasOutput;
+
+  const isEmpty =
+    conversationItems.length === 0 &&
+    streamingItems.length === 0 &&
+    unreadSignalItems.length === 0 &&
+    !busy;
+
+  return (
+    <div className="relative min-h-0 flex-1 ">
+      <div ref={scrollRef} className="h-full overflow-y-auto py-6">
+        {isEmpty ? (
+          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
+            {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
+            <div className="flex flex-col items-center text-center">
+              {/* SVG 四周自带留白（墨迹约占盒子的 54%），盒子要比看起来需要的大一档。 */}
+              <WayangMark size={112} animated />
+              <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">Welcome play with Wayang</h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                <span className="block">你提出想法，我永远在线，任务同时进行</span>
+                <span className="block">与 Wayang 一起感受实时响应、思维不停的魅力 ~</span>
+              </p>
+            </div>
+          </div>
+        ) : (
+          // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
+          // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
+          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-36 pl-(--chat-inset-left) pr-(--chat-inset-right)">
+            {blocks.map((block, index) => (
+              <TimelineBlock
+                key={blockKey(block)}
+                block={block}
+                open={block.kind === 'group' && openGroups.has(block.id)}
+                onOpenChange={setGroupOpen}
+                pairs={pairs}
+                followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
+                pinnedAssistantId={lastAssistantId}
+              />
+            ))}
+            {streamingItems.map((item, i, arr) =>
+              item.role === 'assistant' ? (
+                <AssistantRow
+                  key={`s-${item.id}`}
+                  item={item}
+                  streaming
+                  showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
+                  pinnedActions={item.id === lastAssistantId}
+                  pairs={pairs}
+                />
+              ) : null,
+            )}
+            {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
+                只跳动圆点，不带文案。 */}
+            {showBusy && (
+              <div data-testid="busy-indicator">
+                <LoadingDots />
+              </div>
+            )}
+            {/* 待处理段：controller 还没消费的 signal——worker 的，也有它在忙时用户发出的
+                消息（Enter 照常可发）。分界线之下整体置灰，消费后移到线上恢复（同 TUI）。 */}
+            {unreadSignalItems.length > 0 && (
+              <>
+                <PendingDivider count={unreadSignalItems.length} />
+                {unreadSignalItems.map((item) => (
+                  <div key={item.id} data-testid="pending-item" className="opacity-60">
+                    {renderRow(item, false, { pairs })}
+                  </div>
+                ))}
+              </>
+            )}
+            <div ref={bottomRef} />
+          </div>
+        )}
+      </div>
+
+      {/* 回底按钮已移入 Composer 悬浮卡（parts/composer.tsx）：CSS 相对
+          锚定（absolute bottom-full），浮层伸缩自动跟随，无需测量。 */}
+
+      <TurnNav items={turnDots} scrollContainer={scrollEl} />
+    </div>
+  );
+}

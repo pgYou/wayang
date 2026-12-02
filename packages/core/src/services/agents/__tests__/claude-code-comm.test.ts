@@ -13,6 +13,14 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   createSdkMcpServer: vi.fn(() => ({ type: 'instance' })),
 }));
 
+// cliPath resolution + the --version probe touch the real filesystem / spawn a
+// process; stub both so the suite stays hermetic (covered in claude-code-cli.test.ts).
+vi.mock('@/services/agents/claude-code-worker/worker-cli', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/agents/claude-code-worker/worker-cli')>()),
+  resolveClaudeCli: vi.fn(() => '/fake/claude'),
+  probeCliVersion: vi.fn(async () => undefined),
+}));
+
 import { query } from '@anthropic-ai/claude-agent-sdk';
 const mockQuery = vi.mocked(query);
 
@@ -282,6 +290,8 @@ describe('ClaudeCodeWorker controller messaging', () => {
       return s2;
     }) as never);
     const run2 = worker.run(makeTask(), {});
+    // query() is reached after the runtime SDK import + CLI resolve: let it settle.
+    await settle();
     const iterator = capturedPrompt![Symbol.asyncIterator]();
     const first = await iterator.next();
     expect(first.done).toBe(false);
@@ -303,6 +313,8 @@ describe('ClaudeCodeWorker controller messaging', () => {
     }) as never);
     const runP = worker.run(makeTask(), {});
 
+    // query() is reached after the runtime SDK import + CLI resolve: let it settle.
+    await settle();
     const iterator = capturedPrompt![Symbol.asyncIterator]();
     const first = await iterator.next();
     expect(first.done).toBe(false);
@@ -313,7 +325,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     await runP;
   });
 
-  it('passes a raised stream-close timeout so a blocking ask_controller survives', async () => {
+  it('passes a raised stream-close timeout so a blocking ask_question survives', async () => {
     const worker = makeWorker();
     worker.setInquirySupport(async (q) => `[Controller] ${q}`);
     const { stream, release } = gatedStream([assistant('working')], 'before-result');
@@ -336,7 +348,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     await runP;
   });
 
-  it('writes an ask_controller Q&A audit entry into the worker conversation', async () => {
+  it('writes an ask_question Q&A audit entry into the worker conversation', async () => {
     const worker = makeWorker();
     worker.setInquirySupport(async (q) => `[Controller] answer-to:${q}`);
     const { stream, release } = gatedStream([assistant('working')], 'before-result');
@@ -356,7 +368,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     expect(out.content[0].text).toBe('[Controller] answer-to:which db?');
     const audit = worker.getConversation().find((e: any) => e.subtype === 'inquiry');
     expect(audit).toBeDefined();
-    expect((audit as any).content).toContain('ask_controller: which db?');
+    expect((audit as any).content).toContain('ask_question: which db?');
     expect((audit as any).content).toContain('controller: [Controller] answer-to:which db?');
   });
 });
@@ -652,9 +664,9 @@ describe('ClaudeCodeWorker permission policy (canUseTool)', () => {
     const { worker, signalQueue } = makeWiredWorker();
     const canUseTool = await captureCanUseTool(worker);
 
-    // ask_controller must always be reachable: gating it on an approval that
+    // ask_question must always be reachable: gating it on an approval that
     // only the controller can answer would deadlock the worker.
-    const result = await canUseTool('mcp__wayang__ask_controller', { question: 'q' });
+    const result = await canUseTool('mcp__wayang__ask_question', { question: 'q' });
     expect(result.behavior).toBe('allow');
     expect(permissionRequests(signalQueue)).toHaveLength(0);
   });

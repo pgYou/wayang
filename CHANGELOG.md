@@ -1,36 +1,52 @@
 # Changelog
 
-## v1.0.0 (规划中，未发布)
+本文件记最近两个版本线（1.0.0、0.9.x / 0.8.x）；更早的版本（0.2.0 – 0.7.2）见归档 [docs/changelog/CHANGELOG-0.2-0.7.md](docs/changelog/CHANGELOG-0.2-0.7.md)。
 
-> 架构定案见 docs/develop/monorepo-design.md（原 v1.0-monorepo-design.md 按落地现状重写并更名）；「100」为 1.0.0 版本简称，非 issue 引用。
+## v1.0.0 (未发布)
 
-### 已交付（feat/100-monorepo）
+1.0.0 是一次结构性版本：代码拆成 monorepo，发布物迁到新包名 `@wayang-ai/cli`，配置收敛为一种规范写法；桌面端从无到有。CLI 的使用方式不变——命令仍是 `wayang` / `waya`。
 
-- monorepo 拆包：apps/{cli,desktop} 与 packages/{core,protocol} 双层目录；子包前缀统一 @wayang-ai/*；check:boundaries 边界检查覆盖依赖方向与跨包 import 规范
-- 库产物模型：core/protocol 各编译恰好一次（tsup preserveModules + splitting），exports 指 dist + d.ts 转正为公开接口；包内 @/ 别名全部改写为相对导入（保证 d.ts 可移植）；apps 作为构建边缘内联消费库产物，npm 发布物仍为单一自包含 bundle
-- 发布链路收敛：对外唯一发布物 @wayang-ai/cli（apps/cli，bin wayang / waya 不变）；tarball 含三个入口 —— cli.js（TUI）、server-entry.js（瘦 server 宿主）、mcp-bridge-entry.js（MCP 桥）；release workflow 对 prerelease 版本自动按首段打 dist-tag（alpha/beta/rc），不顶掉 latest
-- 构建编排：turborepo（build / lint / test 管道，^build 拓扑与缓存）；tsconfig.base.json 语义项单点定义
-- 客户端 SDK 下沉：RemoteSupervisor 迁入 core/client，cli 与未来 desktop 共用
-- server 宿主拆分：TUI 进程 spawn 瘦 server-entry.js（server 进程不再携带 ink/react）；MCP bridge 由 apps/cli tsup 作为第三入口直出（读 core 源码构建，define 注入发布版本）
-- macOS 本地存在 1 个既有环境性测试失败（permission-askpaths-reuse，BSD find 差异，main 上同样失败，ubuntu CI 通过），与拆包无关
+> npm 上的 `@wayang-ai/cli@1.0.0-alpha.1` 是打通自动发布流水线时手动发的占位包，不含代码，不是正式版本。
 
-### 包模型迁移（发布单元 wayang-ai → @wayang-ai/cli）
+### 升级须知
 
-- 发布单元从根包 wayang-ai 迁至 apps/cli：公开发布名 @wayang-ai/cli、版本 1.0.0-alpha.1；bin wayang / waya 随迁（指向 dist/cli.js，命令名与用户体验不变），repository / homepage / keywords 等发布元数据与第三方运行时依赖（ai / ink / react / zod 等 13 个）迁入 apps/cli，files 收敛为 dist（排除 sourcemap）并补 README / LICENSE；根包退役为纯 private workspace 根——删除 bin / files / prepublishOnly / 发布元数据与运行时依赖，仅保留编排脚本与开发依赖；npm 上的旧包 wayang-ai 停在 0.9.9 不再演进
-- 发布物自包含：@wayang-ai/core 与 @wayang-ai/protocol 经 tsup noExternal 内联进 apps/cli dist，发布包对 @wayang-ai/* 零运行时依赖；修复 mcp-bridge-entry.js 遗留的 @wayang-ai/protocol/rpc/transport 运行时引用——桥入口同样启用 noExternal，三个入口全部自包含（独立安装实测：tarball 在全新目录安装后 wayang / waya / MCP 桥均可用）
-- MCP bridge 版本对齐：桥与 host 的 MCP initialize `serverInfo.version` 此前报 core 内部包版本（1.0.0-alpha.0），与发布物版本漂移；桥改由 apps/cli tsup 第三入口直出并经 define 烤入 @wayang-ai/cli 版本（无 define 的 core 侧运行回退 core 包版本），core 的桥 bundle 配置与 cli 构建脚本的复制步骤随之移除；bridge 测试断言「应答版本 = apps/cli package.json 的 version」而非硬编码，防下次发版再漂
-- 安装指引对齐：根 README 与中文 README 的安装命令更新为 `npm install -g @wayang-ai/cli`，无残留旧包名 wayang-ai 安装指引（npx 示例不涉及，bin 名 wayang 未变）
-- release workflow 随迁：tag 与 apps/cli 版本一致性校验、已发布检查对象改 @wayang-ai/cli、npm publish 工作目录改 apps/cli；dist-tag 按 prerelease 段通用派生——tag 去 v 前缀后含 '-' 取首段（1.0.0-alpha.1 → alpha、1.0.0-beta.2 → beta、1.0.0-rc.1 → rc），无 prerelease 段走 latest，派生名形如 semver 时提前失败（npm 会拒绝此类 dist-tag）
-- Node 20 runner 已进入 deprecation 警告期：ci.yml 以注释记录（不修，升级与 engines 评估另行处理）
+- **安装命令变了**：npm 包从 `wayang-ai`（停在 0.9.9）迁到 `@wayang-ai/cli`——`npm install -g @wayang-ai/cli`。
+- **配置收敛为一种规范写法**：provider 只写连接信息（`baseURL` / `apiKey`），模型写成顶层 `models` 的命名条目，controller、worker 与第三方 worker 用 `model` 引用；权限只有 `sensitiveDirs`。1.0 之前的写法（provider 上的 `modelName`、`controller.provider` / `worker.provider` 绑定、`permission.deniedDirs`、`workerRunTimeoutMs`、worker 类型的旧拼写）在 CLI 加载时自动翻译一次——不改写配置文件，启动时逐条说明翻译了什么。
+- **桌面端只认规范写法**：导入 CLI 配置时由桌面端翻译；桌面端自己保存的配置里出现旧写法会报错，并提示重新配置。
+- **K / M 统一按 1024 算**：上下文窗口的默认值从 256000 改为 262144（256 × 1024）。
+- **停用的第三方 worker 不再校验**：`enable: false` 的行可以不合法（例如还没填完），启用时才检查；controller 的可用 worker 列表里不再有停用的行。
 
-### 阶段工作流（临时记录）
+### 桌面端（新）
 
-- desktop 第一版迭代确认还需改 core/cli：先完成一批改造作为阶段成果——① 配置解析上移（终端交互迁 apps/cli、App 层全权装载产出 WayangConfig 对象、protocol 新增 UPDATE_CONFIG 运行时热更新）② rootDir(dataDir) 与 controller-workspace 解耦（StoragePaths + WorkspacePolicy 双轨显式注入）；执行计划见 docs/develop/monorepo-design.md 第 4 节（待评审）。该批改造经 feat/core-app-decouple 分支实施、合回 release/1.0.0 并合入 main 后，发布 1.0.0-alpha.1；feat/desktop-m3 随后 rebase 到新基线推进 desktop 重构。
+Wayang 有了 macOS 桌面应用（Apple Silicon），和 CLI 共用同一个 server、同一份配置。
 
-### 待办
+- **首启配置**：欢迎页 →「模型」「Agent」两步 → 确认页，确认页上每张卡片都能原地修改，整份配置合法才能进入应用。磁盘上已有 CLI 配置（`~/.wayang.config.json`）时可以一键导入，不合法的第三方 worker 行会被置为停用并逐条说明原因。配置不完整时再次启动，欢迎页提供「修改现有配置」，直接落到没填完的那一步。
+- **会话页**：与 Controller 对话。思考过程逐字流式显示并带耗时；Controller 的提问换成回答面板——一次多题、每题可跳过、选项末尾固定有「其他（自行输入）」。时间线把背景事件（worker 信号、只有工具调用或只有思考的步骤）折成一行概要，点开平铺、组头吸顶；worker 的提问 / 权限申请与 Controller 的回应成对显示，可互相跳转；向用户的提问与回答收成一张可折叠的「问 → 答」卡。左侧的轮次导航条跳到任意一轮提问；输入区带连接状态、任务与 worker 计数、上下文占用圆环。
+- **Worker 面板**：右上角常驻「N Worker 运行中」指示器——hover 出一张磨砂玻璃卡片面板（任务名 / 类型与已运行时长 / 最新进展与时间），点击固定成对话区旁的一栏（对话区宽度平滑变化），再点收起。点卡片在侧边页里读这个 Worker 的会话：一个 Worker 一个 tab、宽度可拖、顶部是默认收起的任务详情；运行中可取消任务，结束后显示结果横幅；会话只读，停在底部时自动跟随。
+- **设置页**：模型 / Agent / 权限 / 工作区 / 高级 / 关于 六个分组。provider 与模型在弹窗里增改、卡片保持只读；输入类字段有改动才出现保存 / 取消，校验就近显示；保存后能热更的立即生效，需要重启的项常驻提示并列出是哪些、带「重启」按钮；「关于」分组显示当前版本与仓库地址。
+- **会话切换**：右上角【…】菜单——新会话 / 历史会话（按时间与摘要列出），切换后界面重放目标会话。
+- **稳定性**：server 进程意外退出后自动重连并恢复会话；同一时间只允许一个应用实例。
+- **装包**：`electron-builder` 打出 `Wayang-<version>-arm64.dmg`，应用图标按 Apple 图标网格生成；dev 模式的数据与日志收在仓库目录（`.wayang-desktop/`），多份 checkout 可以同时跑。推 `desktop-v<version>` 的 tag 即由 GitHub 的 arm64 macOS runner 自动构建并发布 GitHub Release，与 npm 发布的 `v*` tag 靠前缀分流、互不触发。
 
-- 桌面端（M3）：@wayang-ai/desktop Electron 壳 —— UtilityProcess 宿主、protocol 的 MessagePort transport、GUI PATH 修复、崩溃 resume；electron-builder 安装包分发（不走 npm）
-- 1.0.0-alpha.1 发布（alpha.0 从未发布，直接 alpha.1）：PR #98 合入 main 后在 main 打 v1.0.0-alpha.1 tag，release workflow 发布 @wayang-ai/cli@1.0.0-alpha.1 至 dist-tag alpha——不触碰 latest（latest 仍指旧包 wayang-ai@0.9.9，@wayang-ai/cli 的 latest 自 1.0.0 正式版起接续）
+### CLI 与核心
+
+- **思考过程流式显示**：推理增量实时进入会话（原来要等整段流结束才一次性出现）；长思考计入空闲看门狗的进度，不再可能撞上 5 分钟的空闲超时。
+- **中断时保留输出**：停止（终端按 ESC / 桌面端点「停止」）时，已经输出的思考与正文留在会话里并标「已被中断」，不再整条丢弃；残缺的思考不回放给模型。
+- **提问工具改名**：controller 问用户 `inquire` → `ask_user_question`，worker 问 controller `ask_controller` → `ask_question`。`ask_user_question` 一次可问 1–5 题，结果是问题与答案成对的列表；用户跳过的题回 `[SKIPPED]`，controller 按稳妥的默认决定、不再追问。终端版逐题弹出、Esc 跳过当前题；重启后不再残留没人能答的提问。
+- **忙碌时可继续发送**：controller 忙碌时 Enter 照常发送，消息进入时间线末尾的待处理段（置灰、带「待处理」分界线与计数），被处理后移回时间线。
+- **中止不再留错误行**：流式调用被中止后，会话里不再落一条「This operation was aborted」；空闲超时的中止如实报「LLM call idle timeout」。
+- **controller 能增量读 worker 的会话**：新增只读 RPC `worker_conversation`——worker 在跑读内存、结束后读落盘记录，按条目偏移量增量读取；桌面端的 Worker 侧边页走这条通道。
+- **claude-code worker 的 `cliPath` 支持裸命令名**：在 PATH 与常见安装目录里解析，也可写绝对路径或留空（等价于 `claude`）。
+
+### 仓库与工程
+
+- **monorepo**：`apps/{cli,desktop}` + `packages/{core,protocol}`，子包前缀 `@wayang-ai/*`；turborepo 编排构建 / lint / 测试；`check:boundaries` 检查依赖方向与跨包 import。
+- **发布链路**：对外唯一发布物 `@wayang-ai/cli`，`core` / `protocol` 内联进 bundle、自包含。tarball 含三个入口——`cli.js`（TUI）、`server-entry.js`（无头 server）、`mcp-bridge-entry.js`（ACP worker 用的 MCP 桥，版本与发布物一致）。release workflow 对 prerelease 版本按首段打 dist-tag（alpha / beta / rc），不顶掉 latest。
+- **文档**：README（英文 + 中文）按拆包后的现状重写；配置指南只讲规范写法；desktop 设计文档与 monorepo 设计文档按落地现状重写。
+
+### 已知限制
+
+- 桌面端 dmg 是 ad-hoc 签名、未公证：本机可直接运行，别的 Mac 上下载来的会被 Gatekeeper 拦——对外分发要等 Developer ID 证书。
 
 ## v0.9.9 (2026-11-24)
 
@@ -287,354 +303,3 @@
 
 **`--resume` 的失败条件变严格** — Resuming a session whose startup directory has since been moved or deleted now fails fast with a message (instead of adopting a nonexistent workspace and failing opaquely on the first restore dispatch), and resuming a session owned by another live process fails with the holder's pid and start time. Both cases print the next steps (`--resume` for another session, `--new` for a fresh one)
 
-## v0.7.2 (2026-11-03)
-
-### Fixes
-
-**Ctrl+C 只退出，不再中止回合** — Ctrl+C now has a single meaning: quit. Previously, while a turn was running, every press aborted the turn and returned early without arming the quit window, so two presses could never exit (and with back-to-back turns the controller could stay busy indefinitely). Every press now arms the same 1s double-press window regardless of state: the first press shows the notice, the second within one second shuts down and exits. Aborting a turn is ESC's job alone. BREAKING: this changes behavior for anyone relying on Ctrl+C to abort a turn — use ESC instead
-
-**注释与快捷键目录同步** — The Ctrl+C comment in render.ts, its render test, the controller-agent abort comments and the /shortcut catalog all still described the old busy→abort semantics. They now match the quit-only behavior: Esc is listed as the abort key and Ctrl+C is a single quit-only row in the session category
-
-**LLM 失败不再只显示泛化错误** — When the provider rejected a request (e.g. gateway 403 "模型已下线"), the AI SDK swallowed the real error and the UI only showed the generic "No output generated. Check the stream for errors.", with the cause buried in wayang.log. The streaming loop now records the last provider error delivered via onError and, when the final awaits reject with the SDK's NoOutputGeneratedError, re-throws the recorded provider error instead (the generic one kept as its cause). Controller error entries in the TUI now show the formatted cause (e.g. `LLM API error: [403] 当前应用组 5203, 模型 … 已下线，请切换模型使用`) plus a `详情: <sessionDir>/wayang.log` pointer for full details; worker failed signals get the same treatment
-
-## v0.7.1 (2026-11-03)
-
-### Features
-
-**CLI 短参数与严格参数校验** — Adds -v/--version and -h/--help (-r/--resume was already short). BREAKING: -v previously meant --verbose and now prints the version and exits; --verbose is long-only. Unknown options, missing values, boolean flags given a value, case variants and --no- forms now fail fast — error to stderr, help printed, exit code 1 — instead of being silently ignored
-
-**输入框手动换行** — Ctrl+J and Alt+Enter insert a newline instead of sending, while Enter still sends. Terminals speaking the kitty keyboard protocol additionally deliver Ctrl+Enter as a newline. Newlines join the existing snapshot undo history like any typed character
-
-**/shortcut 命令** — Lists every available key binding grouped by input editing, app and session, rendered from a single catalog shared with the implementation so the help text cannot drift from the real bindings
-
-### Fixes
-
-**ESC 中止 controller 回合** — ESC in the input area aborts the controller's current turn. The draft is preserved in every case; an active selection or an open suggestion panel consumes ESC first. Partial output is kept as one truncated message followed by an explicit interrupt marker, replayed to the model as [USER INTERRUPT]; a zero-output abort records only the marker
-
-**工具执行期间中止不再丢失派发记录** — Aborting while the controller was running a tool dropped the finished step together with its tool calls and results, so a dispatched task vanished from the conversation and the interrupted turn was reported as cancelled. Steps completing before the interrupt record lands are now persisted, keeping task ids linkable
-
-**Ctrl+C 归还应用层** — Ink's default exitOnCtrlC consumed Ctrl+C before the app saw it, so a single press quit regardless of state. Ctrl+C is now owned by the app: while a turn is running it aborts that turn; when idle the first press shows a "Press Ctrl+C again to quit" notice and a second press within one second exits
-
-**get_worker_status 活动字段恒为空** — The tool resolved the transcript by the engine worker id (w-…), while transcripts live under the worker's own id (agent-… / cw-…), so every activity field came back null. It now resolves through memory, the persisted transcript id and id candidates, and exposes activitySource so "no activity" is distinguishable from "this worker type reports none"（Closes #28）
-
-**TUI 活动 worker 条目** — A finished worker could linger on screen with a truncated task id and an ever-growing timer. Rows now prefer the task title with a documented fallback chain, disambiguate colliding labels, mark idle entries and count them from idleSince, and render elapsed time as 42s / 1m41s / 1h05m
-
-**状态栏上下文占用去掉 ctx 前缀** — The context usage segment keeps the token counts and the percentage (e.g. `227.9k/1M (23%)`) and only drops the "ctx" label
-
-### Refactoring
-
-**eslint 存量告警清零** — 466 warnings (452 no-explicit-any, 14 no-unused-vars) reduced to zero. Implementation files received real types or per-line disables with reasons; test files get scoped overrides for the two type-loose rules only, with correctness rules still enforced
-
-## v0.7.0 (2026-11-02)
-
-### Features
-
-**Controller 能读 worker 对话、能判断 worker 是不是卡住了** — Two new tools (issue #16): `read_worker_conversation` returns a worker's transcript — the live in-memory conversation while the engine still tracks it, the on-disk `conversation.jsonl` once it has ended or been cancelled, so finished and cancelled workers stay inspectable; `get_worker_status` reports `runningForMs`, `lastActivityAt` (+ how long ago), `currentTool`, `streamEnded`, `resultReceived` and `idleSince`, which makes a "finished but never released" worker visible instead of just silent. `chat_worker` now also says outright that `queued` is not delivery
-
-**心跳与进度信号带上活动时间和当前工具** — `progress` and `heartbeat` signals now carry `lastActivityAt` and `currentTool`, so routine controller check-ins can tell a worker that is working from one that has gone quiet
-
-**get_task_detail 分页与截断标注** — Task detail reads take `limit` (default 10 entries, counted back from the newest), `offset`, `maxChars` (per-entry cap, default 200) and `full=true`; truncation is always marked explicitly, the output is ordered oldest→newest, type filtering happens before pagination, and the meta line reports what was actually returned
-
-**Puppet worker 注入 AGENTS.md 项目规则** — Rules from the project's rules file now reach the worker's system prompt: `findProjectRules()` walks up from the task workspace for at most 5 levels (never crossing a git root), checks `AGENTS.md` before `CLAUDE.md` in each directory, and injects the first non-empty hit as a `Project rules (<name>)` section with its source path, truncated at 8000 characters; no rules file means no section. Only puppet workers inject — Claude Code runs in isolated mode and never auto-loads `CLAUDE.md`, so nothing is duplicated
-
-**inquire 增加「其他（自行输入）」** — Select-type questions auto-append a trailing `其他（自行输入）` choice (`allowOther`, default true) so a preset list is never a dead end; picking it swaps the list for free-form text input and the answer comes back prefixed with `[Other] ` so custom input stays distinguishable. `allowOther=false` keeps the list strict
-
-**claude-code worker 记录工具调用与结果** — Tool activity is no longer dropped from worker conversations: `tool_use` blocks become `toolCalls` (id, name, arguments, status, timestamps) and `tool_result` blocks land as `toolResults` on the same entry (matched by id, error flags kept), buffered until the results arrive so text, calls and results land atomically; results are truncated at 2000 chars and arguments at 8000 with an explicit `... [truncated, N chars]` marker, and calls still unanswered at stream end are marked `cancelled`
-
-**Controller 工作准则** — The controller prompt now spells out how to split tasks, separate design from implementation, run work in parallel safely, tell a busy worker from a stuck one, and verify changes before calling them done
-
-**输入框完整编辑能力** — The input box now supports selection (Shift+arrows with reverse-video highlight), readline-style keys (Ctrl-A select all, Ctrl-E line end, Ctrl-K/U/W kill, Ctrl+←/→ and Alt+B/F word motion) and snapshot-based undo/redo (Ctrl-Z / Ctrl-Y, quick typing folds into one step). Multi-line paste, CJK width and surrogate pairs keep the existing rendering guarantees
-
-### Fixes
-
-**运行中读不到 worker 对话（engine id 与落盘 id 命名空间不一致）** — The transcript tools built disk paths from the engine's `w-…` id while `WorkerState` writes `conversation.jsonl` under the worker instance's own id (`agent-…` / `cw-…`), so the files were never found — not a persistence problem (entries are appended in real time) but an id mismatch. Reads are now layered (memory while tracked, disk after end, `meta.source` says which), tasks persist `workerTranscriptId` so finished workers stay locatable, the three failure modes (unknown worker / known but not locatable / empty transcript) are reported separately, a torn last JSON line is kept with complete entries plus an explicit `incompleteTail` note, and disk reads are tail-bounded (2 MB hard cap) instead of loading a whole 5000-entry transcript
-
-**输入框多行粘贴渲染错乱（Closes #22）** — Terminals send pasted newlines as CR and Ink positions sibling text nodes per node, so a paste inserted literal `\r`, a mid-paste cursor scrambled the rows and long lines lost characters. Pasted newlines are now normalized to LF, the input renders one row per visual line pre-wrapped by display width (`stringWidth`, so CJK counts as two columns), the cursor block keeps its own row and the cursor/backspace step by code point so emoji are not split
-
-**TUI 不再把无投递信息的消息标成「已送达」** — The chat_worker result row used to fall back to 已送达 whenever the delivery timing was unknown; it now shows 已排队 / 已送达 / 已发送 according to what the result actually says
-
-## v0.6.3 (2026-11-02)
-
-### Features
-
-**心跳默认间隔 30s → 60s** — The controller's idle heartbeat now defaults to 60s instead of 30s (`heartbeatIntervalMs`), so quiet runs while workers are running get fewer routine check-ins
-
-### Fixes
-
-**修复：claude-code 消息打断投递致死（回归）** — The v0.6 interrupt delivery above was wrong: `interrupt()` during an in-flight tool call aborts the turn with an orphaned tool_use and the CLI kills the session with `error_during_execution` (`[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use`) — the same failure the permission PoC observed, mis-scoped to the permission window. Controller messages are now delivered ONLY at safe turn boundaries: they are handed to the SDK when it pulls the next prompt and the CLI queues them for the next turn (never mid-tool_use; `interruptOnMessage` removed). `run()` no longer stops at the first result, so a delivered message's follow-up turn is actually processed and the last result wins. Once a run's input has closed (final result in / aborted), `acceptMessage` fails, the engine reports a new `finished` delivery status, and `chat_worker` returns an explicit `[ERROR] … has already finished; message not delivered` instead of a fake "queued"; the `CHAT_WORKER` RPC now returns the delivery status instead of discarding it
-
-**控制器补话消息在后续请求里重复出现（同一条始终是"最新" user 消息）** — Every step re-appended the injected list to the tail of the request, so the same `[Controller message]` was the newest user message in every later request and the model kept re-acknowledging it. Each message now records its arrival position and appears exactly once, pinned right before that step's assistant reply
-
-**TUI 把仅排队的 chat_worker 消息标成"已送达"** — The delivery parse ran two independent checks and the `delivered` one won, while the queued result text says "QUEUED only, not delivered yet" — so a merely queued message rendered as 已送达. `queued` is now checked first (a queued result can never be misread), and tests cover the queued wording, the delivered wording, and a result that says neither
-
-## v0.6.2 (2026-11-02)
-
-### Fixes
-
-**用户消息背景不超出内容宽度** — A user message's background band spanned the whole terminal instead of following the content width, which looked wrong while streaming. The band is now sized to the content, so it grows with the text and stops at the content width
-
-## v0.6.1 (2026-11-02)
-
-### Fixes
-
-**claude-code 在 result 到达时关闭 stream** — The claude-code stream was closed only when the child process exited, so a finished turn stayed open and the engine kept waiting for the exit. The stream is now closed as soon as the result arrives, and the process exit no longer gates delivery
-
-**streaming 期间 pending 消息独占一行** — A pending (not yet sent) user message was rendered on the same line as the in-flight assistant text while streaming, garbling both. Pending messages now take their own line until they are sent
-
-## v0.6.0 (2026-11-02)
-
-### Features
-
-**Worker → Controller 阻塞式提问(全新能力)** — Workers stuck mid-task can now call `ask_controller` and block for the controller's answer (5-minute timeout, then they continue on their own judgment — with an `inquiry_timeout` signal telling the controller). The controller answers via the new `respond_inquiry` tool or the `respond_worker_inquiry` RPC command; questions render as structured TUI rows (`? 提问 #xxxx` → `✔ 已答复 #xxxx`). Puppet workers get the tool directly; Claude Code workers get it as a real in-process SDK MCP tool (`createSdkMcpServer`), with `CLAUDE_CODE_STREAM_CLOSE_TIMEOUT` raised so a 5-minute block survives the SDK's 60s MCP default
-
-**Controller → Worker 补话时效(2a)** — `chat_worker` messages now reach a running puppet worker at its **next LLM step** via the AI SDK `prepareStep` hook (injected as `[Controller message]` user messages, each recorded at its arrival position and appearing exactly once in the conversation — pinned right before that step's assistant reply — and persisted into the worker's conversation so they survive compaction rebuilds and multi-stage handovers). `check_controller_messages` is deprecated (stub kept one minor version). Claude Code workers get queued messages handed over at the next safe turn boundary instead of interrupting the current turn, and idle-period messages are folded into the next stage's opening prompt
-
-**工程** — Shared `BlockingRequestMap` abstraction (pending map + timeout + cleanup, duplicate-id rejection) backs the permission, Claude Code permission, and inquiry flows alike; the claude-code child env is a spread of `process.env` plus the timeout override (the SDK replaces the env wholesale); new signals `worker_inquiry` / `inquiry_timeout` / `message_undelivered` with controller-side converters and TUI rows; ask_controller Q&A lands as audit entries in claude-code worker conversations; late answers to aborted inquiries report `worker_gone` via id tombstones instead of a misleading "timed out"; PoC scripts `scripts/poc-interrupt-permission.mjs` / `scripts/poc-mcp-timeout.mjs` for the two unproven SDK behaviors (run locally with a real claude CLI); design doc `docs/develop/v0.6-design.md` (reviewed, WAY-N moved out of this version)
-
-### Fixes
-
-**修投递"说谎"** — `sendMessageToWorker` now judges delivery by the activeWorkers runtime state instead of the workers Map, closing the `setTimeout(0)` disposal window where a message was accepted for a dying worker while `chat_worker` reported success; unread messages at run end (or idle-worker disposal) are reported back via a `message_undelivered` signal instead of vanishing — including the Claude Code "task finished before reading" case that used to flush the queue silently
-
-## v0.5.2 (2026-10-30)
-
-### Features
-
-**Context usage in the TUI** — The status bar now leads with a persistent context segment (`ctx 6.4k/256k (3%)`), turning yellow from 70% and red from 90%. New `/context` slash command prints a breakdown of the prompt by group (system prompt, user, assistant, tool calls, tool results, compact summary) next to the provider-reported usage of the last step, fetched from the server on demand
-
-**Structured action rows** — Permission requests render as `• 权限申请 <tool> <target>` with the asking worker and a `#xxxx` request handle on a secondary line; descriptions that only restate the args are dropped. Resolutions look the original request up by id and read `✔ 已批准 <tool> <target> #xxxx` (or `✘ 已拒绝` with the reason) instead of a bare id. `chat_worker` calls render as `✉ 发送给 <worker>` with delivery state and a message preview; `add_task` calls render as `⊕ 派发任务 <title>` (or `↻ 续派任务` when reusing an idle worker) with worker type, priority and multi-stage flags, marked `✔ 已派发` once dispatched. The paired tool results of these calls are folded into the row
-
-**Per-provider context window** — New optional `providers.<name>.contextWindowTokens` declares the model's context window (input side; distinct from the protocol's `max_tokens`, which caps output). Controller compaction triggers at 90% of it. The default rises from 100k to 256k — **providers serving smaller-window models (e.g. 128k) should set it explicitly**, otherwise compaction will not trigger before the provider rejects the request. The onboarding wizard now asks for it, env-only setups can use `WAYANG_CONTEXT_WINDOW_TOKENS`, and config validation rejects anything but a positive integer. Workers do not compact yet, so the value only affects the controller
-
-### Reliability
-
-**LLM idle watchdog** — An LLM call that makes no progress (no text chunk, no step finish) for 5 minutes is aborted and surfaced as an `LLM call idle timeout` error instead of leaving the controller busy forever. Observed root cause: the proxy accepted a large request and then hung it silently, so the TUI stayed on the loading spinner until the process was killed. The watchdog is paused while a tool is executing — including waiting for a permission approval or a user's `inquire` answer — so slow approvals are not misread as a hung provider. It uses a per-call abort controller, so the long-lived agent stays reusable after a timeout
-
-**Compaction driven by real usage** — The provider-reported `inputTokens` of the latest step now feeds the compaction check (`max(estimate, reported)`), so compaction triggers even when the local estimate undercounts. On restore the check is seeded with the last real usage recorded after the latest compaction, so the cold-start compaction check sees real numbers. A successful compaction is now logged (`Compaction done`), and the status bar / `/context` refresh right after a compaction instead of on the next step
-
-### Fixes
-
-**Token estimate ignored tool payloads** — The local estimator stringified SDK message content arrays (`"[object Object]"`), so tool-call arguments and tool results — usually most of an agent prompt — were not counted. Estimates were far too low, the estimate-based compaction check almost never fired, and `/context` showed a usage total far below its own breakdown. Array content is now read part by part, so the estimate and the breakdown agree
-
-**Compaction fallback kept truncating** — When summarization failed, the half-truncation fallback left a stale real-usage mark (so every loop judged the context full and cut history again) and an out-of-range verbatim index (so, after an earlier successful compaction, no recent history was sent at all). Truncation now goes through the context manager, which clears the mark and shifts the index
-
-**Compaction summary sent twice** — After a compaction the summary was placed both in the system prompt and as a system message at the head of the messages, so every request carried two copies. It now lives only in the system prompt; `/context` counts it once, as sent
-
-**Summaries missed tool activity** — The summarizer input kept only the first 300 characters of each entry's text, so tool-only steps (empty text) contributed nothing: the summarizer never saw which commands ran, which tasks were dispatched or what came back. Each step now lists its tool calls as `→ tool(args) ← result` (errors marked), signals carry their task / worker tag, and heartbeats, compaction markers and `skip_reply` are left out. The input is budgeted against the context window — per-field caps shrink first, and only then are the oldest entries dropped, with a note
-
-**Undeterminable approvals shown as denied** — A `respond_permission` call whose outcome cannot be parsed now renders as `? 结果未知` instead of a red `✘ 已拒绝`
-
-**Slash command failures** — A slash command whose RPC fails (e.g. `/context` after the server died) now shows `Command failed: …` instead of an unhandled rejection that could take the TUI down
-
-**Empty thinking rows** — Whitespace-only reasoning or content (emitted by some providers on pure tool-call steps) no longer renders an empty `thinking:` row
-
-**Lingering lint error** — Hand-run `.mjs` fixture generators under `src/**/__tests__/fixtures/` are excluded from eslint (the project service cannot resolve them without `allowJs`); any other `.mjs` under `src/` is still linted
-
-### Refactoring
-
-`ContextManager.maxTokens` / `ContextUsage.maxTokens` renamed to `contextWindowTokens` to avoid confusion with the OpenAI-protocol `max_tokens`. The stream watchdog option is named `llmIdleTimeoutMs`, distinct from the `idleTimeoutMs` config field (multi-stage worker reaping). Shared display-width and token-count formatting helpers extracted to `src/tui/utils/`. README worker `toolChoice` docs corrected (the default has been `auto` since 0.5.0)
-
-## v0.5.1 (2026-10-30)
-
-### Architecture
-
-**Conversation envelope** — `conversation-envelope` is now the single source for entry versioning, `parentId` chaining and compaction-boundary rules. Agent entries carry turn lineage (`turnId`, `rootTurnId`, `causationId`, `actor`) and step timestamps
-
-**Tool call recording** — New `tool-call-recorder` tracks each tool execution's start, end, status and duration by `toolCallId`, merged into the persisted `ToolCallRecord` / `ToolResultRecord` when the assistant entry is built
-
-**Conversation module** — New `src/services/conversation`: `conversation-index` groups entries into turns in memory (with backfill rules for legacy entries without `turnId`), and `turn-serialize` produces JSON-safe turns for the RPC layer; `wayang-server` and the RPC protocol are extended accordingly
-
-### Testing
-
-New and updated suites for the conversation envelope, entry envelope, tool call recorder, context manager and server conversation APIs; the resume e2e scenario is extended
-
-## v0.5.0 (2026-10-28)
-
-### Architecture
-
-**Headless logic process (`wayang server`)** — The orchestration core (Supervisor, ControllerAgent, TaskExecuteEngine, SignalQueue, SkillRegistry) now runs in a separate process with zero ink/react dependencies. `wayang` spawns the server as a child and connects over stdio; interactive UX (onboard, session select) stays in the client process. E2E tests drive the exact binary + protocol the TUI uses
-
-**RPC v1 (`src/rpc/`)** — Transport-agnostic protocol over newline-delimited JSON on stdio. Command surface: `submit_input`, `resolve_inquiry`, `list_tasks`, `cancel_task`, `update_task`, `respond_permission`, `chat_worker`, `dispose_worker`, `perform_compaction`, `abort_controller`, `get_status`, `get_snapshot`, `subscribe`, `unsubscribe`, `shutdown`. State surface: per-path subscriptions where every event carries the full value at the subscribed path (idempotent client-side cache, snapshot returned on subscribe). WebSocket transport reserved for the 0.6 WebUI
-
-**TUI slimmed to a thin client** — New `RemoteSupervisor` (`src/client/`) presents the same consumption surface over RPC. Removed worker-list overlay, worker-detail page and routing; `/workers` is now a text listing; slash commands became async. The TUI keeps basic conversation, `/tasks`, approval/inquiry prompts
-
-### Features
-
-**Worker `toolChoice` configuration** — New `worker.toolChoice` config field (`auto` | `required` | `none`) forwarded to the provider's `tool_choice`. Defaults to `auto` — thinking endpoints (DeepSeek/GLM) reject `tool_choice: "required"` with HTTP 400 ("Thinking mode does not support this tool_choice"), so forcing tool calls cannot be the universal default; the worker system prompt already instructs finishing via `done`/`fail`, and a text-only final turn still completes the task. LLM stream errors (HTTP 400/403, aborts) are now surfaced through an `onStreamError` hook and logged instead of being silently dropped by `textStream`
-
-### Reliability
-
-**Atomic state persistence** — JSON persistence writes go through a temp file + rename, so a crash mid-write can no longer truncate state files. Signal state is split into an append-only event log plus a compact `signals.json` snapshot carrying an id high-water mark; the signal window is trimmed to 2000 entries by default to bound file growth. Corruption is now reported explicitly instead of silently resetting state, and a one-shot migration upgrades legacy sessions (covered by a real-session fixture)
-
-**RPC transport hardening** — `LineCodec` (pure framing) is split from `createTransport` (framing + dispatch + terminal events), and `createDuplexTransport` lets a future socket transport reuse framing without touching RpcServer/RpcClient. Transport capabilities (incl. `privateChannel`) are declared explicitly, making the stdio-pipe vs named-endpoint distinction readable in code. Close on either side is now a terminal transition — a SIGKILLed peer fails all in-flight and subsequent requests instead of leaving them pending forever
-
-**In-memory session index** — New `SessionIndex` (list/get/latestForWorkspace/upsert/invalidate) with workspace filtering, archived exclusion and cursor paging. The index lives purely in memory — no shared index file is ever written, so concurrent instances cannot clobber each other. `SessionMeta` gains optional `title`/`archived`/`archivedAt` plus `sessionDisplayTitle` (explicit title, else first input), and `SessionManager` exposes `rename`/`setArchived` persisted to `meta.json`
-
-### Testing
-
-**E2E framework** — Fake OpenAI-compatible provider (`src/__tests__/fake-openai-provider.ts`) replaying scripted SSE with content-based matching (immune to controller/worker request races); harness spawning `dist/cli.js server` and driving it over RPC; four scenarios: single-task full chain, permission approval (chmod intercepted → approved via RPC → really executed), multi-stage worker reuse (same workerId across stages), and resume across server restarts (a second server spawned the way the TUI client spawns it must find and restore the session)
-
-**Unit/integration** — New suites for rpc transport/server/client (in-memory stream pairs), WayangServer-over-RPC (in-process, fake provider), session index, client connect, bootstrap, and state persistence (atomic write, JSON/JSONL corruption handling). A spawn-level suite drives the built CLI binary directly: ready handshake, RPC round trip, notification stream, shutdown exit code, SIGTERM, resume failure and abrupt kill. Totals: 425 unit tests + 4 e2e scenarios
-
-**CI (GitHub Actions)** — lint + unit + build + e2e on every push and pull request, with dependency installs pinned to the official npm registry
-
-### Fixes
-
-**Assigned-task invisibility** — Tasks dispatched straight to an idle multi-stage worker were never recorded in `running`/`history` (`moveToRunning` no-ops on the pending-list miss), so they executed and signalled but stayed invisible to `list_tasks` and every view. `assignToExistingWorker` now appends to `running` directly; regression-covered by unit + e2e tests
-
-**bash tool error detail** — Non-zero exits with empty stderr (spawn failures, timeout kills) now include the thrown message instead of a bare `Exit code 1`
-
-**Pre-existing lint errors** — `no-useless-escape`, `no-empty`, `prefer-const` fixed so the new CI lint gate can land
-
-**`--home-dir` double pathing** — The client pre-joined `.wayang` before passing `--home-dir`, and the server joined `.wayang` again, putting sessions under `<home>/.wayang/.wayang` and breaking `--resume`. `--home-dir` is now treated as a root everywhere: bootstrap passes the root and the server resolves `.wayang` itself, so a resumed server finds the session. Covered by bootstrap/connect unit tests and the resume e2e scenario
-
-**Permission-rule false positives** — The bash permission extractor matched any `/word` substring, so `src/cli.ts` was read as the absolute path `/cli.ts` and URL path components as local paths — nearly every worker command referencing a sub-path or URL (`git diff ... src/types/config.ts`, `curl https://...`) demanded approval. Rules extracted to `permission-rules.ts`: URLs are stripped first, only whole shell words starting with `/` or `~` count as path candidates, and `~` is expanded for both bash and file tools (also fixes `~/...` paths bypassing the file-tool gate). Verified against a live reproduction from a failing session
-
-**Thinking-model reasoning passthrough** — `@ai-sdk/openai` silently discarded `reasoning_content` from thinking models (e.g. `deepseek-flash`), so reasoning was never persisted and never replayed; DeepSeek rejects requests with HTTP 400 (`The reasoning_content in the thinking mode must be passed back`) once replayed history contains assistant messages without it, which bricked the controller loop after the first tool-calling turn. Model factory switched to `@ai-sdk/openai-compatible` (parses `reasoning_content` from responses and re-sends it on replay), `buildAssistantEntry` captures per-step reasoning with a reasoning-parts fallback, and `conversationToSdkMessages` emits the reasoning part on replay — including a non-empty placeholder for steps where the model skipped thinking, detected per conversation (a thinking endpoint rejects the replay even if a single assistant message lacks the field). Verified end-to-end against the live DeepSeek endpoint. Sessions saved before this fix have no stored reasoning and remain unrecoverable on such endpoints — start a fresh session
-
-### Documentation
-
-Added v0.5 design doc (`docs/v0.5-server-rpc-design.md`) and the 0.5→1.0 roadmap (`docs/roadmap-0.5-1.0.md`); renamed `CLAUDE.md` to `AGENTS.md`
-
-### Dependencies
-
-Swapped `@ai-sdk/openai` for `@ai-sdk/openai-compatible` (2.x line — matches the `ai` v6 LanguageModelV3 spec; the 3.x line emits spec v4 and requires node ≥ 22) to gain `reasoning_content` support for thinking models
-
-## v0.4.1 (2026-07-02)
-
-### Fixes & Improvements
-
-**AI SDK system-in-messages warning** — `streamText` now passes `allowSystemInMessages: true`. Worker signals are emitted as `system`-role messages inside `messages` (in-band, order-sensitive notifications from the orchestration system), but AI SDK ≥6.0.x warns that any system message in `messages` may be a prompt-injection risk unless explicitly opted in. Our signals are trusted system-generated content, so opting in is the correct and intended usage — preserving the `system` semantics and conversation ordering without rewriting the converter
-
-### Dependencies
-
-Pinned `ai` to `^6.0.218` (dev environment previously resolved 6.0.149, which predates the system-message guard; aligning dev with the released version that surfaces the warning)
-
-## v0.4.0 (2026-07-01)
-
-### Features
-
-**Skill support** — New `SkillRegistry` (services/skills/) discovers Anthropic-style `SKILL.md` packages (frontmatter + optional resources) from global, project, and config dirs at startup, with lazy content loading and in-memory cache. Adds `use_skill` tool shared across Controller and Puppet Worker; Claude Code Worker reaches skills via the prompt catalog (it has no Wayang tools). `SkillRegistry` is owned by Supervisor and injected into agents/engine to keep `SystemContext` stateless. New optional `skillsDirs` field on `WayangConfig`
-
-**Multi-stage worker persistence** — `TaskExecuteEngine` gains idle worker state with `assignToExistingWorker` dispatch path that reuses the worker instance and context across stages. Idle workers are reaped after a TTL (default 30min, configurable via `idleTimeoutMs`), count against `maxConcurrency`, and are disposed on shutdown. `add_task` now accepts `multiStage` + `assignToWorker` fields; new `dispose_worker` tool for explicit teardown. Controller prompt updated with multi-stage/assign/dispose guidance
-
-**Per-workspace sessionless controller** — Default CLI behavior now inherits the latest session for the current workspace (per-workspace isolation, not a global stream); new `--fresh` flag starts a clean session. Cold-start compaction runs before the loop on resume, and a `previous_session_tasks` signal surfaces unfinished work so the controller decides whether to re-dispatch (workers are NOT auto-resumed). Explicit `--resume` continues the exact session without re-surfacing stale tasks
-
-**TUI idle-state awareness** — Worker list/detail now distinguish running vs idle and display the last stage
-
-### Fixes & Improvements
-
-**Idle-worker dispose signal semantics** — Dedicated `cancelled` converter renders idle-worker disposal as `WorkerDisposed` instead of `WorkerFailed` + raw JSON, since its taskId points at an already-completed stage
-
-**Multi-stage reentry fix** — `ClaudeCodeWorker` resets `_terminalResult` on `run()`, fixing the multi-stage reentry bug (SDK single-session limitation documented)
-
-**`readSessionUnfinishedTasks` hardening** — Task status now tagged by bucket (not raw field) with malformed entries filtered out
-
-### Documentation
-
-Added long-running Worker & Sessionless Controller design doc, aligned with the implemented per-workspace + multi-stage plan (resolved decisions table, implemented tool choices)
-
-Added research document on Multica's Workspace-Project-Issue model for future reference
-
-### Dependencies
-
-Added `yaml` for SKILL.md frontmatter parsing
-
-### Tests
-
-+15 for engine lifecycle and session resolution; SkillRegistry discovery/override/cache and `use_skill` tool coverage
-
-## v0.3.0 (2026-04-19)
-
-### Features
-
-**Controller ↔ Worker communication** — Added `chat_worker` tool for controller to send messages to running workers; `check_controller_messages` tool for workers to receive controller guidance during execution
-
-**Permission system** — New middleware layer intercepting worker operations that require controller approval before execution. Supports bash commands, file access outside workspace, and Claude Code Worker permissions via `respond_permission` tool
-
-**Bash permission check (upgraded)** — Two-tier detection: dangerous commands (rm, sudo, chmod, etc.) always require permission; commands referencing absolute paths outside workspace also trigger permission requests
-
-**File tool permission check** — File tools (read_file, write_file, edit_file, search_files, search_content) trigger permission request for workspace-external paths instead of hard-rejecting. Workspace-internal access passes through directly
-
-**Tool selection priority** — Worker prompt now explicitly instructs preferring dedicated file tools over bash equivalents (read_file > cat, write_file > cp/tee, search_files > find, search_content > grep)
-
-### Refactoring
-
-**Path access control centralization** — Moved path validation from individual tool implementations to the permission middleware layer; removed `validatePath` in favor of `isInsideWorkspace` boolean helper
-
-**Permission strategy extraction** — Extracted `needsBashPermission` and `needsFilePermission` as module-level strategy functions with `FILE_TOOL_NAMES` constant for maintainability
-
-**ClaudeCodeWorker permissions** — Integrated with permission middleware via `@anthropic-ai/claude-agent-sdk`'s `PermissionResult` handling
-
-### Fixes & Improvements
-
-Worker prompt updated to discourage bash for file operations when dedicated tools are available
-
-Added workspace-external path detection for bash commands to prevent `cp`/`mv` bypass of file tool permission checks
-
-Removed dead `validatePath` code after migration to middleware layer
-
-## v0.2.0 (2026-04-16)
-
-### Features
-
-**Inquiry system** — Added notebook and user interaction tools for agent-to-user communication
-
-**Puppet worker tools** — New edit_file, search_files (glob), search_content (text search), and web_search (Tavily API) tools
-
-**LifecycleHooks** — Replaced EventBus with type-safe system-level lifecycle event management
-
-**WorkerAgent finish tracking** — Added finish reason and step count to StreamLoopResult; TUI worker detail page now shows task completion status
-
-**HeartbeatProvider** — Refactored ControllerLoop to use heartbeat-driven signal processing
-
-### Refactoring
-
-**SystemContext integration** — Encapsulated provider configs and concurrency settings; simplified ControllerAgent/WorkerAgent access to logger and config
-
-**TaskPool cleanup** — Removed obsolete task pool and scheduler tests; streamlined scheduling implementation
-
-**TUI adaptation** — Updated components to use the new Supervisor structure
-
-### Fixes & Improvements
-
-read_file tool now supports line numbers and truncation
-
-Improved skip_reply tool description clarity
-
-Adjusted TUI animation timing
-
-Enhanced WorkerAgent logging for step completion and max steps reached scenarios
-
-### Dependencies
-
-Added fast-glob for file search
-
-Integrated Tavily API key into config (optional)
-
-### Features
-
-**Controller ↔ Worker communication** — Added `chat_worker` tool for controller to send messages to running workers; `check_controller_messages` tool for workers to receive controller guidance during execution
-
-**Permission system** — New middleware layer intercepting worker operations that require controller approval before execution. Supports bash commands, file access outside workspace, and Claude Code Worker permissions via `respond_permission` tool
-
-**Bash permission check (upgraded)** — Two-tier detection: dangerous commands (rm, sudo, chmod, etc.) always require permission; commands referencing absolute paths outside workspace also trigger permission requests
-
-**File tool permission check** — File tools (read_file, write_file, edit_file, search_files, search_content) trigger permission request for workspace-external paths instead of hard-rejecting. Workspace-internal access passes through directly
-
-**Tool selection priority** — Worker prompt now explicitly instructs preferring dedicated file tools over bash equivalents (read_file > cat, write_file > cp/tee, search_files > find, search_content > grep)
-
-### Refactoring
-
-**Path access control centralization** — Moved path validation from individual tool implementations to the permission middleware layer; removed `validatePath` in favor of `isInsideWorkspace` boolean helper
-
-**Permission strategy extraction** — Extracted `needsBashPermission` and `needsFilePermission` as module-level strategy functions with `FILE_TOOL_NAMES` constant for maintainability
-
-**ClaudeCodeWorker permissions** — Integrated with permission middleware via `@anthropic-ai/claude-agent-sdk`'s `PermissionResult` handling
-
-### Fixes & Improvements
-
-Worker prompt updated to discourage bash for file operations when dedicated tools are available
-
-Added workspace-external path detection for bash commands to prevent `cp`/`mv` bypass of file tool permission checks
-
-Removed dead `validatePath` code after migration to middleware layer

@@ -1,0 +1,23 @@
+/*
+ * 主对话页（chat-page）自己的样式：页面级的排布关系。
+ */
+
+/*
+ * 对话区的横向留白只在这里维护。对话区（.wayang-chat-column）里的两个东西都用这几个变量：
+ *   - 阅读栏（chat-area 的消息列）：左右各 --chat-inset-left / --chat-inset-right；
+ *   - 输入卡片（parts/composer）：左右各 --chat-card-inset-left / --chat-card-inset-right，
+ *     比阅读栏每侧多出 4px——卡片是带边的，消息文字不贴着卡片边。
+ * 两处要一起动时只改这里，组件里不写死像素值。
+ * worker 卡片面板固定时对话区被挤窄：右侧留白收小，对话列表和卡片之间才不至于太远。
+ * 左侧不动。
+ */
+.wayang-chat-column {
+  --chat-inset-left: 48px;
+  --chat-inset-right: 48px;
+  --chat-card-inset-left: calc(var(--chat-inset-left) - 4px);
+  --chat-card-inset-right: calc(var(--chat-inset-right) - 4px);
+}
+
+.wayang-chat-column[data-panel='pinned'] {
+  --chat-inset-right: 16px;
+}

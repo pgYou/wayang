@@ -1,5 +1,5 @@
 /**
- * TOOL LAYER — the semantics of `update_progress` and `ask_controller`.
+ * TOOL LAYER — the semantics of `update_progress` and `ask_question`.
  *
  * This module knows NOTHING about how a request arrives: no Unix socket, no
  * bridge process, no token, no spawn descriptor, no ACP version. The
@@ -92,9 +92,9 @@ export function createWayangMcpToolInvoker(deps: WayangMcpToolDeps): McpToolInvo
       );
       return { text: `Progress reported: ${message}` };
     }
-    if (name === 'ask_controller') {
+    if (name === 'ask_question') {
       const question = capText(typeof args.question === 'string' ? args.question : '', MAX_QUESTION_CHARS);
-      if (!question) return { text: '[MCP ERROR] ask_controller requires a non-empty string "question"', isError: true };
+      if (!question) return { text: '[MCP ERROR] ask_question requires a non-empty string "question"', isError: true };
       const context = args.context === undefined ? undefined : capText(String(args.context), MAX_CONTEXT_CHARS);
       const settled = await withTimeout(
         deps.ask(question, context),

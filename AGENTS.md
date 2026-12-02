@@ -28,23 +28,30 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 并行需求或改动较大的需求，基于 `release/x.y.z` 拉 `feat/xxx` 分支开发；需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
 - 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入 `release/x.y.z` 并推送，例如 `git checkout release/x.y.z && git merge --no-ff feat/xxx && git push`。
 - 合入 release 分支不需要开 PR（feat → release 走本地合并）；PR 只用于需要评审的场景，以及 release 最终合回 main（release → main）。
-- 开发前先确定验收标准；实现后跑完门槛（`npm run lint`、`npx vitest run`、`npm run build`）再合入 release。
-- release 收口：版本号与 `CHANGELOG.md` 按实际交付校准、`npm run lint` / `npx vitest run` / `npm run build` 全绿后，开 PR（`release/x.y.z` → `main`）。
+- 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
+- release 收口：版本号与 `CHANGELOG.md` 按实际交付校准、`pnpm run lint` / `pnpm exec vitest run` / `pnpm run build` 全绿后，开 PR（`release/x.y.z` → `main`）。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
-- 维护者合入后：切到 main、`git pull` 拉最新，再在 main 上打 tag `vX.Y.Z` 并推送（push tag 即正式发布，见下节）。
+- 维护者合入后：切到 main、`git pull` 拉最新，再在 main 上打 tag `vX.Y.Z` 并推送（push tag 即正式发布，见下节）；桌面端再打 `desktop-vX.Y.Z` 并推送（自动构建 dmg 并发布 GitHub Release）。
 - 具体发布流程见下方《发布与 tag》。
 - 小改动（文档、文案、单文件修补）可直接在 release 分支上提交，不必单开 feat 分支。
 
 ### 发布与 tag
 
-tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分支上打 tag。
+tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分支上打 tag。两个产品靠 tag 前缀分流，各触发各的 workflow（`v*` 与 `desktop-v*` 互不重叠，推哪个 tag 只跑哪一条）：
 
-发布由 tag 驱动，只有两种入口，语义完全不同：
+| tag              | 触发                   | 结果                                                                              |
+| ---------------- | ---------------------- | --------------------------------------------------------------------------------- |
+| `vX.Y.Z`         | `release.yml`          | 立即正式发布 `@wayang-ai/cli` 到 npm                                                |
+| `desktop-vX.Y.Z` | `desktop-release.yml`  | 在 GitHub 的 arm64 macOS runner 上构建 dmg，建 GitHub Release 并挂上 `Wayang-<version>-arm64.dmg` |
+
+npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 
 - push 形如 `v0.9.4` 的 tag：立即正式发布到 npm。没有 dry-run、没有二次确认，推送即生效。
 - 手动 workflow_dispatch：`dry_run` 默认 `true`，只执行 `npm publish --dry-run`；要正式发布必须把 `dry_run` 显式设为 `false`。
 
-发布前置条件：`package.json` 的 `version` 与 tag 名一致（tag 必须是 `v` + version，不一致会在 `Verify tag matches package.json version` 步骤失败）；CHANGELOG.md 已按实际交付校准；`npm run lint`、`npx vitest run`、`npm run build` 全绿。
+桌面端的手动 workflow_dispatch 是演练：只构建、把 dmg 作为 workflow artifact 上传，不建 Release。
+
+发布前置条件：tag 名与对应包的 `version` 一致——npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）；CHANGELOG.md 已按实际交付校准（桌面端的 Release 说明直接取自该版本段落，找不到段落就中止）；`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 
 ### 工作区布局
 
@@ -59,6 +66,7 @@ tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分�
 - worker 的临时文件与中间产物统一放任务 workspace 内的 `.agents/tmp/`（`.agents/` 已加入 `.gitignore`，整体不提交）。
 - 不要用 `/tmp`：它不在 workspace 内，每条命令都会触发跨目录审批。
 - 不要用 `~/.wayang/`：0.8.3 起该目录已从敏感列表放行，但它属于运行时数据目录（会话、审计），不是临时区；中间产物不要混进去。
+- 仓库根的 `.wayang-desktop/`（desktop `pnpm run dev` 的运行期数据与日志，已 gitignore，含配置里的密钥）同样是运行期数据目录，不是临时区，中间产物不要放进去。
 - 需要长期保留的产物放任务 workspace 内的正常路径并纳入版本控制，不要留在 `.agents/`。
 
 ### 问题跟踪与 PR 关联
@@ -73,14 +81,14 @@ tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分�
 ## Commands
 
 ```bash
-npm run build          # turbo：按依赖拓扑构建（packages 库产物 → apps/cli 交付物）
-npm run cli            # 构建（turbo 增量）+ 运行 CLI（本地 .env.local + config.local.json）
-npm test               # turbo run test（各包 vitest，前置库构建）
-npm run test:watch     # vitest (watch mode)
-npm run lint           # check:boundaries + turbo lint + eslint e2e/
+pnpm run build          # turbo：按依赖拓扑构建（packages 库产物 → apps/cli 交付物）
+pnpm run cli            # 构建（turbo 增量）+ 运行 CLI（本地 .env.local + config.local.json）
+pnpm test               # turbo run test（各包 vitest，前置库构建）
+pnpm run test:watch     # vitest (watch mode)
+pnpm run lint           # check:boundaries + turbo lint + eslint e2e/
 ```
 
-Run a single test file: `npx vitest run src/path/to/file.test.ts`
+Run a single test file: `pnpm exec vitest run src/path/to/file.test.ts`
 
 ## Architecture
 
@@ -121,7 +129,7 @@ Built with React + Ink (terminal UI). Key structure:
 ### Tools (`src/services/tools/`)
 
 Two tool sets created via dependency injection:
-- **Controller tools**: add_task, list_tasks, cancel_task, get_task_detail, read_worker_conversation, get_worker_status, update_task, query_signals, skip_reply, chat_worker, respond_permission, respond_inquiry, dispose_worker, read_notebook, update_notebook, search_files, inquire, use_skill
+- **Controller tools**: add_task, list_tasks, cancel_task, get_task_detail, read_worker_conversation, get_worker_status, update_task, query_signals, skip_reply, chat_worker, respond_permission, respond_inquiry, dispose_worker, read_notebook, update_notebook, search_files, ask_user_question, use_skill
 - **Worker tools**: bash, read_file, write_file, edit_file, search_files, search_content, web_search, list_tasks, update_progress, done, fail, use_skill
 
 The controller reads worker transcripts through `<sessionDir>/workers/<workerId>/conversation.jsonl`
@@ -136,7 +144,9 @@ Conversation output is always paginated with explicit truncation markers (limit 
 
 Environment variables: `WAYANG_LLM_API_KEY`, `WAYANG_ENDPOINT`, `WAYANG_MODEL` (see `.env.example`).
 
-Config file (`~/.wayang.config.json` or `--config`): defines providers, controller/worker provider bindings, maxConcurrency, and third-party worker definitions (e.g. claude-code with capabilities, emoji, maxTurns).
+Config file (`~/.wayang.config.json` or `--config`): defines providers (connection info only), named `models` entries, the `controller.model` / `worker.model` bindings, maxConcurrency, and third-party worker definitions (e.g. claude-code with capabilities, emoji, maxTurns). See `docs/guides/configuration.md`.
+
+**Config spelling — core is canonical-only.** `WayangConfig` (protocol) models the current shape only. Pre-#88 spellings are translated ONCE at each host's config entry by protocol `normalizeConfig` (the CLI's `loadConfig`; the desktop's CLI-config import) — never inside core. Core's intake (`serverMain` → `validateCanonicalConfig`) refuses a config that still carries a deprecated key or fails validation, and core never reads `process.env` for its config (the `WAYANG_*` model fallback is materialized by the CLI entry as a real provider + `models` entry). Do not add compat branches to core; extend `normalizeConfig` instead.
 
 ## Key Patterns
 

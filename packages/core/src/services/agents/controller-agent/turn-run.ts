@@ -9,13 +9,17 @@ import { applyTurnEnvelope, syncStepTimestamps, type TurnEnvelope } from '../uti
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
 import type { ControllerSignal } from '@wayang-ai/protocol';
-import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AssistantEntry, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { signalToEntry } from '../utils/signal-to-entry';
 import { ensureUserTurn } from '../utils/conversation-to-sdk-messages';
 
 export class ControllerTurnRun extends ControllerAgentBase {
-  /** Run the controller agent — streams text chunks while updating streamingEntries in state. */
+  /**
+   * Run the controller agent — streams reasoning and text deltas into
+   * streamingEntries while updating state, so the UI can show the thinking
+   * as it happens instead of one block when the step is over.
+   */
   async run(signals: ControllerSignal[]): Promise<{ text: string }> {
     // Fresh abort channel per turn: an abort (ESC / RPC) applies to
     // THIS run only. Without the reset, the agent-lifetime controller stays
@@ -77,8 +81,8 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // Clear stale streaming entries from previous run
     this.state.set('dynamicState.streamingEntries', []);
 
-    // Build a mutable streaming entry to accumulate text chunks
-    let streamingEntry = this.createStreamingEntry();
+    // Build a mutable streaming entry to accumulate the deltas in
+    let streamingEntry: AssistantEntry = this.createStreamingEntry();
 
     const gen = this.streamLoop({
       system: this.contextManager.getSystemPrompt(),
@@ -128,16 +132,19 @@ export class ControllerTurnRun extends ControllerAgentBase {
 
     let fullText = '';
     for await (const chunk of gen) {
-      if (chunk) {
-        // When streamingEntries was cleared by onStep, start a fresh streaming entry
-        const current = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries');
-        if (!current || current.length === 0) {
-          streamingEntry = this.createStreamingEntry();
-        }
-        streamingEntry.message.content += chunk;
-        fullText += chunk;
-        this.state.set('dynamicState.streamingEntries', [streamingEntry]);
+      if (!chunk.text) continue;
+      // When streamingEntries was cleared by onStep, start a fresh streaming entry
+      const current = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries');
+      if (!current || current.length === 0) {
+        streamingEntry = this.createStreamingEntry();
       }
+      if (chunk.type === 'reasoning') {
+        streamingEntry.message.reasoning = (streamingEntry.message.reasoning ?? '') + chunk.text;
+      } else {
+        streamingEntry.message.content += chunk.text;
+        fullText += chunk.text;
+      }
+      this.state.set('dynamicState.streamingEntries', [streamingEntry]);
     }
 
     // streamLoop returns cleanly on abort (base-agent catch checks the agent
@@ -154,10 +161,14 @@ export class ControllerTurnRun extends ControllerAgentBase {
 
   /**
    * Persist a user interrupt (ESC while busy) of the current turn:
-   *  - the in-flight partial text, if any, becomes a truncated assistant
-   *    entry (`interrupted: true`). Empty/whitespace partials are dropped —
-   *    an empty assistant message risks provider rejection on replay and
-   *    carries no information;
+   *  - the in-flight step, if the user had already seen anything from it —
+   *    text or thinking — becomes a truncated assistant entry
+   *    (`interrupted: true`) carrying both. A step that had produced neither
+   *    is dropped: nothing to keep, and an empty assistant message risks
+   *    provider rejection on replay. Keeping a thinking-only step is safe
+   *    because the replay layer never sends an interrupted entry's reasoning
+   *    back and substitutes a placeholder for missing text
+   *    (conversation-to-sdk-messages);
    *  - an `interrupted` system marker is always appended (the zero-output
    *    case leaves only this marker), replayed to the next turn as an
    *    explicit [USER INTERRUPT] system message;
@@ -175,17 +186,17 @@ export class ControllerTurnRun extends ControllerAgentBase {
     const ts = nowISO();
     const streaming = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries') ?? [];
     const inFlight = streaming[0];
-    const partialText = inFlight?.type === EEntryType.Assistant ? inFlight.message.content : '';
+    const abortedStep = inFlight?.type === EEntryType.Assistant ? inFlight : undefined;
     const recordedUuids = new Set(
       (this.state.get<ConversationEntry[]>('conversation') ?? []).map(e => e.uuid),
     );
 
-    if (inFlight && inFlight.type === EEntryType.Assistant && partialText.trim() && !recordedUuids.has(inFlight.uuid)) {
+    if (abortedStep && hasVisibleOutput(abortedStep) && !recordedUuids.has(abortedStep.uuid)) {
       const truncated: ConversationEntry = {
-        ...inFlight,
+        ...abortedStep,
         interrupted: true,
-        timing: { startedAt: inFlight.timestamp, endedAt: ts },
-        startedAt: inFlight.timestamp,
+        timing: { startedAt: abortedStep.timestamp, endedAt: ts },
+        startedAt: abortedStep.timestamp,
         endedAt: ts,
       };
       applyTurnEnvelope(truncated, turnEnv);
@@ -210,15 +221,20 @@ export class ControllerTurnRun extends ControllerAgentBase {
     this.state.set('dynamicState.streamingEntries', []);
   }
 
-  /** Create a fresh streaming entry placeholder. */
-  private createStreamingEntry() {
+  /** Create a fresh streaming entry placeholder (reasoning starts arriving before any text). */
+  private createStreamingEntry(): AssistantEntry {
     return {
-      type: EEntryType.Assistant as const,
+      type: EEntryType.Assistant,
       uuid: generateId('s'),
       parentUuid: null,
       sessionId: this.ctx.sessionId,
       timestamp: nowISO(),
-      message: { role: 'assistant' as const, content: '' },
+      message: { role: 'assistant', content: '', reasoning: '' },
     };
   }
+}
+
+/** Whether anything of this step reached the user: some text, or some thinking. */
+function hasVisibleOutput(step: AssistantEntry): boolean {
+  return Boolean(step.message.content.trim() || step.message.reasoning?.trim());
 }

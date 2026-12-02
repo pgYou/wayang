@@ -113,7 +113,7 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       userHome,
       // User-config permission section: add_task validates a task's allowedDirs
       // against the built-in sensitive list plus these configured
-      // sensitiveDirs (the deprecated deniedDirs alias is merged in).
+      // sensitiveDirs.
       permissionConfig: opts.config.permission,
       // Session logger: add_task audits every workspace admitted through
       // permission.extraWorkspaceRoots (issue #77).
@@ -123,7 +123,7 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
         const current = state.get<string>('runtimeState.notebook') ?? '';
         state.set('runtimeState.notebook', mode === 'append' ? (current ? current + '\n' + content : content) : content);
       },
-      inquire: (question) => state.askInquiry(question),
+      inquire: (questions) => state.askInquiry(questions),
       sendMessageToWorker: (workerId, message) => engine.sendMessageToWorker(workerId, message),
       resolvePermission: (requestId, approved, reason) => engine.resolvePermission(requestId, approved, reason),
       resolveInquiry: (inquiryId, answer) => engine.resolveInquiry(inquiryId, answer),
@@ -141,6 +141,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       workspaceDir: ctx.workspaceDir,
       wayangDir,
       generalWorkspaceDir,
+      // Host-injected hard default for undeclared workspaces (desktop → the
+      // general workspace); absent in the CLI → dispatch baseline semantics.
+      undeclaredWorkspace: ctx.workspacePolicy?.undeclaredTaskWorkspace,
     });
 
     return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules);

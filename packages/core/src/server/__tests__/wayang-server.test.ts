@@ -30,9 +30,10 @@ beforeAll(async () => {
   // Injected config object (design 4.1): the server runs on the object the
   // host hands it — no config file involved at all.
   config = {
-    providers: { fake: { endpoint: provider.baseURL, apiKey: 'test-key', modelName: 'fake-model' } },
-    controller: { provider: 'fake' },
-    worker: { provider: 'fake', maxConcurrency: 1 },
+    providers: { fake: { baseURL: provider.baseURL, apiKey: 'test-key' } },
+    models: { fake: { provider: 'fake', name: 'fake-model' } },
+    controller: { model: 'fake' },
+    worker: { model: 'fake', maxConcurrency: 1 },
   };
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 });
@@ -118,6 +119,14 @@ describe('WayangServer over RPC', () => {
       expect(await client.request(METHOD.LIST_TASKS)).toEqual([]);
       const snap = await client.request<{ data: unknown[] }>(METHOD.GET_SNAPSHOT, { target: 'engine', path: 'tasks.pending' });
       expect(snap.data).toEqual([]);
+
+      // --- worker_conversation against the real Supervisor: an unknown worker is found=false, not an error ---
+      expect(await client.request(METHOD.WORKER_CONVERSATION, { workerId: 'w-nope', offset: 0 })).toEqual({
+        entries: [],
+        total: 0,
+        head: null,
+        found: false,
+      });
 
       // --- subscribe: initial snapshot then live events ---
       const signalsSeen: unknown[] = [];

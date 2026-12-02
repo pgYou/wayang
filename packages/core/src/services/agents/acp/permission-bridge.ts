@@ -148,7 +148,7 @@ function commandFromSnapshot(snapshot: AcpToolSnapshot): string | undefined {
  */
 export const SAFE_WAYANG_MCP_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   'update_progress',
-  'ask_controller',
+  'ask_question',
 ]);
 
 /**
@@ -219,7 +219,7 @@ export function classifyAcpToolCall(snapshot: AcpToolSnapshot): Classification {
   // Wayang's OWN injected MCP server (`mcp__wayang__<tool>`), but ONLY for the
   // tools explicitly registered in SAFE_WAYANG_MCP_TOOLS: controller-facing
   // tools, not filesystem IO — auto-allow. Without this, an unrecognized-tool
-  // escalation would gate ask_controller itself, and an approval request that
+  // escalation would gate ask_question itself, and an approval request that
   // can only be answered by calling the controller deadlocks the worker (same
   // rationale as cc/worker-permission.ts:159-168). Every other tool — including
   // a future `mcp__wayang__*` one and any other server's `mcp__*` — still asks.

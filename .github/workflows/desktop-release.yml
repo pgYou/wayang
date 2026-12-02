@@ -1,0 +1,140 @@
+name: Desktop Release
+
+# 桌面端的发布链路。与 npm 那条（release.yml）靠 tag 前缀分流，两个过滤互不重叠——
+# 推哪个 tag 只触发哪一条：
+#   vX.Y.Z          → release.yml：发布 @wayang-ai/cli 到 npm
+#   desktop-vX.Y.Z  → 本 workflow：在 arm64 macOS runner 上出 dmg，建 GitHub Release 并挂上安装包
+# 手动 workflow_dispatch 是演练：只构建，dmg 作为 workflow artifact 上传，不建 Release。
+
+on:
+  push:
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # 标准托管 runner 里 macos-14 / macos-15 是 Apple Silicon（公开仓库免费）。不用
+    # macos-latest：它随 GitHub 的迁移换大版本（下一步是 macOS 26），这里要确定的镜像；
+    # 下面还有一步断言 runner 是 arm64，标签哪天变了会直接失败而不是默默出 x64 的包。
+    runs-on: macos-15
+    steps:
+      # fetch-depth 0：下面要判断 tag 所在的提交在不在 main 上。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # pnpm 版本由根 package.json 的 packageManager 字段锁定（corepack 读取）。
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: The runner is Apple Silicon
+        run: |
+          ARCH="$(node -p process.arch)"
+          echo "runner arch: $ARCH"
+          if [ "$ARCH" != "arm64" ]; then
+            echo "::error::the dmg target is arm64, but this runner is $ARCH"
+            exit 1
+          fi
+
+      - name: Version and tag
+        id: ver
+        run: |
+          VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            echo "tag=$TAG desktop-version=$VERSION"
+            if [ "$TAG" != "desktop-v$VERSION" ]; then
+              echo "::error::tag $TAG does not match apps/desktop version $VERSION (expected desktop-v$VERSION)"
+              exit 1
+            fi
+            # tag 只能打在 main 上（AGENTS.md「发布与 tag」）。
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::tag $TAG is not on a commit that is on main — move it onto main"
+              exit 1
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ "$VERSION" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION"
+
+      - name: Release notes
+        # CHANGELOG 已按实际交付校准是发版前置条件：找不到这个版本的段落就停在这里，
+        # 不白跑一次 macOS 构建。
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## Wayang Desktop $VERSION（Apple Silicon macOS）"
+            echo
+            echo "> 安装包是 ad-hoc 签名、未公证：首次打开请右键点安装包里的 Wayang → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」。"
+            echo
+            node scripts/changelog-section.mjs "$VERSION" CHANGELOG.md
+          } > "$NOTES"
+          head -n 6 "$NOTES"
+          echo "..."
+
+      - run: pnpm run lint
+      - run: pnpm test
+
+      - name: Build the dmg
+        # turbo 的 dist 任务先构建 cli / core / protocol，再跑 electron-builder。
+        run: pnpm run desktop:dist
+
+      - name: Locate the dmg
+        id: dmg
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          DMG="apps/desktop/release/Wayang-${VERSION}-arm64.dmg"
+          if [ ! -f "$DMG" ]; then
+            echo "::error::$DMG was not built"
+            ls -la apps/desktop/release || true
+            exit 1
+          fi
+          ls -la "$DMG"
+          echo "path=$DMG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wayang-${{ steps.ver.outputs.version }}-arm64
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+
+      - name: GitHub Release
+        # 演练（workflow_dispatch）不建 Release；只有 desktop-v* 的 tag 走这里。
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+          DMG: ${{ steps.dmg.outputs.path }}
+          NOTES: ${{ runner.temp }}/release-notes.md
+        run: |
+          # 重跑时 Release 可能已经建了：只补传安装包（同名文件覆盖）。
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" --clobber --repo "$GH_REPO"
+          else
+            FLAGS=()
+            if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease); fi
+            gh release create "$TAG" "$DMG" --repo "$GH_REPO" \
+              --title "Wayang Desktop $VERSION" --notes-file "$NOTES" "${FLAGS[@]}"
+          fi
+          gh release view "$TAG" --repo "$GH_REPO" --json url,assets \
+            --jq '"release: \(.url)", (.assets[] | "asset: \(.name) (\(.size) bytes)")'

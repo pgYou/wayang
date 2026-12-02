@@ -70,18 +70,18 @@ async function flushMicrotasks() {
   await Promise.resolve();
 }
 
-describe('TaskExecuteEngine: ask_controller / respond_inquiry spine', () => {
+describe('TaskExecuteEngine: ask_question / respond_inquiry spine', () => {
   beforeEach(() => { tempDir = mkdtempSync(join(tmpdir(), 'wayang-comm-')); constructedWorkers.length = 0; });
   afterEach(() => { rmSync(tempDir, { recursive: true, force: true }); vi.useRealTimers(); });
 
-  it('wires an ask_controller tool that blocks until the engine resolves the inquiry', async () => {
+  it('wires an ask_question tool that blocks until the engine resolves the inquiry', async () => {
     const { engine, signalQueue } = makeEngine();
     engine.add(makeTask('t-comm-a'));
 
     const tools = lastWorker().lastTools!;
-    expect(typeof tools.ask_controller?.execute).toBe('function');
+    expect(typeof tools.ask_question?.execute).toBe('function');
 
-    const ask = tools.ask_controller.execute({ question: 'Which database?' });
+    const ask = tools.ask_question.execute({ question: 'Which database?' });
     await flushMicrotasks();
 
     const signals = signalQueue.query({ type: 'worker_inquiry' });
@@ -100,7 +100,7 @@ describe('TaskExecuteEngine: ask_controller / respond_inquiry spine', () => {
 
     engine.add(makeTask('t-comm-a'));
     const tools = lastWorker().lastTools!;
-    const ask = tools.ask_controller.execute({ question: 'q' });
+    const ask = tools.ask_question.execute({ question: 'q' });
     await flushMicrotasks();
     const inquiryId = (signalQueue.query({ type: 'worker_inquiry' })[0].payload as any).inquiryId;
 
@@ -116,7 +116,7 @@ describe('TaskExecuteEngine: ask_controller / respond_inquiry spine', () => {
     engine.add(makeTask('t-comm-a'));
     const tools = lastWorker().lastTools!;
 
-    const ask = tools.ask_controller.execute({ question: 'stuck?' });
+    const ask = tools.ask_question.execute({ question: 'stuck?' });
     const askStarted = Promise.resolve().then(() => ask);
     await flushMicrotasks();
 
@@ -133,7 +133,7 @@ describe('TaskExecuteEngine: ask_controller / respond_inquiry spine', () => {
     const task = makeTask('t-comm-a');
     engine.add(task);
     const worker = lastWorker();
-    const ask = worker.lastTools!.ask_controller.execute({ question: 'q' });
+    const ask = worker.lastTools!.ask_question.execute({ question: 'q' });
     await flushMicrotasks();
     const inquiryId = (signalQueue.query({ type: 'worker_inquiry' })[0].payload as any).inquiryId;
 

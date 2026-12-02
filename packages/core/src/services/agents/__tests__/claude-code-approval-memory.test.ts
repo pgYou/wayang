@@ -32,6 +32,14 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   createSdkMcpServer: vi.fn(() => ({ type: 'instance' })),
 }));
 
+// cliPath resolution + the --version probe touch the real filesystem / spawn a
+// process; stub both so the suite stays hermetic (covered in claude-code-cli.test.ts).
+vi.mock('@/services/agents/claude-code-worker/worker-cli', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/agents/claude-code-worker/worker-cli')>()),
+  resolveClaudeCli: vi.fn(() => '/fake/claude'),
+  probeCliVersion: vi.fn(async () => undefined),
+}));
+
 import { query } from '@anthropic-ai/claude-agent-sdk';
 const mockQuery = vi.mocked(query);
 

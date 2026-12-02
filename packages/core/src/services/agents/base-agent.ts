@@ -26,11 +26,19 @@ export interface StreamLoopResult {
 }
 
 /**
+ * One delta of the model's output as it arrives off the wire. Reasoning comes
+ * first on thinking models (often the longest part of the wait); text is the
+ * prose. Callers that only want the final result ignore these (collectLoop).
+ */
+export type StreamChunk = { type: 'reasoning' | 'text'; text: string };
+
+/**
  * Extra per-step metadata handed to onStep alongside the SDK event.
  * - `startedAt` is approximate: stream creation time for the first step, the
  *   previous step's finish time for later steps.
- * - `firstTokenAt` is approximate: the time the first stream chunk after the
- *   previous step boundary arrived (tool output is not part of textStream).
+ * - `firstTokenAt` is approximate: the time the first output delta (reasoning
+ *   or text) after the previous step boundary arrived (tool output is not
+ *   part of it).
  * Both are fallbacks — buildAssistantEntry prefers the SDK event's
  * response.timestamp when the provider supplies one.
  */
@@ -42,12 +50,15 @@ export interface StepMeta {
 // --- Configuration Constants ---
 
 /**
- * Default idle watchdog: abort the call when no progress (no text chunk and
+ * Default idle watchdog: abort the call when no progress (no output delta and
  * no step finish) for this long. Guards against proxies that accept a
  * request and then hang it silently (observed with large prompts — the
  * connection neither errors nor delivers data).
  */
 const DEFAULT_LLM_IDLE_TIMEOUT_MS = 300_000;
+
+const idleTimeoutMessage = (idleTimeoutMs: number): string =>
+  `LLM call idle timeout: no stream progress (output delta or step finish) for ${idleTimeoutMs}ms`;
 
 export interface StreamLoopOptions {
   system: string;
@@ -58,7 +69,7 @@ export interface StreamLoopOptions {
   maxSteps?: number;
   /** Tool names that signal the loop should stop after execution (e.g. 'done', 'fail'). */
   stopTools?: string[];
-  /** LLM idle watchdog (ms): abort when no progress — no text chunk and no
+  /** LLM idle watchdog (ms): abort when no progress — no output delta and no
    *  step finish — for this long. Paused while a tool is executing (incl.
    *  waiting for approval / user input). 0 disables. Default 5 minutes.
    *  Unrelated to the `idleTimeoutMs` config field (multi-stage worker reaping). */
@@ -144,9 +155,12 @@ export abstract class BaseAgent {
     this.hooks = hooks;
   }
 
-  /** Core streaming primitive — yields text chunks, returns final result.
-   *  Catches abort signal internally so callers see a clean completion. */
-  protected async *streamLoop(opts: StreamLoopOptions): AsyncGenerator<string, StreamLoopResult> {
+  /**
+   * Core streaming primitive — yields reasoning and text deltas as they
+   * arrive, returns the final result. Catches abort signal internally so
+   * callers see a clean completion.
+   */
+  protected async *streamLoop(opts: StreamLoopOptions): AsyncGenerator<StreamChunk, StreamLoopResult> {
     const step = 0;
     const idleTimeoutMs = opts.llmIdleTimeoutMs ?? DEFAULT_LLM_IDLE_TIMEOUT_MS;
 
@@ -160,9 +174,11 @@ export abstract class BaseAgent {
       this.abortController.signal.addEventListener('abort', forwardAbort);
     }
 
-    // Idle watchdog — re-armed on every observable progress event (text
-    // chunk or step finish). When it fires, the call is aborted and surfaced
-    // as a timeout error instead of hanging forever.
+    // Idle watchdog — re-armed on every observable progress event (output
+    // delta or step finish). When it fires, the call is aborted and surfaced
+    // as a timeout error instead of hanging forever. Reasoning deltas count
+    // as progress: a thinking model can spend minutes before the first text
+    // token, and the provider is anything but hung meanwhile.
     //
     // Paused while any tool is executing: tool execution (including waiting
     // for a permission approval or a user's inquire answer) happens between
@@ -219,7 +235,7 @@ export abstract class BaseAgent {
     }
 
     let startTime: number;
-    /** Time the first text chunk of the CURRENT step arrived (approximate). */
+    /** Time the first output delta of the CURRENT step arrived (approximate). */
     let firstChunkAt: string | undefined;
     /** Time the CURRENT step started (approximate: stream start / previous step end). */
     let stepStartedAt: string | undefined;
@@ -274,10 +290,19 @@ export abstract class BaseAgent {
     }
 
     try {
-      for await (const chunk of stream.textStream) {
-        armWatchdog(); // A chunk is progress — re-arm the watchdog.
-        if (chunk && firstChunkAt === undefined) firstChunkAt = nowISO();
-        yield chunk;
+      for await (const part of stream.fullStream) {
+        // Only the two delta kinds matter here. Tool calls and results, step
+        // boundaries and sources are collected by the SDK itself and read
+        // back below (toolResults / steps) or through onStepFinish.
+        if (part.type === 'reasoning-delta') {
+          armWatchdog(); // Reasoning is progress — re-arm the watchdog.
+          if (firstChunkAt === undefined) firstChunkAt = nowISO();
+          yield { type: 'reasoning', text: part.text };
+        } else if (part.type === 'text-delta') {
+          armWatchdog(); // A chunk is progress — re-arm the watchdog.
+          if (part.text && firstChunkAt === undefined) firstChunkAt = nowISO();
+          yield { type: 'text', text: part.text };
+        }
       }
     } catch (err) {
       // Intentional abort (done/fail tool or external cancel) wins over a
@@ -287,19 +312,24 @@ export abstract class BaseAgent {
       }
       // Watchdog fired — surface a timeout error, never a silent hang.
       if (timedOut) {
-        throw new Error(
-          `LLM call idle timeout: no stream progress (text chunk or step finish) for ${idleTimeoutMs}ms`,
-        );
-      }
-      // Abort is intentional (done/fail tool or external cancel) — return clean result
-      if (this.abortController.signal.aborted) {
-        return { text: '', toolResults: [], usage: undefined };
+        throw new Error(idleTimeoutMessage(idleTimeoutMs));
       }
       throw err;
     } finally {
       finished = true;
       clearWatchdog();
       this.abortController.signal.removeEventListener('abort', forwardAbort);
+    }
+    // The SDK reports an abort as a final part and closes fullStream normally;
+    // the result promises below then reject with a bare AbortError. An abort on
+    // purpose is not an error (the caller records the interrupt itself), and a
+    // watchdog abort must still read as the timeout it is — so settle both here,
+    // before touching the promises. Same precedence as the catch above.
+    if (this.abortController.signal.aborted) {
+      return { text: '', toolResults: [], usage: undefined };
+    }
+    if (timedOut) {
+      throw new Error(idleTimeoutMessage(idleTimeoutMs));
     }
     const duration = Date.now() - startTime;
     let text: Awaited<typeof stream.text>;

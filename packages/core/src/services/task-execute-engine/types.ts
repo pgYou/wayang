@@ -16,10 +16,9 @@ export interface TaskExecuteEngineOptions {
   userHome?: string;
   /**
    * User-config permission section (`allowedDirs` / `autoAllowRoots` /
-   * `sensitiveDirs`, plus the deprecated `deniedDirs` alias and
-   * `sensitiveMode`) the policy consults. Defaults to `ctx.config.permission`;
-   * injectable so a caller can hand the engine the exact policy it should
-   * enforce instead of relying on ambient config.
+   * `sensitiveDirs` and `sensitiveMode`) the policy consults. Defaults to
+   * `ctx.config.permission`; injectable so a caller can hand the engine the
+   * exact policy it should enforce instead of relying on ambient config.
    */
   permission?: PermissionConfig;
   /**
@@ -33,7 +32,7 @@ export interface TaskExecuteEngineOptions {
   onTaskWorkspace?: (workspace: WorkspaceRef) => void;
 }
 
-/** Resolution of a pending ask_controller call, settled via the registry. */
+/** Resolution of a pending ask_question call, settled via the registry. */
 export type WorkerInquiryResolution =
   | { kind: 'answer'; answer: string }
   | { kind: 'timeout' }

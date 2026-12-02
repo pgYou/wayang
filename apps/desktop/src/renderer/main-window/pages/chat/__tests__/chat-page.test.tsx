@@ -1,0 +1,246 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
+import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
+import { EEntryType, type UserEntry } from '@wayang-ai/protocol/types/conversation';
+import { wayangStore } from '@/renderer/shared/lib/store';
+import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import { ChatPage } from '../chat-page';
+
+/**
+ * worker 面板在 chat 页上的接线。整页左右两块：左块 = header + 对话区（对话列表 → 卡片面板，
+ * 顺序固定），右块 = worker 侧边页，通到窗口顶（header 不延伸过去）。
+ * header 的指示器恒展示，交互也一直在（没有 worker 时 hover 出空面板、点击固定空面板）；
+ * 图钉内嵌在指示器右侧，只在悬浮面板出来时可见，平时隐形占位——宽度不变。
+ */
+
+const START = new Date(2026, 10, 30, 8, 10).getTime();
+
+const WORKERS: ActiveWorkerInfo[] = [
+  { workerId: 'w1', taskId: 't1', startedAt: START, workerType: 'puppet', taskTitle: '重试归档慢查询日志', emoji: '🧸', status: 'running' },
+  { workerId: 'w2', taskId: 't2', startedAt: START, workerType: 'claude-code', taskTitle: '给冷数据补建索引', emoji: '🤖', status: 'running' },
+];
+
+const TASKS: TaskDetail[] = WORKERS.map((w) => ({
+  id: w.taskId,
+  title: w.taskTitle,
+  description: '',
+  priority: 'normal',
+  status: 'running',
+  createdAt: START,
+  startedAt: START,
+  workerSessionId: w.workerId,
+  workerType: w.workerType,
+}));
+
+describe('ChatPage — worker panel', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeAll(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    // The preload bridge, as far as the chat page touches it while idle.
+    const idle = async () => undefined;
+    (window as unknown as { wayang: unknown }).wayang = {
+      onWindowState: () => () => {},
+      abort: idle,
+      answerInquiry: idle,
+      cancelTask: idle,
+      readWorkerConversation: async () => ({ entries: [], total: 0, head: null, found: false }),
+      listSessions: async () => [],
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(<ChatPage />);
+    });
+  });
+
+  afterAll(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  beforeEach(() => {
+    act(() => {
+      wayangStore.applyState({ target: 'engine', path: 'activeWorkers', data: [] });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.running', data: [] });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.pending', data: [] });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.history', data: [] });
+    });
+  });
+
+  const fire = (testId: string, type: 'mouseover' | 'mouseout' | 'click'): void => {
+    act(() => {
+      const related = type === 'click' ? undefined : document.body;
+      byTestId(testId, container).dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget: related }));
+    });
+  };
+  const setWorkers = (): void => {
+    act(() => {
+      wayangStore.applyState({ target: 'engine', path: 'activeWorkers', data: WORKERS });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.running', data: TASKS });
+    });
+  };
+  /** The page (and its panel state) lives for the whole file: bring the panel back to hidden. */
+  const ensureHidden = (): void => {
+    if (byTestId('worker-indicator', container).getAttribute('aria-pressed') === 'true') fire('worker-indicator', 'click');
+  };
+
+  it('the indicator is always there — with no workers it reads zero', () => {
+    ensureHidden();
+    expect(byTestId('worker-indicator', container).textContent).toBe('0 Worker 运行中');
+    expect(queryByTestId('worker-panel-floating', container)).toBeNull();
+  });
+
+  it('with no workers the interactions stay: hover floats an empty panel, a click pins it', async () => {
+    ensureHidden();
+    fire('worker-indicator', 'mouseover');
+    expect(byTestId('worker-panel-floating-empty', container).textContent).toBe('没有运行中的 worker');
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('open');
+    expect(byTestId('worker-panel-pinned-empty', container).textContent).toBe('没有运行中的 worker');
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('closed');
+    // Let the floating sheet's fade-out finish so later tests start clean.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+  });
+
+  it('the icon slot sits inside the indicator: a pin while the panel floats, a collapse arrow once pinned, hidden otherwise — its space is always kept', async () => {
+    ensureHidden();
+    setWorkers();
+    const slot = (): HTMLElement => byTestId('worker-indicator-slot', container);
+    const indicator = byTestId('worker-indicator', container);
+    expect(indicator.contains(slot())).toBe(true);
+    expect(slot().dataset.visible).toBe('false');
+    expect(slot().classList.contains('invisible')).toBe(true);
+    expect(slot().dataset.icon).toBe('pin');
+
+    fire('worker-indicator', 'mouseover');
+    expect(slot().dataset.visible).toBe('true');
+    expect(slot().dataset.icon).toBe('pin');
+    expect(slot().tagName.toLowerCase()).toBe('svg');
+    expect(slot().classList.contains('invisible')).toBe(false);
+
+    // Pinned: the slot shows "collapse to the top" and stays visible — it is how you close the panel.
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('open');
+    expect(slot().dataset.visible).toBe('true');
+    expect(slot().dataset.icon).toBe('collapse');
+    expect(slot().classList.contains('invisible')).toBe(false);
+    expect(indicator.getAttribute('title')).toBe('收起 worker 面板');
+
+    fire('worker-indicator', 'click');
+    expect(slot().dataset.visible).toBe('false');
+    // Let the floating sheet's fade-out finish so later tests start clean.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+  });
+
+  it('the conversation column and the composer take their side insets from one place on the column', () => {
+    // The insets live as CSS variables on the chat column (chat-page.scss); both the reading column
+    // and the composer container read them, so pinning the panel narrows the two together.
+    ensureHidden();
+    // The reading column only exists once there is something to read.
+    const user: UserEntry = {
+      type: EEntryType.User,
+      uuid: 'u-1',
+      parentUuid: null,
+      sessionId: 's-1',
+      timestamp: '2026-11-30T08:00:00.000Z',
+      message: { role: 'user', content: '帮我把日志库清理一下' },
+    };
+    act(() => {
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [user] });
+    });
+    const column = container.querySelector('.wayang-chat-column') as HTMLElement;
+    expect(column).not.toBeNull();
+    const reading = column.querySelector('.max-w-250') as HTMLElement;
+    expect(reading.className).toContain('pl-(--chat-inset-left)');
+    expect(reading.className).toContain('pr-(--chat-inset-right)');
+    expect(reading.className).not.toMatch(/\bp[xy]-\d/);
+    const composer = column.querySelector('.wayang-composer-float')?.parentElement as HTMLElement;
+    expect(composer.className).toContain('pl-(--chat-card-inset-left)');
+    expect(composer.className).toContain('pr-(--chat-card-inset-right)');
+    expect(composer.className).not.toMatch(/\bp[xy]-\d/);
+    // The switch is the column's data-panel attribute — the only place the pinned state is expressed.
+    setWorkers();
+    expect(column.dataset.panel).toBeUndefined();
+    fire('worker-indicator', 'click');
+    expect(column.dataset.panel).toBe('pinned');
+    fire('worker-indicator', 'click');
+  });
+
+  it('hover floats the panel over the conversation; leaving hides it again', async () => {
+    ensureHidden();
+    setWorkers();
+    vi.useFakeTimers();
+    try {
+      fire('worker-indicator', 'mouseover');
+      expect(queryByTestId('worker-panel-floating', container)).not.toBeNull();
+      expect(byTestId('worker-card-w1', container).textContent).toContain('重试归档慢查询日志');
+      fire('worker-indicator', 'mouseout');
+      // Hide (180ms) → fade out → unmount (+180ms): three timers in a chain, and React only
+      // commits the next link between steps — so advance in two goes.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(byTestId('worker-panel-floating', container).classList.contains('wayang-worker-floating--closing')).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(queryByTestId('worker-panel-floating', container)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a click on the indicator pins the panel — also from the floating sheet — and a second click closes it', () => {
+    ensureHidden();
+    setWorkers();
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('open');
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('closed');
+  });
+
+  it('clicking a card opens that worker in the side page; closing its tab closes the side page', async () => {
+    ensureHidden();
+    setWorkers();
+    fire('worker-indicator', 'click');
+    fire('worker-card-w2', 'click');
+    expect(byTestId('worker-side', container).dataset.open).toBe('open');
+    expect(byTestId('worker-tab-w2', container).dataset.active).toBe('true');
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__close')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(queryByTestId('worker-tab-w2', container)).toBeNull();
+    expect(byTestId('worker-side', container).dataset.open).toBe('closed');
+    fire('worker-indicator', 'click');
+  });
+
+  it('a pinned panel with no workers left says so and can still be closed', () => {
+    ensureHidden();
+    setWorkers();
+    fire('worker-indicator', 'click');
+    act(() => {
+      wayangStore.applyState({ target: 'engine', path: 'activeWorkers', data: [] });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.running', data: [] });
+    });
+    expect(byTestId('worker-indicator', container).textContent).toBe('0 Worker 运行中');
+    expect(byTestId('worker-panel-pinned-empty', container)).not.toBeNull();
+    fire('worker-indicator', 'click');
+    expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('closed');
+  });
+});

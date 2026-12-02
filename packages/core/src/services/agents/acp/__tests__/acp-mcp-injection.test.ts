@@ -251,10 +251,10 @@ describe('AcpWorkerRun: MCP injection', () => {
     await sleep(600);
     expect(onProgress).toHaveBeenCalledTimes(1);
 
-    const unavailable = await worker.transportOpts!.invoker.invoke('ask_controller', { question: 'blocked?', context: 'tried x' });
+    const unavailable = await worker.transportOpts!.invoker.invoke('ask_question', { question: 'blocked?', context: 'tried x' });
     expect(unavailable.text).toContain('[UNAVAILABLE]');
     worker.setInquirySupport(async () => '[Controller] go ahead');
-    const answer = await worker.transportOpts!.invoker.invoke('ask_controller', { question: 'blocked?', context: 'tried x' });
+    const answer = await worker.transportOpts!.invoker.invoke('ask_question', { question: 'blocked?', context: 'tried x' });
     expect(answer.text).toBe('[Controller] go ahead');
     const inquiry = worker.getConversation().filter((e: any) => e.subtype === 'inquiry');
     expect(inquiry).toHaveLength(1);

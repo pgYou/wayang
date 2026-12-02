@@ -1,5 +1,7 @@
 // --- Worker ---
 
+import type { ConversationEntry } from './conversation';
+
 export interface WorkerResult {
   status: 'completed' | 'failed';
   summary?: string;
@@ -39,4 +41,25 @@ export interface WorkerLiveStatus {
   resultReceived: boolean | null;
   /** The message stream of this run has closed (run loop exited). */
   streamEnded: boolean | null;
+}
+
+/**
+ * One page of a worker's conversation, read through the `worker_conversation`
+ * RPC: live in-memory while the engine tracks the worker, its on-disk
+ * transcript afterwards. Clients poll with `offset` = the number of entries
+ * they already hold, so a poll usually returns nothing.
+ */
+export interface WorkerConversationPage {
+  /** Entries from `offset` on (empty when nothing new). */
+  entries: ConversationEntry[];
+  /** Total entry count at the time of reading — the next `offset`. */
+  total: number;
+  /**
+   * uuid of the first entry. A different value than the page before means the
+   * transcript was compacted or replaced underneath the client, which must
+   * then refetch from 0 instead of appending.
+   */
+  head: string | null;
+  /** False when neither a tracked worker nor a transcript file exists for the id. */
+  found: boolean;
 }

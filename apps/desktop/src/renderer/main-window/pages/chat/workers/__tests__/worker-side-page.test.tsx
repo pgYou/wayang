@@ -1,0 +1,252 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
+import type { ActiveWorkerInfo, ConversationEntry, TaskDetail, WorkerConversationPage } from '@wayang-ai/protocol';
+import { EEntryType, type AssistantEntry, type UserEntry } from '@wayang-ai/protocol/types/conversation';
+import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import { WorkerSidePage } from '../worker-side-page';
+import type { WorkerPanelController } from '../use-worker-panel';
+
+const { readWorkerConversation, cancelTask } = vi.hoisted(() => ({ readWorkerConversation: vi.fn(), cancelTask: vi.fn() }));
+
+vi.mock('@/renderer/shared/lib/wayang-api', () => ({
+  wayang: { readWorkerConversation, cancelTask },
+}));
+
+/**
+ * worker 侧边页：tab 条 → 任务详情卡（默认收起）→ 会话列表 → 底部状态条（运行中可取消 /
+ * 结束后横幅）。tab 按 workerId 记，任务按 worker 回查（失败、取消的也要找得到）。
+ */
+
+const START = new Date(2026, 10, 30, 8, 10).getTime();
+
+const ACTIVE: ActiveWorkerInfo[] = [
+  { workerId: 'w1', taskId: 't1', startedAt: START, workerType: 'puppet', taskTitle: '重试归档慢查询日志', emoji: '🧸', status: 'running' },
+];
+
+const task = (id: string, patch: Partial<TaskDetail>): TaskDetail => ({
+  id,
+  title: id,
+  description: '',
+  priority: 'normal',
+  status: 'completed',
+  createdAt: START,
+  ...patch,
+});
+
+const TASKS: TaskDetail[] = [
+  task('t1', { title: '重试归档慢查询日志', status: 'running', startedAt: START, workerSessionId: 'w1', workerType: 'puppet' }),
+  task('t2', { title: '迁移订单库', workerSessionId: 'w2', workerType: 'claude-code', startedAt: START, completedAt: START + 60_000, result: '行数一致' }),
+  task('t3', { title: '归档慢查询日志', status: 'failed', workerSessionId: 'w3', workerType: 'puppet', startedAt: START, completedAt: START + 1000, error: 'EACCES' }),
+  task('t4', { title: '清理索引', status: 'cancelled', workerSessionId: 'w4', workerType: 'puppet', startedAt: START, completedAt: START + 1000 }),
+];
+
+const userEntry: ConversationEntry = {
+  type: EEntryType.User,
+  uuid: 'u1',
+  parentUuid: null,
+  sessionId: 's',
+  timestamp: '2026-11-30T08:10:00.000Z',
+  message: { role: 'user', content: '迁移订单库的任务说明' },
+} as UserEntry;
+
+const stepEntry: ConversationEntry = {
+  type: EEntryType.Assistant,
+  uuid: 'a1',
+  parentUuid: null,
+  sessionId: 's',
+  timestamp: '2026-11-30T08:10:05.000Z',
+  message: { role: 'assistant', content: '先看源库大小。' },
+} as AssistantEntry;
+
+const page = (entries: ConversationEntry[], found = true): WorkerConversationPage => ({ entries, total: entries.length, head: entries[0]?.uuid ?? null, found });
+
+function makeController(overrides: Partial<WorkerPanelController> = {}): WorkerPanelController {
+  return {
+    mode: 'hidden',
+    floatingMounted: false,
+    floatingClosing: false,
+    side: { tabs: ['w1', 'w2', 'w9'], activeTab: 'w1' },
+    sideOpen: true,
+    sideMounted: true,
+    sideWidth: 400,
+    resizing: false,
+    indicatorProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn(), onClick: vi.fn() },
+    floatingProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn() },
+    pin: vi.fn(),
+    close: vi.fn(),
+    openWorker: vi.fn(),
+    selectTab: vi.fn(),
+    closeTab: vi.fn(),
+    setSideWidth: vi.fn(),
+    setResizing: vi.fn(),
+    reset: vi.fn(),
+    ...overrides,
+  } as WorkerPanelController;
+}
+
+describe('WorkerSidePage', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    readWorkerConversation.mockReset().mockResolvedValue(page([userEntry, stepEntry]));
+    cancelTask.mockReset().mockResolvedValue(undefined);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const render = (controller = makeController(), tasks: TaskDetail[] = TASKS): void => {
+    act(() => {
+      root.render(<WorkerSidePage panel={controller} workers={ACTIVE} tasks={tasks} />);
+    });
+  };
+  const rootRender = (side: WorkerPanelController['side'], tasks: TaskDetail[] = TASKS): void => {
+    render(makeController({ side }), tasks);
+  };
+  const flush = async (): Promise<void> => {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  const click = (el: Element): void => {
+    act(() => {
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', () => {
+    render();
+    const tabs = Array.from(container.querySelectorAll<HTMLElement>('.wayang-worker-tab'));
+    expect(tabs.map((t) => t.dataset.testid)).toEqual(['worker-tab-w1', 'worker-tab-w2']);
+    expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
+    expect(byTestId('worker-tab-w2', container).dataset.active).toBe('false');
+    // A finished worker keeps its title and gets an emoji back from its type.
+    expect(byTestId('worker-tab-w2', container).textContent).toContain('迁移订单库');
+    expect(byTestId('worker-tab-w2', container).textContent).toContain('🤖');
+    // Each tab is one select button plus one close button — never a button inside a button.
+    expect(byTestId('worker-tab-w1', container).querySelectorAll('button')).toHaveLength(2);
+    expect(byTestId('worker-tab-w1', container).querySelector('[role="tab"]')).not.toBeNull();
+  });
+
+  it('clicking a tab selects it; its × closes it without selecting', async () => {
+    const controller = makeController();
+    render(controller);
+    await flush();
+    click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__select') as Element);
+    expect(controller.selectTab).toHaveBeenCalledWith('w2');
+    click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__close') as Element);
+    expect(controller.closeTab).toHaveBeenCalledWith('w2');
+    expect(controller.selectTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('the task detail card starts collapsed and expands on click', async () => {
+    render();
+    await flush();
+    const toggle = byTestId('task-detail-toggle', container);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(queryByTestId('task-detail-body', container)).toBeNull();
+    expect(toggle.textContent).toContain('任务详情· 运行中');
+    click(toggle);
+    expect(byTestId('task-detail-toggle', container).getAttribute('aria-expanded')).toBe('true');
+    expect(byTestId('task-detail-body', container).textContent).toContain('重试归档慢查询日志');
+  });
+
+  it('a running worker: the conversation is read for it and the status bar offers to cancel its task', async () => {
+    render();
+    await flush();
+    expect(readWorkerConversation).toHaveBeenCalledWith({ workerId: 'w1', offset: 0, taskId: 't1' });
+    expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
+    expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
+    const status = byTestId('worker-status', container);
+    expect(status.textContent).toMatch(/^运行中 · 已运行 /);
+    // The activity dots sit at the tail of the list while the worker runs.
+    expect(queryByTestId('worker-busy-indicator', container)).not.toBeNull();
+    click(byTestId('worker-cancel', container));
+    expect(cancelTask).toHaveBeenCalledWith('t1');
+    expect(queryByTestId('worker-finished-banner', container)).toBeNull();
+  });
+
+  it('a finished worker keeps its tab and shows the banner for how it ended', async () => {
+    render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: 'w2' } }));
+    await flush();
+    // The transcript of a worker that is gone is looked up through its task.
+    expect(readWorkerConversation).toHaveBeenCalledWith({ workerId: 'w2', offset: 0, taskId: 't2' });
+    expect(byTestId('worker-finished-banner', container).textContent).toBe('任务完成，worker 已停止运行');
+    expect(byTestId('worker-finished-banner', container).dataset.tone).toBe('done');
+    expect(queryByTestId('worker-status', container)).toBeNull();
+    expect(queryByTestId('worker-busy-indicator', container)).toBeNull();
+
+    for (const [workerId, tone, text] of [
+      ['w3', 'failed', '任务失败，worker 已停止运行'],
+      ['w4', 'cancelled', '任务已取消，worker 已停止运行'],
+    ] as const) {
+      render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: workerId } }));
+      await flush();
+      expect(byTestId('worker-finished-banner', container).dataset.tone).toBe(tone);
+      expect(byTestId('worker-finished-banner', container).textContent).toBe(text);
+    }
+  });
+
+  it('says so when the server has no transcript for the worker', async () => {
+    readWorkerConversation.mockResolvedValue(page([], false));
+    render();
+    await flush();
+    expect(byTestId('worker-conversation-missing', container).textContent).toBe('没有这个 worker 的会话记录');
+  });
+
+  it('a tab whose task cannot be found still shows the conversation and says the task is missing', async () => {
+    rootRender({ tabs: ['w1'], activeTab: 'w1' }, []);
+    await flush();
+    expect(byTestId('worker-task-missing', container).textContent).toBe('找不到这个 worker 对应的任务');
+    expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
+  });
+
+  it('while the side page is not mounted the column stays empty — no hidden tab strip left in the DOM', () => {
+    // A collapsed side page must leave nothing behind: its tab strip is a window-drag region, and
+    // Electron sizes drag regions from the element's own box regardless of ancestor clipping —
+    // a hidden one would sit on top of the header's buttons and swallow their clicks.
+    render(makeController({ side: { tabs: ['w1'], activeTab: 'w1' }, sideOpen: false, sideMounted: false }));
+    expect(container.querySelector('.wayang-worker-side')).toBeNull();
+    expect(byTestId('worker-side', container).dataset.open).toBe('closed');
+  });
+
+  it('a drag that is still running when the page unmounts releases its listeners and the body class', async () => {
+    const controller = makeController();
+    render(controller);
+    await flush();
+    act(() => {
+      byTestId('worker-side-resizer', container).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 400 }));
+    });
+    expect(controller.setResizing).toHaveBeenLastCalledWith(true);
+    expect(document.body.classList.contains('wayang-resizing')).toBe(true);
+
+    // Unmount mid-drag: the window listeners must go (a late pointerup would touch a dead page)
+    // and the resizing cursor class must not outlive the page.
+    act(() => {
+      root.unmount();
+    });
+    expect(document.body.classList.contains('wayang-resizing')).toBe(false);
+    expect(controller.setResizing).toHaveBeenLastCalledWith(false);
+    root = createRoot(container);
+  });
+
+  it('lays out top to bottom: tabs, detail, conversation, then the status bar', async () => {
+    render();
+    await flush();
+    const side = container.querySelector('.wayang-worker-side') as HTMLElement;
+    const order = Array.from(side.children).map((el) => el.getAttribute('data-testid') ?? el.className.split(' ')[0]);
+    expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'wayang-worker-side__detail', 'relative', 'worker-status']);
+  });
+});

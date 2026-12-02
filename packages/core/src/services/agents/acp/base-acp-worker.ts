@@ -229,7 +229,7 @@ export abstract class BaseAcpWorker {
 
   // --- Progress (update_progress is primary; the idle tracker is the net) ---
   protected _onProgress: ((msg: string) => void) | null = null;
-  /** Engine-backed inquiry channel, exposed to the agent as ask_controller. */
+  /** Engine-backed inquiry channel, exposed to the agent as ask_question. */
   protected _askController: ((question: string, context?: string) => Promise<string>) | null = null;
 
   // --- ACP runtime (per run) ---
@@ -414,7 +414,7 @@ export abstract class BaseAcpWorker {
   }
 
   /**
-   * Wire the engine-backed ask_controller implementation. The per-run Wayang
+   * Wire the engine-backed ask_question implementation. The per-run Wayang
    * MCP bridge serves it over a Unix socket (member presence is what the
    * engine's `wireWorker` probe detects, as with ClaudeCodeWorker).
    */

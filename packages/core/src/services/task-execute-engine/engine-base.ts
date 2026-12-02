@@ -66,7 +66,7 @@ export class TaskEngineBase implements Subscribable {
   protected workerTaskMap = new Map<string, string>();
   /** Permission middleware resolvers keyed by workerId. */
   protected permissionResolvers = new Map<string, PermissionMiddlewareResult>();
-  /** ask_controller blocking-request registries keyed by workerId. */
+  /** ask_question blocking-request registries keyed by workerId. */
   protected inquiryRegistries = new Map<string, BlockingRequestMap<WorkerInquiryResolution>>();
   /**
    * Inquiry ids aborted by worker shutdown/cancel. Lets a late respond_inquiry

@@ -190,6 +190,70 @@ describe('conversationToSdkMessages', () => {
     expect((msgs[1] as any).content).toContain('[USER INTERRUPT]');
   });
 
+  it('should replay an interrupted entry that only got to think as a placeholder, without its reasoning', () => {
+    const ts = new Date().toISOString();
+    const entries = [
+      {
+        type: EEntryType.User,
+        uuid: 'u-abort-3',
+        parentUuid: null,
+        sessionId: 's1',
+        timestamp: ts,
+        message: { role: 'user', content: 'question' },
+      },
+      // Stopped while thinking: the text never started and the reasoning is
+      // half-finished. Kept on the record, but not something to feed back.
+      {
+        type: EEntryType.Assistant,
+        uuid: 'a-abort-3',
+        parentUuid: null,
+        sessionId: 's1',
+        timestamp: ts,
+        message: { role: 'assistant', content: '', reasoning: 'let me consider the' },
+        interrupted: true,
+      },
+      {
+        type: EEntryType.System,
+        uuid: 's-abort-3',
+        parentUuid: null,
+        sessionId: 's1',
+        timestamp: ts,
+        subtype: 'interrupted',
+        content: 'Response interrupted by user.',
+      },
+    ];
+
+    const msgs = conversationToSdkMessages(entries as any);
+    expect(msgs).toHaveLength(3);
+    const assistant = msgs[1] as any;
+    // Thinking endpoints need reasoning_content on every assistant message: the
+    // blank placeholder stands in, never the partial thought.
+    expect(assistant.content[0]).toEqual({ type: 'reasoning', text: ' ' });
+    expect(assistant.content[1].type).toBe('text');
+    expect(assistant.content[1].text).toContain('[GENERATION INTERRUPTED]');
+    expect(JSON.stringify(assistant)).not.toContain('let me consider');
+    expect((msgs[2] as any).content).toContain('[USER INTERRUPT]');
+  });
+
+  it('should replay an interrupted entry with text as that text only — its reasoning stays out', () => {
+    const ts = new Date().toISOString();
+    const entries = [{
+      type: EEntryType.Assistant,
+      uuid: 'a-abort-4',
+      parentUuid: null,
+      sessionId: 's1',
+      timestamp: ts,
+      message: { role: 'assistant', content: 'partial answer so fa', reasoning: 'half a thought' },
+      interrupted: true,
+    }];
+
+    const msgs = conversationToSdkMessages(entries as any);
+    expect(msgs).toEqual([{
+      role: 'assistant',
+      content: [{ type: 'reasoning', text: ' ' }, { type: 'text', text: 'partial answer so fa' }],
+    }]);
+  });
+
   it('should still skip error system entries (only interrupted ones replay)', () => {
     const entries = [{
       type: EEntryType.System,

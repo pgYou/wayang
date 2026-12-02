@@ -88,6 +88,8 @@ export const METHOD = {
   CONVERSATION_LIST_TURNS: 'conversation_list_turns',
   /** Read-only: one turn of the controller conversation by turnId. */
   CONVERSATION_GET_TURN: 'conversation_get_turn',
+  /** Read-only: a worker's conversation (live while tracked, else its on-disk transcript), paged by entry offset. */
+  WORKER_CONVERSATION: 'worker_conversation',
   // --- Runtime config hot-update (monorepo-design 4.1 运行时热更) ---
   /** updateProvider(name, patch) — declared-value only, effective next turn/spawn. */
   UPDATE_PROVIDER: 'update_provider',
