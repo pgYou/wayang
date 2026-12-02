@@ -2,7 +2,7 @@
 
 本文件记最近两个版本线（1.0.0、0.9.x / 0.8.x）；更早的版本（0.2.0 – 0.7.2）见归档 [docs/changelog/CHANGELOG-0.2-0.7.md](docs/changelog/CHANGELOG-0.2-0.7.md)。
 
-## v1.0.0 (未发布)
+## v1.0.0 (2026-12-02)
 
 1.0.0 是一次结构性版本：代码拆成 monorepo，发布物迁到新包名 `@wayang-ai/cli`，配置收敛为一种规范写法；桌面端从无到有。CLI 的使用方式不变——命令仍是 `wayang` / `waya`。
 
