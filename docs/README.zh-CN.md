@@ -6,7 +6,7 @@
 
 用自然语言指挥多个 AI Agent — 自动规划、调度、并行执行。
 
-[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![desktop](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Apple%20Silicon-2ea44f)](https://github.com/pgYou/wayang/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](../LICENSE)
+[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![GitHub Release](https://img.shields.io/github/v/release/pgYou/wayang)](https://github.com/pgYou/wayang/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](../LICENSE)
 
 [English](../README.md) · [更新日志](../CHANGELOG.md) · [配置指南](guides/configuration.md)
 

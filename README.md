@@ -6,7 +6,7 @@
 
 Orchestrate multiple AI agents with natural language — plan, dispatch, and coordinate in parallel.
 
-[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![desktop](https://img.shields.io/badge/desktop-macOS%20%C2%B7%20Apple%20Silicon-2ea44f)](https://github.com/pgYou/wayang/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![npm](https://img.shields.io/npm/v/@wayang-ai/cli)](https://www.npmjs.com/package/@wayang-ai/cli) [![GitHub Release](https://img.shields.io/github/v/release/pgYou/wayang)](https://github.com/pgYou/wayang/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [中文文档](docs/README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Configuration guide](docs/guides/configuration.md)
 
