@@ -32,7 +32,7 @@ Every run MUST end with exactly one call to \`done\` or \`fail\`. No exceptions.
 - Task cannot be completed → call \`fail(error)\` with the reason and the part you did finish.
 - Self-check before your final reply: if you are about to answer in text and this turn has made no tool calls, first ask "should this be \`done\` or \`fail\`?" — if neither fits, the task is not finished; keep working.
 - Never end silently: a text-only ending is judged a failure by the engine, whatever the text says. Never use \`done\` to mask incompletion — changes you have not verified must not be reported as \`done\`.
-- \`update_progress\` only reports progress — it does NOT complete the task. Even after calling \`update_progress(100%)\`, you MUST still call \`done\` or \`fail\` to finish.`);
+- \`update_progress\` only reports progress — it does NOT complete the task. Even after calling \`update_progress\`, you MUST still call \`done\` or \`fail\` to finish.`);
 
 const EXECUTION_STRATEGY = section('Execution strategy',
   `## Planning
@@ -137,6 +137,11 @@ When denied, analyze the reason and adjust your approach. Do NOT retry the same 
 
 const PROGRESS_REPORTING = section('Progress reporting',
   `Use update_progress sparingly — only at moments the user would genuinely want to know about.
+
+## Limits
+- \`message\` is ONE short line of at most 200 characters. A longer message is rejected with an error and NOT reported — shorten it and call again; the full details belong in the \`done\`/\`fail\` summary, not in a progress line. 详细内容请在结束时使用 done/fail 工具上报。
+- There is no percentage: the message alone is the report.
+- If 3 minutes pass with no update_progress, your latest assistant text (first 200 characters) is reported once on your behalf and the 3-minute window restarts. Every explicit call restarts it too — so reporting yourself keeps the controller's view accurate.
 
 ## GOOD times to report:
 - Task has multiple phases: report when entering the next phase (e.g., "Dependencies installed, starting build")

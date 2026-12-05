@@ -132,10 +132,10 @@ export function AskRecordItem({ tool }: { tool: PairedTool }) {
           <CheckCircle2Icon className="size-3 shrink-0 text-success" />
         )}
         <span className="shrink-0 font-medium text-foreground">向用户提问</span>
-        <span data-testid="ask-record-status" className="truncate">
+        <span data-testid="ask-record-status" className="min-w-0 truncate">
           {waiting ? '等待回答…' : `${answered} 题已回答${skipped > 0 ? `，${skipped} 题跳过` : ''}`}
         </span>
-        {hasDetail && <LineChevron open={open} className="ml-auto" />}
+        {hasDetail && <LineChevron open={open} />}
       </button>
       <Collapse open={open}>
         <LineCard>

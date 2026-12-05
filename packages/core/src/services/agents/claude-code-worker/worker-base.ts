@@ -25,6 +25,7 @@ import { DEFAULT_APPROVAL_MEMORY } from '../../../infra/permission/permission-co
 import type { SkillRegistry } from '../../skills/registry';
 import type { SignalTurnLineage } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../../config/model-resolution';
+import type { ProgressFallbackTracker } from '../progress-fallback';
 
 export class ClaudeWorkerBase {
   readonly id: string;
@@ -34,9 +35,24 @@ export class ClaudeWorkerBase {
   readonly workspaceDir: string;
   protected readonly logger: Logger;
   protected readonly abortController = new AbortController();
+  /**
+   * Result of record: the LAST turn's result (a multi-turn run overwrites it
+   * turn by turn), returned by run() and reported by getLiveStatus. It stays
+   * set across a turn boundary, so it cannot tell whether the CURRENT turn is
+   * still undecided — that is what the two turn counters below are for.
+   */
   protected _terminalResult: WorkerResult | null = null;
   /** True once the SDK message stream of the current run has closed (issue #16). */
   protected _streamEnded = false;
+  /**
+   * Turns handed to the CLI this run: the task prompt plus every controller
+   * message the prompt iterator delivered. The CLI answers each with one result
+   * (`_resultsReceived`), so `_turnsOpened > _resultsReceived` means a turn is
+   * in flight — the progress gate of worker-stream.ts (progressGuardsOpen).
+   */
+  protected _turnsOpened = 0;
+  /** SDK result messages processed this run — one per turn the CLI answered. */
+  protected _resultsReceived = 0;
 
   // --- Controller messaging via streamInput ---
   protected _messageQueue: string[] = [];
@@ -132,8 +148,15 @@ export class ClaudeWorkerBase {
   /** Turn lineage stamped on entries written by the run in flight. */
   protected _currentTurnEnv: TurnEnvelope | null = null;
 
-  protected _progressTimer: ReturnType<typeof setTimeout> | null = null;
-  protected _pendingProgress: string | null = null;
+  /**
+   * Idle progress fallback of the run in flight (progress-fallback.ts): every
+   * sealed assistant text is its candidate; 3 minutes without an explicit
+   * update_progress (MCP tool) or a fallback reports the latest one once. A
+   * result / abort / stream end cancels the pending fire. Null outside a run.
+   */
+  protected _progressFallback: ProgressFallbackTracker<number> | null = null;
+  /** Reply counter — the position of each sealed assistant text in the run. */
+  protected _replySeq = 0;
 
   protected readonly ctx: SystemContext;
   protected readonly skills: SkillRegistry;

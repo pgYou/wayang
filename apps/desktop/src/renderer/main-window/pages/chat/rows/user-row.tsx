@@ -17,19 +17,21 @@ export interface UserRowProps {
 
 /**
  * 两种形态的折叠参数。收起高度与 line-clamp 的截断高度对齐：正文 text-sm（14px）×
- * leading-relaxed（1.625）≈ 22.75px 一行，加上下 py-2（16px）——11 行 266 收成 260，
- * 2 行 61.5 取 62。
+ * leading-relaxed（1.625）≈ 22.75px 一行，加上下 py-2（16px）——用户气泡收成 4 行：
+ * 4 行 91 + 留白 16 = 107；prompt 2 行 61.5 取 62。
+ * collapsedPx 远低于 thresholdPx：够不着阈值的消息不折叠，也就不能限高（见下方 layout effect）。
  */
 const FOLD = {
   // actions：操作条的排布。气泡在右时「显示更多」贴气泡左缘、时间在右；气泡在左时镜像过来。
-  user: { collapsedPx: 260, thresholdPx: FOLD_THRESHOLD_PX, clamp: 'line-clamp-11', row: 'justify-end', column: 'items-end', bubble: 'bg-sky-soft', actions: 'flex-row' },
+  user: { collapsedPx: 107, thresholdPx: FOLD_THRESHOLD_PX, clamp: 'line-clamp-4', row: 'justify-end', column: 'items-end', bubble: 'bg-sky-soft', actions: 'flex-row' },
   prompt: { collapsedPx: 62, thresholdPx: 63, clamp: 'line-clamp-2', row: 'justify-start', column: 'items-start', bubble: 'bg-grey-2', actions: 'flex-row-reverse' },
 } as const;
 
 /**
  * 用户消息行——右侧灰蓝气泡（sky 系特殊位：用户在场感）。
- * 长消息折叠（>300px 默认收起）：`max-height 260px ↔ 测量高度` 高度缓动，
- * 省略号 line-clamp 延迟到收起动画结束后再上，避免内容瞬跳。
+ * 长消息折叠（>300px 默认收起成 4 行）：`max-height 107px ↔ 测量高度` 高度缓动，
+ * 省略号 line-clamp 延迟到收起动画结束后再上，避免内容瞬跳。够不着阈值的消息不折叠，
+ * 也不限高——限高只会把它的末尾截掉，却没有「显示更多」可以点。
  * 气泡下操作条：一侧常驻「显示更多/收起」文本胶囊（对齐气泡内缘，小号灰字，
  * hover 恢复前景色 + 胶囊底），另一侧 hover 显示时间与复制。气泡在右时前者在左、后者在右；
  * 气泡在左（prompt）时镜像：时间与复制在左，「显示更多」在右。
@@ -48,22 +50,25 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
   // 任务说明是「标题 / 空行 / 正文」：折叠时空行会白占一行、省略号孤零零落在那一行，
   // 所以收起时把多出来的空行并掉；展开后是原文。
   const text = variant === 'prompt' && !expanded ? item.content.replace(/\n{2,}/g, '\n') : item.content;
-  // 折叠动画走 max-height 精确值（收起高度 ↔ 测量高度）：两端都是具体像素，
-  // 标准可插值、速度均匀（grid-rows 的 px↔fr 在 Chromium 不插值，已试错弃用）。
-  // 首帧 paint 前完成测量 + 上限设置（同批 layout effect），无闪帧；clamp 前
-  // 提下 scrollHeight 是截断值，所以测量发生在加 clamp 之前。
-  useLayoutEffect(() => {
-    const el = contentRef.current;
-    if (!el) return;
-    if (height === null) setHeight(el.scrollHeight);
-    el.style.maxHeight = expanded && height !== null ? `${height}px` : `${fold.collapsedPx}px`;
-  }, [text, expanded, height, fold.collapsedPx]);
-
-  useEffect(() => () => window.clearTimeout(clampTimer.current), []);
 
   const expandable = height !== null && height > fold.thresholdPx;
   const folded = expandable && !expanded;
   const clamped = folded && clampOn;
+
+  // 折叠动画走 max-height 精确值（收起高度 ↔ 测量高度）：两端都是具体像素，
+  // 标准可插值、速度均匀（grid-rows 的 px↔fr 在 Chromium 不插值，已试错弃用）。
+  // 首帧 paint 前完成测量 + 上限设置（同批 layout effect），无闪帧；clamp 前
+  // 提下 scrollHeight 是截断值，所以测量发生在加 clamp 之前。
+  // 限高只给折叠着的消息（未测量前先按收起高度，同一帧内按测量结果校正）：够不着阈值的
+  // 短消息不限高——collapsedPx 比它矮时，限高会把末尾截掉却没有「显示更多」可以点。
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (height === null) setHeight(el.scrollHeight);
+    el.style.maxHeight = height === null || folded ? `${fold.collapsedPx}px` : expanded ? `${height}px` : '';
+  }, [text, folded, expanded, height, fold.collapsedPx]);
+
+  useEffect(() => () => window.clearTimeout(clampTimer.current), []);
 
   const toggleExpand = (): void => {
     if (expanded) {
@@ -89,6 +94,7 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
       <div className={cn('flex min-w-0 max-w-[78%] flex-col', fold.column)}>
         <div
           ref={contentRef}
+          data-testid="user-row-bubble"
           className={cn(
             // 渐变曲率圆角（squircle）：radius 档位大一档补偿视觉显瘦。
             'wrap-anywhere overflow-hidden rounded-squircle px-4 py-2 text-sm leading-relaxed text-foreground transition-[max-height] duration-300 ease-in-out',
@@ -107,6 +113,7 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
               <Button
                 variant="ghost"
                 size="xs"
+                data-testid="user-row-toggle"
                 onClick={toggleExpand}
                 className="h-5 rounded-full px-2 text-[11px] text-muted-foreground hover:text-foreground"
               >

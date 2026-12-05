@@ -1,6 +1,6 @@
 // 成对事件的请求行被回应行的跳转锚点点到时的闪烁（paired-event-line.tsx 的 locatePair）：
 // 行头底色从 sky-soft 淡出到透明——不是高亮色，只是提示「就是这一行」。
-// 闪烁打在行头按钮上，与 hover 胶囊同一个圆角矩形。
+// 闪烁打在行头按钮上，用的就是行头按钮自己的圆角矩形（行头 hover 不铺底色，闪烁是它唯一的底色变化）。
 @keyframes wayang-pair-flash {
   from {
     background-color: var(--sky-soft);

@@ -126,8 +126,10 @@ describe('WorkerSidePage', () => {
     });
   };
 
-  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', () => {
+  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', async () => {
     render();
+    // The conversation read resolves a tick later: let it land inside act like the other cases.
+    await flush();
     const tabs = Array.from(container.querySelectorAll<HTMLElement>('.wayang-worker-tab'));
     expect(tabs.map((t) => t.dataset.testid)).toEqual(['worker-tab-w1', 'worker-tab-w2']);
     expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
@@ -156,11 +158,62 @@ describe('WorkerSidePage', () => {
     await flush();
     const toggle = byTestId('task-detail-toggle', container);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(queryByTestId('task-detail-body', container)).toBeNull();
+    // Collapse keeps the content in the DOM (height clipping), so the collapsed state is read from data-state.
+    expect(byTestId('task-detail', container).dataset.state).toBe('closed');
     expect(toggle.textContent).toContain('任务详情· 运行中');
     click(toggle);
     expect(byTestId('task-detail-toggle', container).getAttribute('aria-expanded')).toBe('true');
+    expect(byTestId('task-detail', container).dataset.state).toBe('open');
     expect(byTestId('task-detail-body', container).textContent).toContain('重试归档慢查询日志');
+  });
+
+  it('an over-long task detail is capped and scrolls inside its card; the conversation keeps its place', async () => {
+    // A third-party worker's result can reach 20000 characters (core caps it there): the card must
+    // not grow with it, or it pushes the conversation out of the side page.
+    const long = 'x'.repeat(20000);
+    rootRender(
+      { tabs: ['w2'], activeTab: 'w2' },
+      [
+        task('t2', {
+          title: '迁移订单库',
+          workerSessionId: 'w2',
+          workerType: 'claude-code',
+          status: 'failed',
+          startedAt: START,
+          completedAt: START + 60_000,
+          description: long,
+          result: long,
+          error: 'EACCES',
+        }),
+      ],
+    );
+    await flush();
+    click(byTestId('task-detail-toggle', container));
+    expect(byTestId('task-detail', container).dataset.state).toBe('open');
+
+    // The expanded body is height-capped and scrolls inside the card.
+    const body = byTestId('task-detail-body', container);
+    expect(body.className).toContain('max-h-[50vh]');
+    expect(body.className).toContain('overflow-y-auto');
+    expect(body.textContent).toContain(long.slice(0, 200));
+    // Result and error go through the shared LinePre (own max-h + overflow): the long result is intact
+    // inside a <pre>, the error keeps the destructive tone.
+    const result = byTestId('task-detail-result', container);
+    expect(result.tagName).toBe('PRE');
+    expect(result.className).toContain('max-h-40');
+    expect(result.textContent).toBe(long);
+    const error = byTestId('task-detail-error', container);
+    expect(error.tagName).toBe('PRE');
+    expect(error.className).toContain('text-destructive');
+    expect(error.textContent).toBe('EACCES');
+
+    // The conversation container is still there under the expanded detail, with its minimum height —
+    // the detail area shrinks (flex-shrink: 1 in worker-side-page.scss) instead of squeezing it out.
+    const area = byTestId('worker-conversation-area', container);
+    expect(area.className).toContain('min-h-[160px]');
+    const conversation = byTestId('worker-conversation', container);
+    expect(area.contains(conversation)).toBe(true);
+    expect(conversation.textContent).toContain('迁移订单库的任务说明');
   });
 
   it('a running worker: the conversation is read for it and the status bar offers to cancel its task', async () => {
@@ -213,11 +266,14 @@ describe('WorkerSidePage', () => {
     expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
   });
 
-  it('while the side page is not mounted the column stays empty — no hidden tab strip left in the DOM', () => {
+  it('while the side page is not mounted the column stays empty — no hidden tab strip left in the DOM', async () => {
     // A collapsed side page must leave nothing behind: its tab strip is a window-drag region, and
     // Electron sizes drag regions from the element's own box regardless of ancestor clipping —
     // a hidden one would sit on top of the header's buttons and swallow their clicks.
     render(makeController({ side: { tabs: ['w1'], activeTab: 'w1' }, sideOpen: false, sideMounted: false }));
+    // The page still reads the worker's conversation while unmounted (the hook sits above the mount
+    // check): that update belongs to this test too.
+    await flush();
     expect(container.querySelector('.wayang-worker-side')).toBeNull();
     expect(byTestId('worker-side', container).dataset.open).toBe('closed');
   });
@@ -247,6 +303,55 @@ describe('WorkerSidePage', () => {
     await flush();
     const side = container.querySelector('.wayang-worker-side') as HTMLElement;
     const order = Array.from(side.children).map((el) => el.getAttribute('data-testid') ?? el.className.split(' ')[0]);
-    expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'wayang-worker-side__detail', 'relative', 'worker-status']);
+    expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'task-detail', 'worker-conversation-area', 'worker-status']);
+  });
+
+  /**
+   * 切换 worker（切 tab）时跟随回到默认：WorkerConversation 不随切换重挂载，上一个 worker 里往上翻锁住的
+   * 状态不能带进下一个——否则新 worker 的会话到了不自动滚底、回底按钮一直亮着。身份是 workerId；
+   * 新 worker 的第一页读回来之前列表还显示旧 worker 的条目（use-worker-conversation 保留旧条目到新页到达），
+   * 复位只动意图、不动列表，新条目到达时按默认跟随压到底、按钮收起。
+   * happy-dom 没有布局：滚动几何（1000 高的列表装在 400 高的框里）手工立起来。
+   */
+  it('switching to another worker while locked restores following: its conversation pins to the bottom and the back-to-bottom button goes away', async () => {
+    const w2Step = { ...stepEntry, uuid: 'a-w2', message: { role: 'assistant', content: 'w2 的第一步。' } } as AssistantEntry;
+    readWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
+      Promise.resolve(page(workerId === 'w2' ? [userEntry, stepEntry, w2Step] : [userEntry, stepEntry])),
+    );
+    render();
+    await flush();
+    const scroller = byTestId('worker-conversation', container);
+    const geometry = { scrollHeight: 1000, clientHeight: 400 };
+    let top = 0;
+    const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, bottom()));
+      },
+    });
+    // Locked on w1's conversation, 200px up from its bottom; the back-to-bottom button shows.
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      scroller.scrollTop = 200;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
+
+    // Select w2: its page has not landed yet, w1's entries stay on screen where the reader left them.
+    render(makeController({ side: { tabs: ['w1', 'w2'], activeTab: 'w2' } }));
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
+
+    // w2's page lands: following is back to default — pinned to the bottom, button gone.
+    geometry.scrollHeight += 300;
+    await flush();
+    expect(scroller.textContent).toContain('w2 的第一步');
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('worker-conversation-bottom', container)).toBeNull();
   });
 });

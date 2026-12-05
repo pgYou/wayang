@@ -17,6 +17,7 @@ import {
   MCP_PROGRESS_TIMEOUT_MS,
   capText,
 } from './mcp-schemas';
+import { validateProgressMessage } from '../progress-fallback';
 import type { McpCallResult } from './mcp-protocol';
 
 export interface McpToolInvoker {
@@ -73,10 +74,12 @@ export function createWayangMcpToolInvoker(deps: WayangMcpToolDeps): McpToolInvo
   const invoke = async (name: string, args: Record<string, unknown>): Promise<McpCallResult> => {
     const started = Date.now();
     if (name === 'update_progress') {
-      if (typeof args.message !== 'string' || args.message.length === 0) {
-        return { text: '[MCP ERROR] update_progress requires a non-empty string "message"', isError: true };
-      }
-      const message = capText(args.message);
+      // Shared rule for all three channels (non-empty, at most 200 characters
+      // by JS `.length`): a bad message is an ERROR, never a truncation — the
+      // details belong in the agent's final summary.
+      const message = typeof args.message === 'string' ? args.message : '';
+      const error = validateProgressMessage(message);
+      if (error) return { text: error, isError: true };
       const settled = await withTimeout(
         Promise.resolve().then(() => deps.onProgress(message)),
         deps.progressTimeoutMs ?? MCP_PROGRESS_TIMEOUT_MS,

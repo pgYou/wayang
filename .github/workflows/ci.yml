@@ -1,9 +1,17 @@
 name: CI
 
+# 按产品拆 release 线后（AGENTS.md「版本迭代流程」），桌面线的变更只动 apps/desktop/**：
+# 这条全量套件（CLI 的 e2e 等）与它无关，不触发——桌面端的 lint / test / build 在合入前
+# 本地跑门槛、打 desktop-v* tag 时由 desktop-release.yml 再跑一遍。CLI / 核心变更、以及同时
+# 改到 apps/desktop 以外路径的变更，照旧跑全量（桌面端的 build 依赖 cli 的产物，核心一变桌面也要验）。
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "apps/desktop/**"
   pull_request:
+    paths-ignore:
+      - "apps/desktop/**"
 
 jobs:
   test:

@@ -18,6 +18,7 @@ import {
   type AcpWorkerEnvView,
 } from '../base-acp-worker';
 import { buildMcpServerDescriptor, type McpTransport, type StartMcpTransportOptions } from '../mcp-transport';
+import { MAX_PROGRESS_CHARS, buildProgressTooLongError } from '../../progress-fallback';
 import { FakeAgentTransport } from './fake-agent-transport';
 
 const skills = new SkillRegistry([]);
@@ -258,6 +259,92 @@ describe('AcpWorkerRun: MCP injection', () => {
     expect(answer.text).toBe('[Controller] go ahead');
     const inquiry = worker.getConversation().filter((e: any) => e.subtype === 'inquiry');
     expect(inquiry).toHaveLength(1);
+
+    respondTo(worker.transport, 2, { stopReason: 'end_turn' });
+    await runPromise;
+  });
+
+  it('update_progress over 200 characters (JS .length) is an isError result and is NOT reported; exactly 200 passes', async () => {
+    const onProgress = vi.fn();
+    const worker = new TestAcpWorker(tempDir);
+    const { runPromise, ready } = startRun(worker, onProgress);
+    await ready;
+    respondTo(worker.transport, 1, { sessionId: 's-1' });
+    await worker.transport.waitForClientOutput(3);
+
+    const long = '字'.repeat(MAX_PROGRESS_CHARS + 1);
+    const rejected = await worker.transportOpts!.invoker.invoke('update_progress', { message: long });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.text).toBe(buildProgressTooLongError(long));
+    expect(rejected.text).toContain('201');
+    expect(rejected.text).toContain('详细内容请在结束时使用 done/fail 工具上报');
+    expect(onProgress).not.toHaveBeenCalled();
+
+    const accepted = await worker.transportOpts!.invoker.invoke('update_progress', { message: '字'.repeat(MAX_PROGRESS_CHARS) });
+    expect(accepted.isError).toBeUndefined();
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('字'.repeat(MAX_PROGRESS_CHARS));
+
+    respondTo(worker.transport, 2, { stopReason: 'end_turn' });
+    await runPromise;
+  });
+
+  it('update_progress with an empty message is an isError result and is NOT reported (shared rule)', async () => {
+    const onProgress = vi.fn();
+    const worker = new TestAcpWorker(tempDir);
+    const { runPromise, ready } = startRun(worker, onProgress);
+    await ready;
+    respondTo(worker.transport, 1, { sessionId: 's-1' });
+    await worker.transport.waitForClientOutput(3);
+
+    for (const bad of ['', undefined, 42]) {
+      const rejected = await worker.transportOpts!.invoker.invoke('update_progress', { message: bad });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.text).toContain('non-empty');
+      expect(rejected.text).toContain('nothing was reported');
+    }
+    expect(onProgress).not.toHaveBeenCalled();
+
+    // ACP semantics, not trimmed: a whitespace message is non-empty and passes.
+    const accepted = await worker.transportOpts!.invoker.invoke('update_progress', { message: ' ' });
+    expect(accepted.isError).toBeUndefined();
+    expect(onProgress).toHaveBeenCalledWith(' ');
+
+    respondTo(worker.transport, 2, { stopReason: 'end_turn' });
+    await runPromise;
+  });
+
+  it('idle fallback (injected window): latest text clipped to 200; an explicit call resets the window; a fallback restarts it', async () => {
+    const onProgress = vi.fn();
+    const worker = new TestAcpWorker(tempDir, { mcp: { fallbackMs: 300 } } as Partial<WorkerConfig>);
+    const { runPromise, ready } = startRun(worker, onProgress);
+    await ready;
+    respondTo(worker.transport, 1, { sessionId: 's-1' });
+    await worker.transport.waitForClientOutput(3);
+
+    // 1) The latest complete text, over the limit → its first 200 code points.
+    sendText(worker, 'A'.repeat(MAX_PROGRESS_CHARS + 50));
+    sendToolCall(worker, 'tc-1'); // seals the text without resetting the idle clock
+    await sleep(600);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('A'.repeat(MAX_PROGRESS_CHARS));
+
+    // 2) An explicit update_progress resets the silence window: text sealed right
+    //    after it is not reported until a FULL window has passed since the call.
+    const explicit = await worker.transportOpts!.invoker.invoke('update_progress', { message: 'explicit progress' });
+    expect(explicit.text).toBe('Progress reported: explicit progress');
+    expect(onProgress).toHaveBeenLastCalledWith('explicit progress');
+    sendText(worker, 'text after the explicit call');
+    sendToolCall(worker, 'tc-2');
+    await sleep(120);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    await sleep(600);
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(onProgress).toHaveBeenLastCalledWith('text after the explicit call');
+
+    // 3) The fallback restarts the window too: with nothing new, nothing more.
+    await sleep(700);
+    expect(onProgress).toHaveBeenCalledTimes(3);
 
     respondTo(worker.transport, 2, { stopReason: 'end_turn' });
     await runPromise;

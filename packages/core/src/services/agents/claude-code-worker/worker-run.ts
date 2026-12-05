@@ -1,12 +1,16 @@
 // ClaudeWorkerRun: the SDK query() run loop — per-run reset, prompt
-// iterable (controller-message boundary delivery), the ask_question MCP
-// tool, abort. Extends ClaudeWorkerStream.
+// iterable (controller-message boundary delivery), the ask_question and
+// update_progress MCP tools, abort. Extends ClaudeWorkerStream.
 
 import type { SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { TaskDetail, WorkerResult } from '@wayang-ai/protocol';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { applyTurnEnvelope } from '../utils/entry-envelope';
+import {
+  MAX_PROGRESS_CHARS,
+  validateProgressMessage,
+} from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
 import { buildThirdPartyPrompt } from '../prompts/index';
@@ -32,6 +36,13 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     this._inputClosed = false;
     this._runInFlight = true;
     this._pendingToolSteps = [];
+    // The task prompt is the first turn and is in flight from here on (the SDK
+    // pulls it as the very first prompt), so the progress gate starts open.
+    this._turnsOpened = 1;
+    this._resultsReceived = 0;
+    // Idle progress net for this run: the sealed assistant texts are its
+    // candidates; the explicit update_progress tool below reports through it.
+    this.startProgressFallback(onProgress);
 
     // Set task info in state
     this.state.set('runtimeState.task', { id: task.id, description: task.description });
@@ -111,12 +122,19 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       if (this.resolvedModel) {
         options.model = this.resolvedModel.modelName;
       }
-      if (this._askController) {
+      // In-process SDK MCP server: the Wayang tools Claude Code sees in its
+      // real tool catalog. update_progress rides on the engine's onProgress
+      // sink (same semantics as the ACP bridge), ask_question on the blocking
+      // inquiry channel; whichever is wired gets served.
+      const mcpTools: SdkMcpToolDefinition[] = [];
+      if (onProgress) mcpTools.push(this.buildUpdateProgressMcpTool());
+      if (this._askController) mcpTools.push(this.buildAskControllerMcpTool());
+      if (mcpTools.length > 0) {
         options.mcpServers = {
           wayang: sdk.createSdkMcpServer({
             name: 'wayang',
             version: '1.0.0',
-            tools: [this.buildAskControllerMcpTool()],
+            tools: mcpTools,
           }),
         };
       }
@@ -144,7 +162,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       try {
         for await (const message of stream) {
           if (this.abortController.signal.aborted) break;
-          this.processStreamMessage(message, onProgress);
+          this.processStreamMessage(message);
           // NOTE: a result message does NOT end the run. With an AsyncIterable
           // prompt the CLI answers EVERY prompt (the initial task plus each
           // controller message delivered via the prompt iterator) with its own
@@ -161,10 +179,10 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
         // to a dead session, so acceptMessage must fail from here on.
         this._streamEnded = true;
         this._inputClosed = true;
-        // A progress debounce armed just before the exit would otherwise fire
-        // ~500ms later, after the worker is gone — drop it. This covers every
+        // A progress fallback armed just before the exit would otherwise fire
+        // minutes later, after the worker is gone — drop it. This covers every
         // exit path (natural end, abort, stream error).
-        this.clearPendingProgress();
+        this.stopProgressFallback();
         // Steps still buffered (abort, CLI death mid-tool) must not vanish —
         // write them, marking tool calls that never got a result 'cancelled'.
         this.flushAllToolSteps();
@@ -221,10 +239,10 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
 
   abort(): void {
     this.abortController.abort();
-    // Cancel the debounced progress now: the stream loop only notices the
-    // abort on its next iteration, which may be long after the caller asked
-    // for it (a parked SDK call).
-    this.clearPendingProgress();
+    // Cancel the pending progress fallback now: the stream loop only notices
+    // the abort on its next iteration, which may be long after the caller
+    // asked for it (a parked SDK call).
+    this.stopProgressFallback();
     this.permissionHandler.cleanup();
     this.flushMessageQueue();
   }
@@ -296,6 +314,15 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
               break; // queue non-empty → deliver at the next turn boundary
             }
             const msg = this._messageQueue.shift()!;
+            // Every prompt handed over is a turn the CLI answers with its own
+            // result. Handed over with nothing else in flight (the result
+            // race above), it opens the next turn right now: per-turn progress
+            // reset. A mid-turn delivery needs no reset — the turn in flight
+            // keeps its gate and window, and its result resets for the parked
+            // prompt (handleResultMessage).
+            const wasInFlight = this.turnInFlight();
+            this._turnsOpened += 1;
+            if (!wasInFlight) this.beginTurnProgress();
             return {
               value: {
                 type: 'user' as const,
@@ -306,6 +333,45 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
             };
           },
         };
+      },
+    };
+  }
+
+  /**
+   * update_progress as an in-process SDK MCP tool, the same surface the ACP
+   * bridge serves (`acp/mcp-schemas.ts`): message-only, a non-empty string of
+   * at most MAX_PROGRESS_CHARS characters (JS `.length`) — an empty or longer
+   * message is an MCP `isError` result and is NOT reported (the details belong
+   * in the final summary). Reports through the run's progress tracker (idle
+   * window reset), which emits via the engine's onProgress sink.
+   */
+  private buildUpdateProgressMcpTool(): SdkMcpToolDefinition {
+    return {
+      name: 'update_progress',
+      description:
+        `Report progress for the current task with one short message (at most ${MAX_PROGRESS_CHARS} characters). `
+        + 'This is the PRIMARY progress channel: call it when entering a new phase, finishing a sub-deliverable, '
+        + 'recovering from an error. A longer or empty message is rejected with an error and not reported — put the details '
+        + 'in your final summary instead. Plain assistant text is only a fallback (reported when nothing was '
+        + 'reported for 3 minutes).',
+      inputSchema: {
+        message: z.string().describe(`Progress description (at most ${MAX_PROGRESS_CHARS} characters)`),
+      },
+      handler: async (args: { [x: string]: unknown }) => {
+        // Shared rule for all three channels (non-empty, at most 200 characters
+        // by JS `.length`): a bad message is an isError result, never a truncation.
+        const message = typeof args.message === 'string' ? args.message : '';
+        const error = validateProgressMessage(message);
+        if (error) {
+          return { content: [{ type: 'text' as const, text: error }], isError: true };
+        }
+        if (!this.reportProgress(message)) {
+          return {
+            content: [{ type: 'text' as const, text: '[ERROR] update_progress: the run is no longer in progress — nothing was reported.' }],
+            isError: true,
+          };
+        }
+        return { content: [{ type: 'text' as const, text: `Progress reported: ${message}` }] };
       },
     };
   }

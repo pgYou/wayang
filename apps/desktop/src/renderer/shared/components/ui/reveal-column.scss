@@ -20,6 +20,14 @@
   transition: none;
 }
 
+/* 系统要「减少动态效果」：栏宽直接到位。没有过渡就没有 transitionend——组件侧
+   （reveal-column.tsx）同步把这种情况算作 settled，拖动区与裁切才不会被卡在过渡态。 */
+@media (prefers-reduced-motion: reduce) {
+  .wayang-reveal-column {
+    transition: none;
+  }
+}
+
 /* 内容钉在栏的右缘：展开时它原地不动，只是左缘逐渐露出来。 */
 .wayang-reveal-column__inner {
   position: absolute;

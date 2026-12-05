@@ -200,4 +200,46 @@ describe('AskPanel', () => {
     render({ questions: [select()], index: 3 });
     expect(container.textContent).toBe('');
   });
+
+  it('its height lands on the chat column as --composer-height — the same measurement the composer card goes through', () => {
+    const callbacks: (() => void)[] = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          callbacks.push(callback);
+        }
+        observe = vi.fn();
+        disconnect = disconnect;
+      },
+    );
+    try {
+      // Nothing on screen first (index past the list): no observer until the panel actually mounts.
+      act(() => {
+        root.render(
+          <div className="wayang-chat-column">
+            <AskPanel pending={{ questions: [select()], index: 3 }} onAnswer={onAnswer} />
+          </div>,
+        );
+      });
+      expect(callbacks).toHaveLength(0);
+      act(() => {
+        root.render(
+          <div className="wayang-chat-column">
+            <AskPanel pending={pending([select()])} onAnswer={onAnswer} />
+          </div>,
+        );
+      });
+      expect(callbacks).toHaveLength(1);
+      const column = container.querySelector('.wayang-chat-column') as HTMLElement;
+      byTestId('ask-panel', container).getBoundingClientRect = () => ({ height: 318 }) as DOMRect;
+      act(() => {
+        callbacks[0]();
+      });
+      expect(column.style.getPropertyValue('--composer-height')).toBe('318px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

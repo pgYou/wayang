@@ -282,20 +282,71 @@ describe('updateTaskTool', () => {
 // --- update_progress ---
 
 describe('updateProgressTool', () => {
-  it('should report progress with message', async () => {
+  it('should report progress with the message alone (one positional argument)', async () => {
     const reportProgress = vi.fn();
     const tool = updateProgressTool({ reportProgress });
     const result = await exec(tool, { message: 'Working on it' });
-    expect(reportProgress).toHaveBeenCalledWith('Working on it', undefined);
-    expect(result).toContain('Working on it');
+    expect(reportProgress).toHaveBeenCalledTimes(1);
+    expect(reportProgress).toHaveBeenCalledWith('Working on it');
+    expect(reportProgress.mock.calls[0]).toHaveLength(1);
+    expect(result).toBe('Progress reported: Working on it');
   });
 
-  it('should report progress with percent', async () => {
+  it('no percent anywhere: the schema has exactly `message` and a legacy percent is ignored', async () => {
     const reportProgress = vi.fn();
     const tool = updateProgressTool({ reportProgress });
+    expect(Object.keys(tool.inputSchema.shape)).toEqual(['message']);
+    // A model still sending the old field gets no `(N%)` echo — the message alone.
     const result = await exec(tool, { message: 'Half done', percent: 50 });
-    expect(reportProgress).toHaveBeenCalledWith('Half done', 50);
-    expect(result).toContain('50%');
+    expect(reportProgress).toHaveBeenCalledWith('Half done');
+    expect(result).toBe('Progress reported: Half done');
+    expect(tool.description).not.toContain('%');
+  });
+
+  it('describes the 200-character limit, the done/fail rule for details and the 3-minute fallback', () => {
+    const tool = updateProgressTool({ reportProgress: vi.fn() });
+    expect(tool.description).toContain('200 characters');
+    expect(tool.description).toContain('done/fail');
+    expect(tool.description).toContain('3 minutes');
+    expect(tool.description).not.toContain('replaces automatic step-based progress');
+  });
+
+  it('a message over 200 characters (JS .length) is rejected with the shared error and NOT reported', async () => {
+    const reportProgress = vi.fn();
+    const tool = updateProgressTool({ reportProgress });
+    const long = '字'.repeat(201);
+    const result = await exec(tool, { message: long });
+    expect(reportProgress).not.toHaveBeenCalled();
+    expect(result).toContain('[ERROR] update_progress');
+    expect(result).toContain('201');
+    expect(result).toContain('200-character limit');
+    expect(result).toContain('详细内容请在结束时使用 done/fail 工具上报');
+    // Not truncated — the message body never leaks into the result.
+    expect(result).not.toContain('字字字');
+    // Astral chars count as 2 UTF-16 units: 101 of them is 202 — over.
+    const astralResult = await exec(tool, { message: '𝄞'.repeat(101) });
+    expect(reportProgress).not.toHaveBeenCalled();
+    expect(astralResult).toContain('202');
+  });
+
+  it('exactly 200 characters is accepted (astral ones count as 2: 100 of them)', async () => {
+    const reportProgress = vi.fn();
+    const tool = updateProgressTool({ reportProgress });
+    const message = '𝄞'.repeat(100);
+    const result = await exec(tool, { message });
+    expect(reportProgress).toHaveBeenCalledWith(message);
+    expect(result).toBe(`Progress reported: ${message}`);
+  });
+
+  it('an empty message is rejected with the shared error and NOT reported', async () => {
+    const reportProgress = vi.fn();
+    const tool = updateProgressTool({ reportProgress });
+    const result = await exec(tool, { message: '' });
+    expect(reportProgress).not.toHaveBeenCalled();
+    expect(result).toContain('[ERROR] update_progress');
+    expect(result).toContain('non-empty');
+    expect(result).toContain('nothing was reported');
+    expect(result).not.toContain('Progress reported');
   });
 });
 

@@ -66,6 +66,17 @@ type SignalContextCapableWorker = IWorkerInstance & {
   permissionHandler?: PermissionMiddlewareResult;
 };
 
+/**
+ * Engine-side view of a worker that owns a progress tracker for the run in
+ * flight (WorkerAgent): an explicit `update_progress` is routed through it so
+ * the call restarts the 3-minute idle window and covers the text produced so
+ * far (progress-fallback.ts). Returns false when no tracker took the message —
+ * the engine then emits it directly.
+ */
+type ProgressCapableWorker = IWorkerInstance & {
+  reportProgress?: (message: string) => boolean;
+};
+
 export abstract class WorkerWiringEngine extends WorkerTrackingEngine {
   /**
    * Wire Wayang tools + permission middleware + signal context onto a worker.
@@ -131,6 +142,18 @@ export abstract class WorkerWiringEngine extends WorkerTrackingEngine {
     };
 
     // Puppet workers need Wayang tools; third-party workers don't use them
+    const emitProgress = (msg: string) => {
+      const activity = this.getWorkerActivity(workerId);
+      this.enqueueWorkerSignal(workerId, {
+        source: 'worker',
+        type: 'progress',
+        payload: {
+          workerId, taskId: task.id, taskTitle: task.title, workerType, emoji: workerMeta.emoji, message: msg,
+          lastActivityAt: activity.lastActivityAt,
+          currentTool: activity.currentTool,
+        },
+      });
+    };
     let tools = workerType === PUPPET_WORKER_TYPE
       ? {
           ...createWorkerTools({
@@ -141,17 +164,12 @@ export abstract class WorkerWiringEngine extends WorkerTrackingEngine {
           // (accessScope) judges expanded paths with — no injection needed.
           tavilyApiKey: this.ctx.config.tavilyApiKey,
           registry: this.skills,
+          // Explicit update_progress: through the worker's own tracker first
+          // (idle window reset + watermark), straight to the signal queue when
+          // no run tracker is available.
           reportProgress: (msg: string) => {
-            const activity = this.getWorkerActivity(workerId);
-            this.enqueueWorkerSignal(workerId, {
-              source: 'worker',
-              type: 'progress',
-              payload: {
-                workerId, taskId: task.id, taskTitle: task.title, workerType, emoji: workerMeta.emoji, message: msg,
-                lastActivityAt: activity.lastActivityAt,
-                currentTool: activity.currentTool,
-              },
-            });
+            if ((worker as ProgressCapableWorker).reportProgress?.(msg)) return;
+            emitProgress(msg);
           },
           onComplete: (summary: string) => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any -- WorkerAgent's terminal methods are not on the IWorkerInstance interface; dispatch by concrete worker type

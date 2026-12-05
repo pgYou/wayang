@@ -9,23 +9,6 @@
  */
 
 import type { Configuration } from 'electron-builder';
-import desktopPackage from './package.json';
-import cliPackage from '../cli/package.json';
-
-/**
- * desktop 与 CLI 的版本必须一致：发布 workflow 以 `apps/cli` 的版本核对 tag，而
- * dmg 的文件名和 Info.plist 跟着 desktop 的版本走——两边一旦分叉，发出去的安装包
- * 就挂在了错误的发布版本下。
- */
-export function assertVersionsAligned(desktopVersion: string, cliVersion: string): void {
-  if (desktopVersion !== cliVersion) {
-    throw new Error(
-      `@wayang-ai/desktop ${desktopVersion} 与 @wayang-ai/cli ${cliVersion} 版本不一致：先对齐再打包`,
-    );
-  }
-}
-
-assertVersionsAligned(desktopPackage.version, cliPackage.version);
 
 const config: Configuration = {
   appId: 'ai.wayang.desktop',
