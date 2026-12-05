@@ -1,17 +1,10 @@
-import { memo, useMemo, useState } from 'react';
-import {
-  CheckCircle2Icon,
-  Loader2Icon,
-  XCircleIcon,
-} from 'lucide-react';
+import { memo, useMemo } from 'react';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { formatMessageTime } from '@/renderer/shared/lib/chat-metrics';
 import { Badge } from '@/renderer/shared/components/ui/badge';
-import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { Thinking } from '@/renderer/shared/components/ui/thinking';
 import { cn } from '@/renderer/shared/lib/cn';
 import { MarkdownContent } from '../markdown/markdown-content';
-import type { PairedTool } from './paired-tool';
 import { pairToolSections } from './paired-tool';
 import { AskRecordItem, isAskUserTool, parseAskRecord } from './ask-records';
 import { isUpdateProgressTool, ProgressReportItem } from './progress-report';
@@ -23,65 +16,16 @@ import {
   parseWorkerAnswer,
   type PairLookups,
 } from './paired-events-model';
-import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre } from './line-parts';
+import { DefaultToolItem, getToolRenderer, ToolRendererItem } from './tool-renderers';
 
 export type { PairedTool } from './paired-tool';
-
-function summarizeArgs(raw?: string): string {
-  if (!raw) return '';
-  const oneLine = raw.replace(/\s+/g, ' ').trim();
-  return oneLine.length > 72 ? `${oneLine.slice(0, 72)}…` : oneLine;
-}
-
-/**
- * 工具调用行：紧凑状态行，可展开参数与输出详情。
- * 整行是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍语义。
- * 行头与展开卡用的是 line-parts 的共用积木——成对事件行（paired-events）与之同一套。
- */
-function ToolCallItem({ tool }: { tool: PairedTool }) {
-  const [open, setOpen] = useState(false);
-  const argPreview = summarizeArgs(tool.callArgs);
-
-  return (
-    <div className="wayang-toolcall-item flex flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={cn(LINE_BUTTON_CLASS, tool.status === 'error' && 'text-destructive hover:text-destructive')}
-      >
-        {tool.status === 'loading' && <Loader2Icon className="size-3 shrink-0 animate-spin text-sky" />}
-        {tool.status === 'completed' && <CheckCircle2Icon className="size-3 shrink-0 text-success" />}
-        {tool.status === 'error' && <XCircleIcon className="size-3 shrink-0 text-destructive" />}
-        <span className="shrink-0 font-mono font-medium text-foreground">{tool.toolName}</span>
-        {argPreview && <span className="min-w-0 truncate font-mono">{argPreview}</span>}
-        <LineChevron open={open} />
-      </button>
-      {/* 展开/折叠内容（Collapse 高度缓动）。 */}
-      <Collapse open={open}>
-        <LineCard>
-          {tool.callArgs && (
-            <LineBlock label="参数">
-              <LinePre>{tool.callArgs}</LinePre>
-            </LineBlock>
-          )}
-          {tool.resultText && (
-            <LineBlock label={tool.isError ? '错误输出' : '执行结果'}>
-              <LinePre muted={!tool.isError} className={tool.isError ? 'text-destructive' : 'max-h-56'}>
-                {tool.resultText}
-              </LinePre>
-            </LineBlock>
-          )}
-        </LineCard>
-      </Collapse>
-    </div>
-  );
-}
 
 /**
  * Controller 输出 Borderless 撑开，按步骤里真实发生的顺序排：
  * - 思考过程：移植的 Thinking（loading 自动展开、结束自动收起）
  * - 正文：x-markdown 排版（无外框卡片）
- * - 工具调用：配对后的紧凑状态行；成对事件与进度上报有自己的行（见 ask-records、paired-events、progress-report）——
+ * - 工具调用：配对后的紧凑状态行，按 toolName 分发——成对事件与进度上报有自己的行（见 ask-records、
+ *   paired-events、progress-report），其余查 tool-renderers 注册表：登记过的画结构化面板、未登记走默认兜底——
  *   一步之内模型先写字再调工具，所以正文在上、工具在下
  * - 操作栏（复制、点赞/点踩、时间戳）只在「连续 assistant 块的最后一条」渲染（`showActions`，
  *   由 ChatArea 依据块尾判定传入），且 hover 时才显现。
@@ -156,10 +100,14 @@ export const AssistantRow = memo(function AssistantRow({
                 />
               );
             }
+            // 进度上报（update_progress）有自己的行：信封图标 + 可读文案（专属路由，见 progress-report）。
+            // 其余工具按 toolName 查注册表（tool-renderers）：登记过的画结构化面板，未登记走默认兜底。
             if (isUpdateProgressTool(tool.toolName)) {
               return <ProgressReportItem key={tool.id} tool={tool} />;
             }
-            return <ToolCallItem key={tool.id} tool={tool} />;
+            const renderer = getToolRenderer(tool.toolName);
+            if (renderer) return <ToolRendererItem key={tool.id} tool={tool} renderer={renderer} />;
+            return <DefaultToolItem key={tool.id} tool={tool} />;
           })}
         </div>
       )}
