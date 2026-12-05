@@ -45,6 +45,7 @@ import { decideToolAccess, type WorkerAccessScope } from '../../tools/permission
 import { generateId } from '../../../utils/id';
 import type { AcpToolAccumulator, AcpToolSnapshot } from './event-mapper';
 import { MCP_SERVER_NAME, type McpToolName } from './mcp-schemas';
+import { mcpToolIdentity, rawInputToolNames } from './mcp-tool-identity';
 
 /** Default wait for a controller answer — the shared transport constant. */
 
@@ -152,26 +153,6 @@ export const SAFE_WAYANG_MCP_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolNa
 ]);
 
 /**
- * Server-qualified identity of a declared tool name:
- * `mcp__wayang__update_progress` → `{ server: 'wayang', tool: 'update_progress' }`.
- * The LAST `__` separates server from tool, because a server name may itself
- * contain underscores — `mcp__wayang_other__update_progress` is server
- * `wayang_other`, not wayang. `wayang.update_progress` / `wayang-update_progress`
- * name the same server. A bare name carries no server: `undefined`, never a match.
- */
-function mcpToolIdentity(name: string): { server: string; tool: string } | undefined {
-  const lower = name.trim().toLowerCase();
-  if (lower.startsWith('mcp__')) {
-    const rest = lower.slice('mcp__'.length);
-    const sep = rest.lastIndexOf('__');
-    if (sep <= 0 || sep + 2 >= rest.length) return undefined;
-    return { server: rest.slice(0, sep), tool: rest.slice(sep + 2) };
-  }
-  const qualified = /^([a-z0-9_]+)[.-]([a-z0-9_]+)$/.exec(lower);
-  return qualified ? { server: qualified[1], tool: qualified[2] } : undefined;
-}
-
-/**
  * The safe registry tool a snapshot claims to be: server name exactly
  * `MCP_SERVER_NAME` ('wayang') AND short name exactly in the safe set.
  *
@@ -187,19 +168,13 @@ function mcpToolIdentity(name: string): { server: string; tool: string } | undef
  * decision. The dispatcher itself is never exempt: a wrapper entry passes only
  * when the RESOLVED target is in the enumerated safe set, and an unresolvable
  * identity falls through to the fail-closed ask.
+ *
+ * The identity parser (`mcpToolIdentity`) and the declared-name extraction
+ * (`rawInputToolNames`) live in `./mcp-tool-identity` — the transcript writer
+ * reads the very same functions to name the persisted record.
  */
 function safeOwnMcpTool(snapshot: AcpToolSnapshot): McpToolName | undefined {
-  const raw = snapshot.rawInput;
-  const declared: unknown[] = [];
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const input = raw as Record<string, unknown>;
-    const inner = input.params;
-    if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
-      declared.push((inner as Record<string, unknown>).toolName);
-    }
-    declared.push(input.toolName);
-  }
-  for (const candidate of [...declared, snapshot.name]) {
+  for (const candidate of [...rawInputToolNames(snapshot.rawInput), snapshot.name]) {
     if (typeof candidate !== 'string' || candidate.length === 0) continue;
     const identity = mcpToolIdentity(candidate);
     if (!identity || identity.server !== MCP_SERVER_NAME) continue;
