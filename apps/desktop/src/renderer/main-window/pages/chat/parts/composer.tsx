@@ -9,7 +9,7 @@ import './composer.scss';
 /**
  * Composer——消息撰写区（邮件/IM 领域行话：输入框及其周边
  * 操作件的整块组合，非「组合器」）。职责：
- * - 悬浮卡片容器（wayang-composer-float 四向白光）fixed 在对话流底部，
+ * - 悬浮卡片容器（wayang-composer-float：顶部柔光 + 底部遮蔽）fixed 在对话流底部，
  *   不占滚动流布局——ChatArea 靠底部 padding 保证最新内容不被遮挡；
  * - 输入框使用 Sender 组件；连接态 / 任务 / worker 计数
  *   走 prefix 插槽，上下文圆环走 suffix 插槽；
