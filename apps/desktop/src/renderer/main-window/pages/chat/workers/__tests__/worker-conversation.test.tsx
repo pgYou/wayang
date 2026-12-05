@@ -124,9 +124,9 @@ describe('WorkerConversation', () => {
    * 往上翻的意图（滚轮）一出现就停掉吸底：之后追加条目不再把列表拽回底部；滚回距底 ≤ 64px
    * 才恢复跟随（与回底按钮同一条线）。happy-dom 没有布局，滚动几何在这里手工立起来。
    */
-  it('a wheel-up stops the following; scrolling back within 64px of the bottom resumes it', () => {
-    const more = (n: number): ConversationEntry => ({ ...step, uuid: `a-${n}`, message: { role: 'assistant', content: `第 ${n} 步。` } }) as AssistantEntry;
-    render(loaded([user, step]), false);
+  const more = (n: number): ConversationEntry => ({ ...step, uuid: `a-${n}`, message: { role: 'assistant', content: `第 ${n} 步。` } }) as AssistantEntry;
+  /** 列表容器的手工几何（1000 高的列表装在 400 高的框里）：bottom 是当前底部位置，grow 让列表长高。 */
+  const stubScrollBox = (): { bottom: () => number; grow: (px: number) => void } => {
     const scroller = container.querySelector('[data-testid="worker-conversation"]') as HTMLElement;
     const geometry = { scrollHeight: 1000, clientHeight: 400 };
     let top = 0;
@@ -140,6 +140,13 @@ describe('WorkerConversation', () => {
         top = Math.max(0, Math.min(value, bottom()));
       },
     });
+    return { bottom, grow: (px) => { geometry.scrollHeight += px; } };
+  };
+
+  it('a wheel-up stops the following; scrolling back within 64px of the bottom resumes it', () => {
+    render(loaded([user, step]), false);
+    const scroller = container.querySelector('[data-testid="worker-conversation"]') as HTMLElement;
+    const { bottom, grow } = stubScrollBox();
     // The mount pin ran before the geometry existed: another render with new entries pins on the stubbed box.
     render(loaded([user, step, more(2)]), false);
     expect(scroller.scrollTop).toBe(bottom());
@@ -152,7 +159,7 @@ describe('WorkerConversation', () => {
       scroller.dispatchEvent(new Event('scroll'));
     });
     expect(container.querySelector('[data-testid="worker-conversation-bottom"]')).not.toBeNull();
-    geometry.scrollHeight += 300;
+    grow(300);
     render(loaded([user, step, more(2), more(3)]), false);
     // Still where the user left it — not pinned to the (now larger) bottom.
     expect(scroller.scrollTop).toBe(200);
@@ -161,8 +168,30 @@ describe('WorkerConversation', () => {
       scroller.scrollTop = bottom() - 40;
       scroller.dispatchEvent(new Event('scroll'));
     });
-    geometry.scrollHeight += 300;
+    grow(300);
     render(loaded([user, step, more(2), more(3), more(4)]), false);
     expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 触控板的小步上滚（每步都还在 64px 带内）：手势置锁后浏览器报出的 scroll 事件若只按「距底 ≤ 64px」
+   * 解锁，第一下就解开，紧跟的条目立刻把列表压回底部。与 ChatArea 同一缺陷、同一修法。
+   */
+  it('a small trackpad step up holds the lock: the entries right behind it do not drag the list back down', () => {
+    render(loaded([user, step]), false);
+    const scroller = container.querySelector('[data-testid="worker-conversation"]') as HTMLElement;
+    const { bottom, grow } = stubScrollBox();
+    render(loaded([user, step, more(2)]), false);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -12, bubbles: true }));
+      scroller.scrollTop = bottom() - 12;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    grow(300);
+    render(loaded([user, step, more(2), more(3)]), false);
+    // Still 12px up from the old bottom — not pinned to the new one.
+    expect(scroller.scrollTop).toBe(bottom() - 312);
   });
 });
