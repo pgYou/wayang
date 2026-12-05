@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { TURN_BAR_MAX_SCALE, turnBarVisualState, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/renderer/shared/components/ui/hover-card';
 import { cn } from '@/renderer/shared/lib/cn';
+import { useStopFollowing } from '../use-stop-following';
 import './turn-nav.scss';
 
 /**
@@ -53,6 +54,7 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
   /** 山峰焦点：hover/focus 到的那根；undefined = 无交互，回落 scroll active 色。 */
   const [focusIndex, setFocusIndex] = useState<number | undefined>(undefined);
   const railRef = useRef<HTMLDivElement>(null);
+  const stopFollowing = useStopFollowing();
   const getRailScrollElement = useCallback(() => railRef.current, []);
   const getRailItemKey = useCallback((index: number) => items[index]?.id ?? index, [items]);
 
@@ -120,9 +122,13 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
 
   const jumpTo = (item: TurnDot): void => {
     const el = scrollContainer?.querySelector(anchorSelector(item.id));
+    if (!el) return;
     const reduceMotion =
       typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    // 点圆点 = 要离开底部去看早先的轮次，与上滚同义：先停掉吸底跟随再滚过去，不然跳转
+    // 之后紧跟的流式片段会把列表拽回底部（跳转本身不是输入事件，锁认不出它）。
+    stopFollowing();
+    el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
   };
 
   return (

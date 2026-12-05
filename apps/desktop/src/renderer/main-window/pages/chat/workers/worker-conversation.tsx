@@ -54,7 +54,7 @@ export function WorkerConversation({ state, active }: { state: WorkerConversatio
 
   // 跟随的「锁」，与 ChatArea 同一套（use-scroll-lock）：往上翻的意图（滚轮、触摸、拖滚动条、
   // 翻页键）一出现就同步置 ref 停掉吸底；scroll 事件只负责「往下走并落回距底 ≤ 64px」时解锁。
-  const refreshAtBottom = useScrollLock(scrollerRef, pinnedRef, setAtBottom);
+  const { refreshAtBottom } = useScrollLock(scrollerRef, pinnedRef, setAtBottom);
 
   const items = useDisplayItems(state.entries);
   const lastAssistantId = useMemo(() => {

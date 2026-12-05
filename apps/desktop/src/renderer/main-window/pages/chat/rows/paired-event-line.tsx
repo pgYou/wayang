@@ -5,6 +5,7 @@ import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
 import { LINE_BADGE_CLASS, LINE_BUTTON_CLASS, LineCard, LineChevron, LineText } from './line-parts';
 import { revealGroupOf } from '../signal-groups';
+import { useStopFollowing } from '../use-stop-following';
 import type { PairState } from './paired-events-model';
 import type { PairedTool } from './paired-tool';
 import './paired-event-line.scss';
@@ -195,8 +196,15 @@ function endFlash(row: HTMLElement): void {
 
 /** 回应行展开卡里的跳转锚点：点一下回到被回应的那一行。 */
 export function PairJump({ target, label, testId }: { target: string; label: string; testId: string }) {
+  const stopFollowing = useStopFollowing();
+  const jump = (): void => {
+    // 同轮次导航：点回跳就是离开底部，先停掉吸底跟随再定位。locatePair 可能要等所在的 signal
+    // 组展开（动画）才真正 scrollIntoView——现在就置锁，期间到达的流式片段也不会把列表压回底部。
+    stopFollowing();
+    locatePair(target);
+  };
   return (
-    <button type="button" data-testid={testId} onClick={() => locatePair(target)} className={CARD_BUTTON_CLASS}>
+    <button type="button" data-testid={testId} onClick={jump} className={CARD_BUTTON_CLASS}>
       <ArrowUpIcon className="size-3" />
       {label}
     </button>
