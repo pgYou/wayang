@@ -146,6 +146,34 @@ describe('AskRecordItem', () => {
     expect(head.getAttribute('data-state')).toBe('closed');
   });
 
+  it('the header keeps the shared line form: the chevron follows the text, not pushed to the line end', () => {
+    act(() => {
+      root.render(
+        <AskRecordItem
+          tool={tool({ callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]), resultText: JSON.stringify([{ question: '迁移方式？', answer: '灰度' }]) })}
+        />,
+      );
+    });
+    const head = byTestId('ask-record', container);
+    // 图标 → 「向用户提问」→「n 题已回答」→ 箭头：箭头是行头的最后一个子元素、紧跟文字。
+    const icons = [...head.querySelectorAll('svg')];
+    expect(icons.map((icon) => icon.getAttribute('class'))).toEqual([expect.stringContaining('lucide-circle-check'), expect.stringContaining('lucide-chevron-right')]);
+    expect(head.lastElementChild).toBe(icons[1]);
+    expect(icons[1].getAttribute('class')).not.toContain('ml-auto');
+    // 可截断的是状态文字，箭头不会被长状态挤掉。
+    expect(byTestId('ask-record-status', container).className).toContain('min-w-0');
+  });
+
+  it('without a question to show there is no chevron', () => {
+    act(() => {
+      root.render(<AskRecordItem tool={tool({ callArgs: 'not json', resultText: '' })} />);
+    });
+    const head = byTestId('ask-record', container);
+    // Only the status icon; nothing to fold, so the header does not turn.
+    expect(head.querySelectorAll('svg')).toHaveLength(1);
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('while the user is still answering it says so instead of showing empty answers', () => {
     act(() => {
       root.render(<AskRecordItem tool={tool({ status: 'loading', callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]) })} />);
