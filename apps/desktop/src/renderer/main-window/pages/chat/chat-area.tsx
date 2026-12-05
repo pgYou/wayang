@@ -17,10 +17,14 @@ import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
 import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
+import { useScrollLock } from './use-scroll-lock';
 
 interface ChatAreaProps {
   busy: boolean;
 }
+
+/** 离底不超过这么多像素就算「在底部」：跟随的解锁线，也是回底按钮的显隐线。 */
+const AT_BOTTOM_PX = 64;
 
 /**
  * 滚动位置状态（页面级共享）：atBottom（距底 <64px）与 scrollToBottom。
@@ -62,6 +66,14 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const pinnedRef = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+
+  // 跟随的「锁」：用户一有往上翻的意图（滚轮、触摸、拖滚动条、翻页键）就停掉吸底，
+  // 之后新内容来了不再把列表拽回底部。只由输入事件触发（useScrollLock），scroll 事件
+  // 只负责解锁（见下）——程序化压底也会触发 scroll，靠它判锁定会把吸底误判成手势。
+  const stopFollowing = useCallback((): void => {
+    pinnedRef.current = false;
+  }, []);
+  useScrollLock(scrollRef, stopFollowing);
 
   const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
@@ -123,15 +135,16 @@ export function ChatArea({ busy }: ChatAreaProps) {
     if (!el) return;
     setScrollEl(el);
     const onScroll = (): void => {
-      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-      pinnedRef.current = bottom;
+      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX;
+      // scroll 只管解锁：回到距底 ≤ 64px 就恢复跟随。离开底部不在这里判——那是输入意图的事。
+      if (bottom) pinnedRef.current = true;
       setAtBottomState(bottom);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
-  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底。
+  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底；用户往上翻了（锁着）就直接 return。
   // 不用 scrollIntoView——commit 时刻浏览器尚未完成新行布局（markdown/
   // 代码块高度延迟确定），读到的是旧 scrollHeight，滚完后内容继续长高
   // 就停在半途。requestAnimationFrame 再压一次兜住异步布局。
@@ -180,7 +193,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
 
   return (
     <div className="relative min-h-0 flex-1 ">
-      <div ref={scrollRef} className="h-full overflow-y-auto py-6">
+      <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
         {isEmpty ? (
           <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
             {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
@@ -195,9 +208,10 @@ export function ChatArea({ busy }: ChatAreaProps) {
             </div>
           </div>
         ) : (
-          // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
+          // 底部留白（--chat-bottom = 输入栏卡片实测高度 + 24px，chat-page.scss）：Composer 以
+          // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
           // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
-          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-36 pl-(--chat-inset-left) pr-(--chat-inset-right)">
+          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
             {blocks.map((block, index) => (
               <TimelineBlock
                 key={blockKey(block)}

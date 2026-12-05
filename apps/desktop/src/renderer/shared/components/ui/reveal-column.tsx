@@ -21,6 +21,14 @@ export interface RevealColumnProps {
 }
 
 /**
+ * 系统要「减少动态效果」：reveal-column.scss 把栏宽过渡关了，切换时不会有 transitionend，
+ * 得和 instant 一样当场算到位（拖动区、裁切都挂在 settled 上，不能卡在过渡态）。
+ */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+}
+
+/**
  * 可展开的一栏：宽度在 0 ↔ width 之间缓动，同一行里的其他栏跟着平滑变窄、变宽。
  * 展开宽度可以给像素值，也可以给一个 CSS 变量名（随媒体查询变）。
  * 内容层宽度钉死，过渡中不重排，并钉在栏的右缘——展开时它原地不动，只是左缘逐渐露出来
@@ -33,11 +41,11 @@ export function RevealColumn({ open, width, widthVar, instant = false, className
   const [settled, setSettled] = useState(true);
   const wasOpen = useRef(open);
 
-  // 只在开合切换时进入「过渡中」；没有过渡（instant）就当场算到位。
+  // 只在开合切换时进入「过渡中」；没有过渡（instant、减少动态效果）就当场算到位。
   useLayoutEffect(() => {
     if (wasOpen.current === open) return;
     wasOpen.current = open;
-    setSettled(instant);
+    setSettled(instant || prefersReducedMotion());
   }, [open, instant]);
 
   // 宽度是运行期的值：提交后、绘制前写到元素上，首次挂载不会从 auto 过渡。

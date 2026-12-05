@@ -119,4 +119,50 @@ describe('WorkerConversation', () => {
     expect(dots.querySelector('.wayang-loading-dots')).not.toBeNull();
     expect((container.querySelector('.wayang-assistant-row') as Node).compareDocumentPosition(dots) & 4).toBeTruthy();
   });
+
+  /**
+   * 往上翻的意图（滚轮）一出现就停掉吸底：之后追加条目不再把列表拽回底部；滚回距底 ≤ 64px
+   * 才恢复跟随（与回底按钮同一条线）。happy-dom 没有布局，滚动几何在这里手工立起来。
+   */
+  it('a wheel-up stops the following; scrolling back within 64px of the bottom resumes it', () => {
+    const more = (n: number): ConversationEntry => ({ ...step, uuid: `a-${n}`, message: { role: 'assistant', content: `第 ${n} 步。` } }) as AssistantEntry;
+    render(loaded([user, step]), false);
+    const scroller = container.querySelector('[data-testid="worker-conversation"]') as HTMLElement;
+    const geometry = { scrollHeight: 1000, clientHeight: 400 };
+    let top = 0;
+    const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, bottom()));
+      },
+    });
+    // The mount pin ran before the geometry existed: another render with new entries pins on the stubbed box.
+    render(loaded([user, step, more(2)]), false);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    });
+    act(() => {
+      scroller.scrollTop = 200;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(container.querySelector('[data-testid="worker-conversation-bottom"]')).not.toBeNull();
+    geometry.scrollHeight += 300;
+    render(loaded([user, step, more(2), more(3)]), false);
+    // Still where the user left it — not pinned to the (now larger) bottom.
+    expect(scroller.scrollTop).toBe(200);
+
+    act(() => {
+      scroller.scrollTop = bottom() - 40;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    geometry.scrollHeight += 300;
+    render(loaded([user, step, more(2), more(3), more(4)]), false);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
 });

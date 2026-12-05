@@ -15,6 +15,7 @@ import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Textarea } from '@/renderer/shared/components/ui/textarea';
 import { cn } from '@/renderer/shared/lib/cn';
 import { MarkdownContent } from '../markdown/markdown-content';
+import { useComposerHeight } from './use-composer-height';
 
 interface AskPanelProps {
   /** The pending ask_user_question call; the question on screen is `questions[index]`. */
@@ -42,10 +43,13 @@ function defaultIndexAmong(values: string[], defaultValue: string | undefined): 
  * ask_user_question 的回答面板：占输入栏的位置（fixed 在 sender 区域，不受滚动影响），
  * 一次调用里的多道题逐题显示。右上角是进度和关闭；关闭 = 剩下的题全部跳过。
  * 选项竖排、一整行一个，select 的最后一项固定是「其他（自行输入）」。
+ * 面板高度和 Composer 走同一套测量（useComposerHeight）：对话列表底部留白据此算。
  */
 export function AskPanel({ pending, onAnswer }: AskPanelProps) {
   const question = pending.questions[pending.index];
   const total = pending.questions.length;
+  // ref 回调：面板渲染出来就 observe，卸下就 disconnect（question 为空时不渲染，ref 收到 null）。
+  const panelHeightRef = useComposerHeight();
   if (!question) return null;
 
   // 关闭 = 剩下的题（含当前这题）全部跳过。答案一题一送、按顺序到达。
@@ -57,6 +61,7 @@ export function AskPanel({ pending, onAnswer }: AskPanelProps) {
     // 与 Composer 同一个浮层容器（居中限宽 + 底距 + 点击穿透）。
     <div className="pointer-events-none flex h-full justify-center px-11 pb-4">
       <div
+        ref={panelHeightRef}
         data-testid="ask-panel"
         className="wayang-composer-float--raised pointer-events-auto flex w-full max-w-240 flex-col gap-3 rounded-xl border border-border bg-background p-4"
       >

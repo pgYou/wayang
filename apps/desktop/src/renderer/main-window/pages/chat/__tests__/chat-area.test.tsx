@@ -412,3 +412,134 @@ describe('ChatArea tail activity dots', () => {
     expect(dots()).toBeNull();
   });
 });
+
+/**
+ * 吸底跟随 vs 往上翻的手势：滚轮上滚、拖滚动条、PageUp 这类「往上翻」的意图一出现就停掉
+ * 跟随，新内容来了不再把列表拽回底部；滚回距底 ≤ 64px 才恢复。scroll 事件只管解锁——
+ * 程序化压底也会触发 scroll，不能靠它判锁定。
+ * happy-dom 没有布局：滚动几何（scrollHeight / clientHeight / 带钳位的 scrollTop）在这里手工立起来。
+ */
+describe('ChatArea scroll lock', () => {
+  let root: Root;
+  let container: HTMLElement;
+  let scroller: HTMLElement;
+  const geometry = { scrollHeight: 1000, clientHeight: 400 };
+  let top = 0;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    act(() => {
+      root.render(<ChatArea busy={false} />);
+    });
+    scroller = byTestId('chat-scroller', container);
+    top = 0;
+    const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, bottom()));
+      },
+    });
+    // The mount pin ran before the geometry existed: feed the list again so the pin lands on the stubbed box.
+    act(() => {
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+  });
+
+  const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+  /** The list moved (by the user or by the pin) and the browser reports it. */
+  const scrollTo = (value: number): void => {
+    act(() => {
+      scroller.scrollTop = value;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  const intent = (event: Event): void => {
+    act(() => {
+      scroller.dispatchEvent(event);
+    });
+  };
+  const wheelUp = (): void => intent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+  /** More output arrives while the controller streams: the list grows and ChatArea re-renders. */
+  const grow = (n: number): void => {
+    const entry = {
+      type: EEntryType.Assistant,
+      uuid: `live-${n}`,
+      parentUuid: null,
+      sessionId: 's-1',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      message: { role: 'assistant', content: `streamed ${n}` },
+    } as AssistantEntry;
+    act(() => {
+      geometry.scrollHeight += 300;
+      wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [entry] });
+    });
+  };
+
+  it('follows while pinned — new output keeps the list at the bottom, and the pin itself never counts as a gesture', () => {
+    expect(scroller.scrollTop).toBe(bottom());
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a wheel-up stops the following: streamed output no longer drags the list down; scrolling back within 64px resumes it', () => {
+    wheelUp();
+    scrollTo(200);
+    expect(scroller.scrollTop).toBe(200);
+    grow(1);
+    // Still where the user left it — not pinned to the (now larger) bottom.
+    expect(scroller.scrollTop).toBe(200);
+
+    // Back near the bottom (≤ 64px away): following resumes, and the next output pins again.
+    scrollTo(bottom() - 40);
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('PageUp and a drag on the scrollbar lock too; a click on the content does not', () => {
+    // A 6px scrollbar at the right edge of a 500px-wide box.
+    Object.defineProperty(scroller, 'offsetWidth', { configurable: true, get: () => 406 });
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => 400 });
+    scroller.getBoundingClientRect = () => ({ right: 500 }) as DOMRect;
+
+    intent(new PointerEvent('pointerdown', { clientX: 300, bubbles: true }));
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    intent(new PointerEvent('pointerdown', { clientX: 498, bubbles: true }));
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+
+    scrollTo(bottom());
+    intent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    scrollTo(100);
+    grow(3);
+    expect(scroller.scrollTop).toBe(100);
+  });
+
+  it('a wheel-up on a list shorter than the viewport locks nothing — there is nowhere to scroll up to', () => {
+    geometry.scrollHeight = 300;
+    wheelUp();
+    // Output makes the list outgrow the viewport: following was never switched off.
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+});
