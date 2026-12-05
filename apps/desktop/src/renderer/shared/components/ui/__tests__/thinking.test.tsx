@@ -97,6 +97,21 @@ describe('Thinking — 耗时标签', () => {
     act(() => root.unmount());
   });
 
+  it('行头 hover 与时间线行头一致：只把字色转成前景色、不铺底色；行内子元素不自带灰色、跟着行色走', () => {
+    const root = render(container, { loading: false, startedAt: Date.now(), durationMs: 1_000, children: '推理文本' });
+    const header = container.querySelector('.wayang-thinking-header') as HTMLElement;
+    expect(header.className).toContain('h-6');
+    expect(header.className).toContain('text-muted-foreground');
+    expect(header.className).toContain('transition-colors');
+    expect(header.className).toContain('hover:text-foreground');
+    expect(header.className).not.toContain('hover:bg-muted');
+    // 大脑图标（结束后）、标题、折叠箭头都不自带灰色：hover 转色能作用到它们。
+    for (const child of header.children) {
+      expect(child.className).not.toContain('text-muted-foreground');
+    }
+    act(() => root.unmount());
+  });
+
   it('行头与时间线的行同一个形式：大脑图标在最前，折叠箭头跟在文字后面', () => {
     const root = render(container, { loading: true, startedAt: Date.now(), children: '推理文本' });
     const header = container.querySelector('.wayang-thinking-header') as HTMLElement;
