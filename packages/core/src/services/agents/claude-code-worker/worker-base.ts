@@ -35,9 +35,24 @@ export class ClaudeWorkerBase {
   readonly workspaceDir: string;
   protected readonly logger: Logger;
   protected readonly abortController = new AbortController();
+  /**
+   * Result of record: the LAST turn's result (a multi-turn run overwrites it
+   * turn by turn), returned by run() and reported by getLiveStatus. It stays
+   * set across a turn boundary, so it cannot tell whether the CURRENT turn is
+   * still undecided — that is what the two turn counters below are for.
+   */
   protected _terminalResult: WorkerResult | null = null;
   /** True once the SDK message stream of the current run has closed (issue #16). */
   protected _streamEnded = false;
+  /**
+   * Turns handed to the CLI this run: the task prompt plus every controller
+   * message the prompt iterator delivered. The CLI answers each with one result
+   * (`_resultsReceived`), so `_turnsOpened > _resultsReceived` means a turn is
+   * in flight — the progress gate of worker-stream.ts (progressGuardsOpen).
+   */
+  protected _turnsOpened = 0;
+  /** SDK result messages processed this run — one per turn the CLI answered. */
+  protected _resultsReceived = 0;
 
   // --- Controller messaging via streamInput ---
   protected _messageQueue: string[] = [];

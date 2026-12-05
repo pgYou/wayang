@@ -37,6 +37,10 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     this._inputClosed = false;
     this._runInFlight = true;
     this._pendingToolSteps = [];
+    // The task prompt is the first turn and is in flight from here on (the SDK
+    // pulls it as the very first prompt), so the progress gate starts open.
+    this._turnsOpened = 1;
+    this._resultsReceived = 0;
     // Idle progress net for this run: the sealed assistant texts are its
     // candidates; the explicit update_progress tool below reports through it.
     this.startProgressFallback(onProgress);
@@ -311,6 +315,15 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
               break; // queue non-empty → deliver at the next turn boundary
             }
             const msg = this._messageQueue.shift()!;
+            // Every prompt handed over is a turn the CLI answers with its own
+            // result. Handed over with nothing else in flight (the result
+            // race above), it opens the next turn right now: per-turn progress
+            // reset. A mid-turn delivery needs no reset — the turn in flight
+            // keeps its gate and window, and its result resets for the parked
+            // prompt (handleResultMessage).
+            const wasInFlight = this.turnInFlight();
+            this._turnsOpened += 1;
+            if (!wasInFlight) this.beginTurnProgress();
             return {
               value: {
                 type: 'user' as const,

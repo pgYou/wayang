@@ -345,6 +345,142 @@ describe('ClaudeCodeWorker', () => {
     await runPromise;
   });
 
+  // --- Multi-turn harness ---
+
+  /**
+   * Scripts query() the way the real SDK (0.2.x) runs a multi-turn session:
+   * streamInput pulls the first prompt, then eagerly pulls the next one — which
+   * parks inside the worker's iterator while its queue is empty — and the CLI
+   * answers EVERY prompt with one turn, draining pulled prompts strictly
+   * between turns. The controller message queued during turn 1 is handed over
+   * at the parked pull, so the CLI runs it as turn 2 right after turn 1's
+   * result — the path a real multi-turn run takes (a message racing in after
+   * the result enters the same turn-2 state through the iterator's other
+   * branch). Turn 2 texts are sealed on demand (sealText); release() ends
+   * turn 2 with its own result.
+   */
+  function scriptTwoTurnRun() {
+    const prompts: string[] = [];
+    const pendingTexts: string[] = [];
+    let textSealed: (() => void) | null = null;
+    let markTurn1Text!: () => void;
+    let markTurn2Open!: () => void;
+    let released = false;
+    const turn1Text = new Promise<void>((resolve) => { markTurn1Text = resolve; });
+    const turn2Open = new Promise<void>((resolve) => { markTurn2Open = resolve; });
+    const wake = () => { textSealed?.(); textSealed = null; };
+    const sealText = (text: string) => { pendingTexts.push(text); wake(); };
+    const release = () => { released = true; wake(); };
+
+    mockQuery.mockImplementation(((args: any) => {
+      const iterator = (args.prompt as AsyncIterable<{ message: { content: string } }>)[Symbol.asyncIterator]();
+      async function* sdkStream() {
+        const initial = await iterator.next();
+        prompts.push(initial.value.message.content);
+        let pull = iterator.next(); // streamInput's eager pull — parks while the queue is empty
+        yield makeAssistantMessage('turn one text');
+        markTurn1Text();
+        const queued = await pull; // the controller message queued during turn 1
+        prompts.push(queued.value.message.content);
+        pull = iterator.next(); // parks again; turn 1's result wakes it → done (nothing queued)
+        yield makeSuccessResult('turn one done');
+        markTurn2Open(); // the CLI runs the parked prompt as turn 2
+        for (;;) {
+          if (pendingTexts.length > 0) { yield makeAssistantMessage(pendingTexts.shift()!); continue; }
+          if (released) break;
+          await new Promise<void>((resolve) => { textSealed = resolve; });
+        }
+        yield makeSuccessResult('turn two done');
+        // Input closed after turn 1's result (nothing queued): the parked pull saw done.
+        if (!(await pull).done) throw new Error('unexpected extra prompt');
+      }
+      return sdkStream();
+    }) as any);
+
+    return { prompts, turn1Text, turn2Open, sealText, release };
+  }
+
+  describe('multi-turn run: the progress fallback is reset per turn', () => {
+    it('a queued message opens turn 2: the net is re-armed, turn 1 text is never replayed, turn 2 text fires once after 3 minutes', async () => {
+      const onProgress = vi.fn();
+      const cli = scriptTwoTurnRun();
+      const worker = createWorker();
+      const runPromise = worker.run(makeTask(), {}, onProgress);
+
+      await vi.advanceTimersByTimeAsync(0);
+      await cli.turn1Text; // turn 1 is running
+      expect(worker.acceptMessage('also cover the error paths')).toBe(true);
+      await cli.turn2Open; // turn 1's result landed; the CLI picked the parked prompt up
+      expect(cli.prompts[1]).toBe('[Controller message] also cover the error paths');
+
+      // Turn 2 is undecided: the gate is open and exactly one idle window is armed.
+      expect((worker as any).progressGuardsOpen()).toBe(true);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Turn 1's text (a duplicate of its result) is not a turn-2 candidate:
+      // a turn 2 that stays silent for a whole window reports nothing.
+      await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
+      expect(onProgress).not.toHaveBeenCalled();
+
+      const turn2Text = 'turn two: ' + '𝄞'.repeat(MAX_PROGRESS_CHARS);
+      cli.sealText(turn2Text);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 1);
+      expect(onProgress).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      expect(onProgress).toHaveBeenCalledWith('turn two: ' + '𝄞'.repeat(MAX_PROGRESS_CHARS - 10));
+
+      // The fire restarted the window: nothing new sealed → nothing more.
+      await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
+      expect(onProgress).toHaveBeenCalledTimes(1);
+
+      // The LAST result stays the result of record.
+      cli.release();
+      expect(await runPromise).toMatchObject({ status: 'completed', summary: 'turn two done' });
+    });
+
+    it('an explicit update_progress in turn 2 reports at once and restarts the silence window', async () => {
+      const onProgress = vi.fn();
+      const cli = scriptTwoTurnRun();
+      const worker = createWorker();
+      const runPromise = worker.run(makeTask(), {}, onProgress);
+      await vi.advanceTimersByTimeAsync(0);
+      await cli.turn1Text;
+      worker.acceptMessage('also check the edge cases');
+      await cli.turn2Open;
+      cli.sealText('turn two draft');
+      await vi.advanceTimersByTimeAsync(0);
+
+      const server = (mockQuery.mock.calls[0][0] as any).options.mcpServers.wayang;
+      const tool = server.tools.find((t: { name: string }) => t.name === 'update_progress');
+
+      // Two minutes into turn 2's window an explicit report lands ...
+      await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 60_000);
+      const out = await tool.handler({ message: 'turn two explicit progress' });
+      expect(out.isError).toBeUndefined();
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      expect(onProgress).toHaveBeenCalledWith('turn two explicit progress');
+
+      // ... and restarts the window: the original one would have expired 60 s later.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(onProgress).toHaveBeenCalledTimes(1);
+
+      // Text sealed after the report is the next candidate, due a full window
+      // after the report (the draft sealed before it stays covered).
+      cli.sealText('turn two later text');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 60_000 - 1);
+      expect(onProgress).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onProgress).toHaveBeenCalledTimes(2);
+      expect(onProgress).toHaveBeenLastCalledWith('turn two later text');
+
+      cli.release();
+      await runPromise;
+    });
+  });
+
   it('injects update_progress whenever onProgress exists, ask_question only with inquiry support, nothing without either', async () => {
     mockQuery.mockReturnValue(asyncYield([makeSuccessResult('done')]) as any);
     const names = () => ((mockQuery.mock.calls.at(-1)![0] as any).options.mcpServers?.wayang.tools ?? []).map((t: { name: string }) => t.name);
