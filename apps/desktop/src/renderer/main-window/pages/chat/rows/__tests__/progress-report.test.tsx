@@ -47,6 +47,12 @@ describe('parseProgressReport', () => {
     expect(parseProgressReport(JSON.stringify({ percent: 40 }))).toEqual({ message: '', percent: 40 });
     expect(parseProgressReport(JSON.stringify({ message: '整理中' }))).toEqual({ message: '整理中', percent: undefined });
   });
+
+  it('percent is clamped to 0–100 on the way in: old transcripts were never validated by core', () => {
+    expect(parseProgressReport(JSON.stringify({ message: '迁移中', percent: 150 }))).toEqual({ message: '迁移中', percent: 100 });
+    expect(parseProgressReport(JSON.stringify({ message: '迁移中', percent: -5 }))).toEqual({ message: '迁移中', percent: 0 });
+    expect(parseProgressReport(JSON.stringify({ message: '迁移中', percent: 40.5 }))).toEqual({ message: '迁移中', percent: 40.5 });
+  });
 });
 
 describe('progressHeadline', () => {
@@ -54,6 +60,14 @@ describe('progressHeadline', () => {
     expect(progressHeadline({ message: '正在迁移用户表', percent: 40 })).toBe('正在迁移用户表（40%）');
     expect(progressHeadline({ message: '整理中' })).toBe('整理中');
     expect(progressHeadline({ message: '', percent: 40 })).toBe('进度上报（40%）');
+  });
+
+  it('the rendered percent is finite and clamped to 0–100; anything else drops the fragment', () => {
+    expect(progressHeadline({ message: '迁移中', percent: 150 })).toBe('迁移中（100%）');
+    expect(progressHeadline({ message: '迁移中', percent: -5 })).toBe('迁移中（0%）');
+    expect(progressHeadline({ message: '迁移中', percent: NaN })).toBe('迁移中');
+    expect(progressHeadline({ message: '迁移中', percent: Number.POSITIVE_INFINITY })).toBe('迁移中');
+    expect(progressHeadline({ message: '迁移中' })).toBe('迁移中');
   });
 
   it('a report without a readable message falls back to the fixed label', () => {
@@ -141,6 +155,17 @@ describe('ProgressReportItem', () => {
   it('a percent without a message is kept: 「进度上报（n%）」', () => {
     renderTool({ callArgs: JSON.stringify({ percent: 65 }) });
     expect(byTestId('progress-report-text', container).textContent).toBe('进度上报（65%）');
+  });
+
+  it('an out-of-range percent from an old transcript is clamped on the header; a non-finite one is left out', () => {
+    renderTool({ callArgs: JSON.stringify({ message: '迁移中', percent: 150 }) });
+    expect(byTestId('progress-report-text', container).textContent).toBe('迁移中（100%）');
+    renderTool({ callArgs: JSON.stringify({ message: '迁移中', percent: -5 }) });
+    expect(byTestId('progress-report-text', container).textContent).toBe('迁移中（0%）');
+    renderTool({ callArgs: JSON.stringify({ message: '迁移中', percent: NaN }) });
+    expect(byTestId('progress-report-text', container).textContent).toBe('迁移中');
+    renderTool({ callArgs: JSON.stringify({ message: '迁移中' }) });
+    expect(byTestId('progress-report-text', container).textContent).toBe('迁移中');
   });
 
   it('state colors: loading sky, error destructive — with the failed output labelled as such', () => {
