@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { WorkerAgent } from '@/services/agents/worker-agent';
 import { SkillRegistry } from '@/services/skills/registry';
 import { mockModel, createMockCtx } from '@/__tests__/helpers';
+import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS } from '@/services/agents/progress-fallback';
 import { EEntryType } from '@wayang-ai/protocol';
 import type { ModelMessage } from 'ai';
 
@@ -494,5 +495,122 @@ describe('WorkerAgent controller-message injection', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => {
+  beforeEach(() => {
+    vi.mocked(streamText).mockReset();
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const TASK = { id: 't-pf', title: 'progress', description: 'test', workerId: 'w-pf', priority: 'normal', status: 'running', createdAt: 0 } as const;
+
+  /**
+   * A run that finishes ONE step with `text` (onStepFinish → the text is
+   * sealed as the fallback candidate) and then parks mid-stream until
+   * released — the model is "thinking" about its next step, so the run stays
+   * in flight. Advancing stays under the 5-minute LLM watchdog on purpose.
+   */
+  function parkedStep(text: string): () => void {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(streamText).mockImplementation(((opts: any) => {
+      const stream = (async function* () {
+        yield text;
+        opts.onStepFinish?.({ text, usage: { inputTokens: 1, outputTokens: 1 }, finishReason: 'stop' });
+        await gate;
+      })();
+      return {
+        fullStream: asParts(stream),
+        text: Promise.resolve(text),
+        toolResults: Promise.resolve([]),
+        usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+      };
+    }) as any);
+    return release;
+  }
+
+  /** Let the mocked stream deliver its chunks and the step finish. */
+  const flush = async () => { for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0); };
+
+  it('no per-step forwarding: the step text is reported once after 3 minutes, clipped to 200 code points', async () => {
+    const release = parkedStep('𝄞'.repeat(MAX_PROGRESS_CHARS + 50));
+    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const onProgress = vi.fn();
+    const runPromise = worker.run({ ...TASK }, {}, onProgress);
+    await flush();
+
+    // The step finished with text — nothing is forwarded any more.
+    expect(onProgress).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 1);
+    expect(onProgress).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS));
+
+    // The fallback restarted the window: nothing new sealed → nothing more.
+    await vi.advanceTimersByTimeAsync(119_000);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+
+    release();
+    await runPromise;
+  });
+
+  it('an explicit update_progress reports at once, covers the earlier text and resets the silence window', async () => {
+    const release = parkedStep('text sealed before the call');
+    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const onProgress = vi.fn();
+    const runPromise = worker.run({ ...TASK }, {}, onProgress);
+    await flush();
+
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 30_000);
+    expect(worker.reportProgress('explicit progress')).toBe(true);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('explicit progress');
+
+    // The ORIGINAL window would have expired here — the explicit call moved it.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    // Nothing new is sealed, and the covered text is never replayed.
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+
+    release();
+    await runPromise;
+  });
+
+  it('reportProgress declines outside a run and after abort (the engine then emits directly)', async () => {
+    expect(new WorkerAgent(mockModel, createMockCtx(), skills).reportProgress('no run')).toBe(false);
+
+    const release = parkedStep('some text');
+    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const onProgress = vi.fn();
+    const runPromise = worker.run({ ...TASK }, {}, onProgress);
+    await flush();
+    worker.abort();
+    expect(worker.reportProgress('too late')).toBe(false);
+    expect(onProgress).not.toHaveBeenCalled();
+    release();
+    await runPromise;
+  });
+
+  it('nothing is reported once the run has ended', async () => {
+    vi.mocked(streamText).mockImplementation(((opts: any) => {
+      opts.onStepFinish?.({ text: 'final words', usage: { inputTokens: 1, outputTokens: 1 }, finishReason: 'stop' });
+      return {
+        fullStream: asParts((async function* () { yield 'final words'; })()),
+        text: Promise.resolve('final words'),
+        toolResults: Promise.resolve([]),
+        usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+      };
+    }) as any);
+    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const onProgress = vi.fn();
+    await worker.run({ ...TASK }, {}, onProgress); // ends without done/fail
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
+    expect(onProgress).not.toHaveBeenCalled();
   });
 });

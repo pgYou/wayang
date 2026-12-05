@@ -148,7 +148,8 @@ export interface ControllerToolDeps {
 
 export interface WorkerToolDeps {
   listTasks: (status?: TaskDetail['status']) => TaskDetail[];
-  reportProgress: (message: string, percent?: number) => void;
+  /** One explicit update_progress (message only, length already validated by the tool). */
+  reportProgress: (message: string) => void;
   /**
    * The worker's workspace (its cwd and file-tool root) — REQUIRED since
    * monorepo-design 4.2: core never falls back to the process startup

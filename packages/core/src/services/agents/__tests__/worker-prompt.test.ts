@@ -56,4 +56,27 @@ describe('worker prompt — closing contract', () => {
     // Long tasks report one line per verifiable step, not saved for the end.
     expect(prompt).toContain('one update_progress line per verifiable step as it lands');
   });
+
+  it('states the shared update_progress rule: message only (no percent), 200 characters, details in done/fail, 3-minute fallback', () => {
+    const prompt = buildWorkerSystemPrompt(
+      createMockCtx({ sessionDir: path.join(homeDir, '.wayang', 'sessions', 's-2'), workspaceDir: homeDir }),
+      new SkillRegistry([]),
+      homeDir,
+    );
+    // The section runs from its heading to the next top-level heading.
+    const start = prompt.indexOf('# Progress reporting');
+    const end = prompt.indexOf('\n# ', start + 1);
+    const block = prompt.slice(start, end === -1 ? undefined : end);
+
+    expect(block).toContain('at most 200 characters');
+    expect(block).toContain('rejected with an error and NOT reported');
+    expect(block).toContain('done`/`fail` summary');
+    expect(block).toContain('详细内容请在结束时使用 done/fail 工具上报');
+    expect(block).toContain('There is no percentage');
+    expect(block).toContain('3 minutes pass with no update_progress');
+    expect(block).toContain('first 200 characters');
+    // The old percent wording is gone from the whole prompt.
+    expect(prompt).not.toContain('update_progress(100%)');
+    expect(prompt).not.toContain('(N%)');
+  });
 });
