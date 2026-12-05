@@ -1,6 +1,6 @@
 {
   "name": "wayang-ai",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Wayang — multi-agent orchestration platform（monorepo workspace 根；对外发布单元为 @wayang-ai/cli）",
   "type": "module",

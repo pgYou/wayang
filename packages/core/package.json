@@ -1,6 +1,6 @@
 {
   "name": "@wayang-ai/core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Wayang core — services, infrastructure and the server",
   "type": "module",
