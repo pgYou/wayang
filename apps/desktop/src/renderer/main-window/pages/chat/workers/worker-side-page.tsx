@@ -151,7 +151,8 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
               )}
               {/* 会话区的最小可见高度：详情卡展开后限高、可收缩，这里兜住底部，详情再长列表也不会被挤没。 */}
               <div className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
-                <WorkerConversation state={conversation} active={running} />
+                {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。 */}
+                <WorkerConversation workerId={active.workerId} state={conversation} active={running} />
               </div>
               {running ? (
                 <div className="wayang-worker-side__status" data-testid="worker-status">

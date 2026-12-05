@@ -67,6 +67,39 @@ describe('parseProgressReport', () => {
     expect(parseProgressReport({ message: '迁移中', percent: 150 })).toEqual({ message: '迁移中', percent: 100 });
     expect(parseProgressReport({ message: '迁移中', percent: -5 })).toEqual({ message: '迁移中', percent: 0 });
   });
+
+  /**
+   * ACP 通道的落盘形态（review M3）：arguments 是整份 rawInput 的 JSON 字符串——core 的 acp/event-mapper
+   * 只从 rawInput 取工具名，arguments 原样落盘，message / percent 包在 params 里、外面挂着 toolName
+   * （{"params":{"message":…,"percent":…},"toolName":"mcp__wayang__update_progress"}）。只读顶层的话
+   * 行头只剩「进度上报」。字符串 / 对象两种载体与「顶层 / params 嵌套」两种结构正交组合。
+   */
+  it('reads the ACP shape: the arguments nested under params beside the toolName key, as a string or as an object', () => {
+    const nested = { params: { message: '正在迁移用户表', percent: 40 }, toolName: 'mcp__wayang__update_progress' };
+    expect(parseProgressReport(JSON.stringify(nested))).toEqual({ message: '正在迁移用户表', percent: 40 });
+    expect(parseProgressReport(nested)).toEqual({ message: '正在迁移用户表', percent: 40 });
+    // 经延迟执行器（core acp/mcp-tool-identity 实测形态）：params.toolName 才是真身份，参数与它平铺，
+    // 或再包一层 params。
+    expect(parseProgressReport(JSON.stringify({ toolName: 'DeferExecuteTool', params: { toolName: 'mcp__wayang__update_progress', message: '整理中', percent: 65 } }))).toEqual({ message: '整理中', percent: 65 });
+    expect(parseProgressReport(JSON.stringify({ toolName: 'DeferExecuteTool', params: { toolName: 'mcp__wayang__update_progress', params: { message: '收尾中' } } }))).toEqual({ message: '收尾中', percent: undefined });
+    // 顶层的 message 仍然优先：params 里有什么都不看。
+    expect(parseProgressReport({ message: '顶层', percent: 10, params: { message: '里层', percent: 20 } })).toEqual({ message: '顶层', percent: 10 });
+  });
+
+  it('a malformed params never throws: it is skipped like any unreadable field', () => {
+    expect(parseProgressReport(JSON.stringify({ params: 'oops', toolName: 'mcp__wayang__update_progress' }))).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ params: 42 })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ params: null })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ params: ['message'] })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ params: { params: 'message' } })).toEqual({ message: '', percent: undefined });
+    // Identity only, no arguments at all.
+    expect(parseProgressReport({ params: { toolName: 'mcp__wayang__update_progress' } })).toEqual({ message: '', percent: undefined });
+    // Same field typing rules and the same clamp one level in.
+    expect(parseProgressReport({ params: { message: 42, percent: '40' } })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ params: { message: '  迁移中  ', percent: 150 } })).toEqual({ message: '迁移中', percent: 100 });
+    // percent alone under params is still worth showing.
+    expect(parseProgressReport({ params: { percent: 40 } })).toEqual({ message: '', percent: 40 });
+  });
 });
 
 describe('isUpdateProgressTool', () => {
@@ -249,6 +282,20 @@ describe('ProgressReportItem', () => {
     expect(byTestId('progress-report-text', container).textContent).toBe('整理中（65%）');
     expect(byTestId('progress-report-card', container).textContent).toContain('"percent":65');
     expect(container.textContent).not.toContain('mcp__wayang__');
+  });
+
+  /** ACP worker 的真实落盘形态：整份 rawInput 的 JSON 字符串，message / percent 在 params 里、外面是 toolName。 */
+  it('the ACP transcript shape (arguments nested under params, toolName beside them) drives the header like the flat shape', () => {
+    const args = JSON.stringify({ params: { message: '正在迁移用户表', percent: 40 }, toolName: 'mcp__wayang__update_progress' });
+    renderTool({ toolName: 'mcp__wayang__update_progress', callArgs: args, resultText: RESULT });
+    const head = byTestId('progress-report', container);
+    expect(byTestId('progress-report-label', container).textContent).toBe('进度上报');
+    expect(byTestId('progress-report-text', container).textContent).toBe('正在迁移用户表（40%）');
+    expect(head.textContent).toBe('进度上报正在迁移用户表（40%）');
+    expect(head.textContent).not.toContain('"params"');
+    expect(head.textContent).not.toContain('mcp__wayang__');
+    // 展开后仍是原样的整份参数（数据保真）。
+    expect(byTestId('progress-report-card', container).textContent).toContain(args);
   });
 });
 

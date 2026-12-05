@@ -305,4 +305,53 @@ describe('WorkerSidePage', () => {
     const order = Array.from(side.children).map((el) => el.getAttribute('data-testid') ?? el.className.split(' ')[0]);
     expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'task-detail', 'worker-conversation-area', 'worker-status']);
   });
+
+  /**
+   * 切换 worker（切 tab）时跟随回到默认：WorkerConversation 不随切换重挂载，上一个 worker 里往上翻锁住的
+   * 状态不能带进下一个——否则新 worker 的会话到了不自动滚底、回底按钮一直亮着。身份是 workerId；
+   * 新 worker 的第一页读回来之前列表还显示旧 worker 的条目（use-worker-conversation 保留旧条目到新页到达），
+   * 复位只动意图、不动列表，新条目到达时按默认跟随压到底、按钮收起。
+   * happy-dom 没有布局：滚动几何（1000 高的列表装在 400 高的框里）手工立起来。
+   */
+  it('switching to another worker while locked restores following: its conversation pins to the bottom and the back-to-bottom button goes away', async () => {
+    const w2Step = { ...stepEntry, uuid: 'a-w2', message: { role: 'assistant', content: 'w2 的第一步。' } } as AssistantEntry;
+    readWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
+      Promise.resolve(page(workerId === 'w2' ? [userEntry, stepEntry, w2Step] : [userEntry, stepEntry])),
+    );
+    render();
+    await flush();
+    const scroller = byTestId('worker-conversation', container);
+    const geometry = { scrollHeight: 1000, clientHeight: 400 };
+    let top = 0;
+    const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, bottom()));
+      },
+    });
+    // Locked on w1's conversation, 200px up from its bottom; the back-to-bottom button shows.
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      scroller.scrollTop = 200;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
+
+    // Select w2: its page has not landed yet, w1's entries stay on screen where the reader left them.
+    render(makeController({ side: { tabs: ['w1', 'w2'], activeTab: 'w2' } }));
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
+
+    // w2's page lands: following is back to default — pinned to the bottom, button gone.
+    geometry.scrollHeight += 300;
+    await flush();
+    expect(scroller.textContent).toContain('w2 的第一步');
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('worker-conversation-bottom', container)).toBeNull();
+  });
 });

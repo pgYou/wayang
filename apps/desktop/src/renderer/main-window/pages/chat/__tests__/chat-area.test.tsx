@@ -769,4 +769,77 @@ describe('ChatArea scroll lock', () => {
     grow(2);
     expect(scroller.scrollTop).toBe(bottom());
   });
+
+  /**
+   * 会话身份变化（切换会话、懒新会话的 server 会话在首条消息时建立）：跟随回到默认。ChatArea 不随切换
+   * 重挂载（切换走 IPC + store.rehydrate），上一场里往上翻锁住的 pinnedRef 会残留——不复位的话新会话
+   * 不自动滚底。身份信号是 connection.sessionId：server ready 时报出，先于新内容到达；此时列表还是
+   * 旧内容，复位只动意图、不动列表（按钮照旧内容的几何留着），新内容到达时吸底 effect 按默认的跟随压到底，
+   * 按钮随压底收起。
+   */
+  it('switching sessions while locked restores following: the new session pins to the bottom and the back-to-bottom button goes away', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // The switch in flight (no session id yet) is not an identity: nothing moves.
+    act(() => {
+      wayangStore.applyStatus({ phase: 'connecting', detail: 'switching session (resume:s-2)' });
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // server ready 报出新会话；rehydrate 还没回来，列表仍是旧内容、停在读者翻上去的位置。
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-2' });
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // 新会话的内容到了（新会话的几何）：跟随已复位，压到底，按钮随即收起。
+    act(() => {
+      geometry.scrollHeight = 1200;
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'conversation',
+        data: [{ ...userEntry(1), sessionId: 's-2' }, { ...userEntry(2), sessionId: 's-2' }],
+      });
+    });
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+
+    // And the new session's output keeps being followed.
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a lazy new session follows again: the cleared view is at the bottom, and the server session created by the first message resets the lock', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // 「新会话」只清本地视图：空态比视口短，按当前内容重算即在底部，按钮先收起（锁还在，但没内容可跟）。
+    act(() => {
+      geometry.scrollHeight = 400;
+      wayangStore.resetSlices();
+    });
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+
+    // 首条消息才建立 server 会话（新 sessionId），内容随后到达：跟随是默认的，压到底并继续跟随。
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-9' });
+    });
+    act(() => {
+      geometry.scrollHeight = 1200;
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [{ ...userEntry(1), sessionId: 's-9' }] });
+    });
+    expect(scroller.scrollTop).toBe(bottom());
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
 });
