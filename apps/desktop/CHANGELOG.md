@@ -1,6 +1,6 @@
 # Changelog — Desktop
 
-桌面端（`apps/desktop`，tag `desktop-v*`）的版本记录。CLI 见 [CHANGELOG-cli.md](CHANGELOG-cli.md)；1.0.0 及更早版本与桌面端混排记在 [CHANGELOG.md](CHANGELOG.md)。
+桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
 ## v1.0.1 (2026-12-05)
 

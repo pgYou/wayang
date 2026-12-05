@@ -79,14 +79,14 @@ jobs:
           fi
 
       # CHANGELOG 已按实际交付校准是发版前置条件（AGENTS.md「版本迭代流程」）：CLI 的段落
-      # 在 CHANGELOG-cli.md，找不到这个版本就停在这里，不发 npm。
-      - name: Check CHANGELOG-cli.md has this version's section
+      # 在子包 apps/cli/CHANGELOG.md，找不到这个版本就停在这里，不发 npm。
+      - name: Check apps/cli/CHANGELOG.md has this version's section
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           NOTES="${RUNNER_TEMP}/release-notes.md"
-          node scripts/changelog-section.mjs "${VERSION}" CHANGELOG-cli.md > "${NOTES}"
-          echo "CHANGELOG-cli.md has the v${VERSION} section:"
+          node scripts/changelog-section.mjs "${VERSION}" apps/cli/CHANGELOG.md > "${NOTES}"
+          echo "apps/cli/CHANGELOG.md has the v${VERSION} section:"
           head -n 6 "${NOTES}"
           echo "..."
 

@@ -12,12 +12,12 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 - 两条 release 线各自从 main 切、各自收口（PR → main）、各自打 tag：`release/cli/x.y.z` 管 CLI（`apps/cli` + `packages/core` + `packages/protocol`），`release/desktop/x.y.z` 管桌面端（`apps/desktop`）。
 - 三组版本序列各自独立：`apps/desktop`、`apps/cli`、`packages/core` + `packages/protocol`（core 与 protocol 同组、同步升降）。发版只看实际 diff：相对上一个对应 tag 没有变更的组不 bump、不占版本号、不发。
-- CHANGELOG 按产品拆文件：CLI 发版追加在 `CHANGELOG-cli.md`，桌面发版追加在 `CHANGELOG-desktop.md`；`CHANGELOG.md` 只保留 ≤1.0.0 的历史。
+- CHANGELOG 放各自子包内：桌面端记在 `apps/desktop/CHANGELOG.md`（自 1.0.1 起），CLI 记在 `apps/cli/CHANGELOG.md`（含 ≤1.0.0 的合并历史）；根目录 `CHANGELOG.md` 只是拆分指引。
 
-| 产品 | release 线              | 版本组                                            | tag              | 发布物                                                                | CHANGELOG              |
-| ---- | ----------------------- | ------------------------------------------------- | ---------------- | --------------------------------------------------------------------- | ---------------------- |
-| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol`  | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol 内联进 bundle，不单独发）   | `CHANGELOG-cli.md`     |
-| 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                    | `desktop-vX.Y.Z` | dmg → GitHub Release                                                  | `CHANGELOG-desktop.md` |
+| 产品 | release 线              | 版本组                                           | tag              | 发布物                                                              | CHANGELOG                    |
+| ---- | ----------------------- | ------------------------------------------------ | ---------------- | ------------------------------------------------------------------- | ---------------------------- |
+| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol` | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol 内联进 bundle，不单独发） | `apps/cli/CHANGELOG.md`      |
+| 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                   | `desktop-vX.Y.Z` | dmg → GitHub Release                                                | `apps/desktop/CHANGELOG.md`  |
 
 ### 版本准备
 
@@ -31,13 +31,13 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
    - 改了 `apps/cli`、`packages/core` 或 `packages/protocol`：bump `apps/cli` 与有变更的 core / protocol（二者同步），走 CLI 线，只打 `v*`；桌面端不动。
    - 两个产品都有变更：两条线各走各的，版本号互不绑定（可以相同也可以不同）。
 3. 从 main 拉对应产品的 release 线并推送远端，例如 `git branch release/cli/1.0.1 main && git push -u origin release/cli/1.0.1`。
-4. 在该产品的 CHANGELOG 文件顶部新增该版本的段落，写清版本号与日期。
+4. 在该产品子包的 CHANGELOG 顶部（桌面 `apps/desktop/CHANGELOG.md`，CLI `apps/cli/CHANGELOG.md`）新增该版本的段落，写清版本号与日期。
 
 ### 版本规划
 
 - 版本规划先以 draft 形式写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
 - 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
-- 桌面线只写 `CHANGELOG-desktop.md`，CLI 线只写 `CHANGELOG-cli.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
+- 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 
 ### 需求开发与合流
 
@@ -79,7 +79,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 
 - tag 名与对应包的 `version` 一致：npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）。
 - 空变更防护：`v*` tag 相对上一个 `v*` tag 在 `apps/cli`、`packages/core`、`packages/protocol` 下没有任何 diff，`release.yml` 失败；`desktop-v*` tag 相对上一个 `desktop-v*` tag 在 `apps/desktop` 下没有任何 diff，`desktop-release.yml` 失败。没变更就别打 tag（见「版本准备」）。
-- CHANGELOG 已按实际交付校准：`release.yml` 要求 `CHANGELOG-cli.md` 有该版本的段落；桌面端的 Release 说明直接取自 `CHANGELOG-desktop.md` 的该版本段落，找不到就中止。
+- CHANGELOG 已按实际交付校准：`release.yml` 要求 `apps/cli/CHANGELOG.md` 有该版本的段落；桌面端的 Release 说明直接取自 `apps/desktop/CHANGELOG.md` 的该版本段落，找不到就中止。
 - `pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 
 改 workflow 的 `run:` 块时，变量展开一律写 `${VAR}`：macOS runner 的 `run:` 用的是系统自带的 bash 3.2，`$VAR` 后面紧跟非 ASCII 字符时它会把该字符的第一个字节并进变量名——展开为空、字符成乱码（1.0.0 桌面端 Release 说明的首行就栽在这里）。验证 `run:` 块要把它抽出来用 `/bin/bash` 真正执行一遍，`bash -n` 查不出这类问题。

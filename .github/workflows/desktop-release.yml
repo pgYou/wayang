@@ -94,7 +94,7 @@ jobs:
 
       - name: Release notes
         # CHANGELOG 已按实际交付校准是发版前置条件：找不到这个版本的段落就停在这里，
-        # 不白跑一次 macOS 构建。桌面端的段落在 CHANGELOG-desktop.md（自 1.0.1 起按产品拆文件）。
+        # 不白跑一次 macOS 构建。桌面端的段落在子包 apps/desktop/CHANGELOG.md（自 1.0.1 起按产品拆分）。
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
@@ -106,7 +106,7 @@ jobs:
             echo
             echo "> 安装包是 ad-hoc 签名、未公证：首次打开请右键点安装包里的 Wayang → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」。"
             echo
-            node scripts/changelog-section.mjs "${VERSION}" CHANGELOG-desktop.md
+            node scripts/changelog-section.mjs "${VERSION}" apps/desktop/CHANGELOG.md
           } > "$NOTES"
           head -n 6 "$NOTES"
           echo "..."

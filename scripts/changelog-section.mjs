@@ -4,16 +4,17 @@
  * 发版 workflow 由此生成 GitHub Release 的说明 / 校验段落存在；CHANGELOG 已按实际交付
  * 校准是发版前置条件，所以找不到段落时以非零退出，让发布停在这里。
  *
- * 自 1.0.1 起 CHANGELOG 按产品拆文件（AGENTS.md「版本迭代流程」）：
- *   node scripts/changelog-section.mjs <version> CHANGELOG-cli.md      # release.yml：v* tag
- *   node scripts/changelog-section.mjs <version> CHANGELOG-desktop.md  # desktop-release.yml：desktop-v* tag
- * 第二个参数是文件路径（相对当前目录），省略时沿用旧的 CHANGELOG.md（≤1.0.0 的历史）。
+ * CHANGELOG 按产品放在各自子包内（AGENTS.md「版本迭代流程」）：
+ *   node scripts/changelog-section.mjs <version> apps/cli/CHANGELOG.md      # release.yml：v* tag
+ *   node scripts/changelog-section.mjs <version> apps/desktop/CHANGELOG.md  # desktop-release.yml：desktop-v* tag
+ * 第二个参数是文件路径（相对当前目录）；省略时读仓库根的 CHANGELOG.md——它现在只是拆分指引，
+ * 不承载版本段落，所以发版 workflow 都显式传子包路径。
  *
  * 退出码：0 找到并打印；1 没有该版本段落或段落为空；2 用法错误。
  */
 
 import { readFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 const [version, file = 'CHANGELOG.md'] = process.argv.slice(2);
 if (!version) {
@@ -21,8 +22,9 @@ if (!version) {
   process.exit(2);
 }
 
+// 报错按传入路径点名（两个子包的文件同名 CHANGELOG.md，只报 basename 分不清是谁）。
 const path = resolve(file);
-const name = basename(path);
+const name = file;
 const lines = readFileSync(path, 'utf8').split('\n');
 
 // 标题形如 `## v1.0.0` 或 `## v1.0.0 (2026-12-01)`：版本号后面必须是空白或行尾，
