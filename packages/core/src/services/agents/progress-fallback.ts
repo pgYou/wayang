@@ -101,7 +101,7 @@ export class ProgressFallbackTracker<P> {
 
   setIdleMs(ms: number): void { this.idleMs = ms > 0 ? ms : PROGRESS_FALLBACK_MS; }
 
-  /** Task start: fresh state and a fresh idle window. */
+  /** Task or turn start: fresh state (no candidate yet) and a fresh idle window. */
   start(): void {
     this.stop();
     this.reply = null;
