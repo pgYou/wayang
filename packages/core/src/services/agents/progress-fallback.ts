@@ -3,12 +3,14 @@
  * worker channel (puppet, claude-code, ACP).
  *
  * Two constants rule all three channels and live nowhere else:
- *   - MAX_PROGRESS_CHARS: one update_progress message is at most 200 Unicode
- *     code points. A longer message is REJECTED by the tool layer
- *     (`buildProgressTooLongError`), never truncated, never reported.
+ *   - MAX_PROGRESS_CHARS: one update_progress message is a NON-EMPTY string of
+ *     at most 200 characters, counted the JS way (`str.length`, UTF-16 code
+ *     units — an astral char such as an emoji counts as 2). An empty or longer
+ *     message is REJECTED by the tool layer (`validateProgressMessage`), never
+ *     truncated, never reported.
  *   - PROGRESS_FALLBACK_MS: when nothing was reported for 3 minutes — neither
  *     an explicit update_progress nor a fallback — the LATEST COMPLETE TEXT is
- *     reported once, clipped to its first 200 code points.
+ *     reported once, clipped to its first 200 UTF-16 code units.
  *
  * The tracker owns no text. The channel hands it each complete reply as it is
  * sealed (`noteReplySealed`) — the transcript layer has already aggregated the
@@ -26,14 +28,14 @@
  * claude-code channels use a plain reply counter.
  */
 
-/** Message ceiling of one update_progress, in Unicode code points. */
+/** Message ceiling of one update_progress, in JS string length (UTF-16 code units). */
 export const MAX_PROGRESS_CHARS = 200;
 /** Silence window before the fallback reports the latest complete text. */
 export const PROGRESS_FALLBACK_MS = 180_000;
 
-/** Length in Unicode code points (`[...str].length`), the unit of MAX_PROGRESS_CHARS. */
+/** Length in UTF-16 code units (`str.length`), the unit of MAX_PROGRESS_CHARS. */
 export function progressLength(text: string): number {
-  return [...text].length;
+  return text.length;
 }
 
 /** True when the message exceeds MAX_PROGRESS_CHARS. Never truncated — rejected. */
@@ -52,9 +54,27 @@ export function buildProgressTooLongError(message: string): string {
     + '详细内容请在结束时使用 done/fail 工具上报。';
 }
 
-/** Fallback text: the first MAX_PROGRESS_CHARS code points of the latest text. */
+/** The one empty-message error text, shared by all three channels. */
+export function buildProgressEmptyError(): string {
+  return `[ERROR] update_progress: message must be a non-empty string — nothing was reported. `
+    + `Call update_progress again with a short message (at most ${MAX_PROGRESS_CHARS} characters).`;
+}
+
+/**
+ * The shared update_progress message check for puppet, claude-code and ACP:
+ * a non-empty string (`typeof message === 'string' && message.length > 0`,
+ * the ACP semantics — whitespace is NOT trimmed) of at most MAX_PROGRESS_CHARS
+ * UTF-16 code units. Returns the rejection text, or null when acceptable.
+ */
+export function validateProgressMessage(message: unknown): string | null {
+  if (typeof message !== 'string' || message.length === 0) return buildProgressEmptyError();
+  if (isProgressTooLong(message)) return buildProgressTooLongError(message);
+  return null;
+}
+
+/** Fallback text: the first MAX_PROGRESS_CHARS UTF-16 code units of the latest text. */
 export function clipProgressText(text: string): string {
-  return [...text].slice(0, MAX_PROGRESS_CHARS).join('');
+  return text.slice(0, MAX_PROGRESS_CHARS);
 }
 
 export interface ProgressFallbackOptions<P> {

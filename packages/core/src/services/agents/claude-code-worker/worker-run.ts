@@ -9,8 +9,7 @@ import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { applyTurnEnvelope } from '../utils/entry-envelope';
 import {
   MAX_PROGRESS_CHARS,
-  buildProgressTooLongError,
-  isProgressTooLong,
+  validateProgressMessage,
 } from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
@@ -340,11 +339,11 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
 
   /**
    * update_progress as an in-process SDK MCP tool, the same surface the ACP
-   * bridge serves (`acp/mcp-schemas.ts`): message-only, at most
-   * MAX_PROGRESS_CHARS code points — a longer message is an MCP `isError`
-   * result and is NOT reported (the details belong in the final summary).
-   * Reports through the run's progress tracker (idle window reset), which
-   * emits via the engine's onProgress sink.
+   * bridge serves (`acp/mcp-schemas.ts`): message-only, a non-empty string of
+   * at most MAX_PROGRESS_CHARS characters (JS `.length`) — an empty or longer
+   * message is an MCP `isError` result and is NOT reported (the details belong
+   * in the final summary). Reports through the run's progress tracker (idle
+   * window reset), which emits via the engine's onProgress sink.
    */
   private buildUpdateProgressMcpTool(): SdkMcpToolDefinition {
     return {
@@ -352,16 +351,19 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       description:
         `Report progress for the current task with one short message (at most ${MAX_PROGRESS_CHARS} characters). `
         + 'This is the PRIMARY progress channel: call it when entering a new phase, finishing a sub-deliverable, '
-        + 'recovering from an error. A longer message is rejected with an error and not reported — put the details '
+        + 'recovering from an error. A longer or empty message is rejected with an error and not reported — put the details '
         + 'in your final summary instead. Plain assistant text is only a fallback (reported when nothing was '
         + 'reported for 3 minutes).',
       inputSchema: {
         message: z.string().describe(`Progress description (at most ${MAX_PROGRESS_CHARS} characters)`),
       },
       handler: async (args: { [x: string]: unknown }) => {
-        const message = String(args.message ?? '');
-        if (isProgressTooLong(message)) {
-          return { content: [{ type: 'text' as const, text: buildProgressTooLongError(message) }], isError: true };
+        // Shared rule for all three channels (non-empty, at most 200 characters
+        // by JS `.length`): a bad message is an isError result, never a truncation.
+        const message = typeof args.message === 'string' ? args.message : '';
+        const error = validateProgressMessage(message);
+        if (error) {
+          return { content: [{ type: 'text' as const, text: error }], isError: true };
         }
         if (!this.reportProgress(message)) {
           return {

@@ -145,7 +145,7 @@ describe('ACP MCP host (Unix socket)', () => {
     expect(answer.result.content[0].text).toBe('[Controller] do it this way');
   });
 
-  it('a message over 200 code points is an isError result and is NOT reported (never truncated)', async () => {
+  it('a message over 200 characters (JS .length) is an isError result and is NOT reported (never truncated)', async () => {
     const client = await openClient();
     const long = '字'.repeat(MAX_PROGRESS_CHARS + 1);
     const response = await client.request(5, 'tools/call', { name: 'update_progress', arguments: { message: long } });

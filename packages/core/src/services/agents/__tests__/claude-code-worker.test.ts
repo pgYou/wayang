@@ -7,7 +7,7 @@ import type { WorkerConfig, TaskDetail } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
 import { readWorkerTranscript, summarizeTranscript } from '@/services/worker-transcript';
 import { createMockCtx } from '@/__tests__/helpers';
-import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS, buildProgressTooLongError } from '@/services/agents/progress-fallback';
+import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS, buildProgressEmptyError, buildProgressTooLongError } from '@/services/agents/progress-fallback';
 
 // Empty registry — worker needs it for prompt building.
 const skills = new SkillRegistry([]);
@@ -238,13 +238,13 @@ describe('ClaudeCodeWorker', () => {
     expect(result.status).toBe('completed');
   });
 
-  it('idle fallback: no per-message delivery; after 3 minutes the latest assistant text is reported once, clipped to 200', async () => {
+  it('idle fallback: no per-message delivery; after 3 minutes the latest assistant text is reported once, clipped to 200 characters (JS .length)', async () => {
     const onProgress = vi.fn();
     let releaseStream!: () => void;
     const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
     async function* parkedStream() {
       yield makeAssistantMessage('first message');
-      yield makeAssistantMessage('𝄞'.repeat(MAX_PROGRESS_CHARS + 50));
+      yield makeAssistantMessage('𝄞'.repeat(MAX_PROGRESS_CHARS / 2 + 50));
       await streamClosed;
     }
     mockQuery.mockReturnValue(parkedStream() as any);
@@ -259,7 +259,7 @@ describe('ClaudeCodeWorker', () => {
     expect(onProgress).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onProgress).toHaveBeenCalledTimes(1);
-    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS));
+    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS / 2));
 
     // The fallback restarts the window: with nothing new sealed, nothing more.
     await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
@@ -310,7 +310,7 @@ describe('ClaudeCodeWorker', () => {
     await runPromise;
   });
 
-  it('the injected update_progress rejects a message over 200 code points with isError and reports nothing', async () => {
+  it('the injected update_progress rejects a message over 200 characters (JS .length) with isError and reports nothing', async () => {
     const onProgress = vi.fn();
     let releaseStream!: () => void;
     const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
@@ -340,6 +340,34 @@ describe('ClaudeCodeWorker', () => {
     const accepted = await tool.handler({ message: '字'.repeat(MAX_PROGRESS_CHARS) });
     expect(accepted.isError).toBeUndefined();
     expect(onProgress).toHaveBeenCalledWith('字'.repeat(MAX_PROGRESS_CHARS));
+
+    releaseStream();
+    await runPromise;
+  });
+
+  it('the injected update_progress rejects an empty message with isError and reports nothing (shared rule)', async () => {
+    const onProgress = vi.fn();
+    let releaseStream!: () => void;
+    const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
+    async function* parkedStream() {
+      await streamClosed;
+      yield makeSuccessResult('done');
+    }
+    mockQuery.mockReturnValue(parkedStream() as any);
+
+    const worker = createWorker();
+    const runPromise = worker.run(makeTask(), {}, onProgress);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const server = (mockQuery.mock.calls[0][0] as any).options.mcpServers.wayang;
+    const tool = server.tools.find((t: { name: string }) => t.name === 'update_progress');
+    for (const bad of ['', undefined, 42]) {
+      const rejected = await tool.handler({ message: bad });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.content[0].text).toBe(buildProgressEmptyError());
+    }
+    expect(onProgress).not.toHaveBeenCalled();
 
     releaseStream();
     await runPromise;
@@ -429,7 +457,8 @@ describe('ClaudeCodeWorker', () => {
       expect(onProgress).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(onProgress).toHaveBeenCalledTimes(1);
-      expect(onProgress).toHaveBeenCalledWith('turn two: ' + '𝄞'.repeat(MAX_PROGRESS_CHARS - 10));
+      // 'turn two: ' is 10 units + 200 astral chars (400 units) → clipped to 200 units = 95 astral chars.
+      expect(onProgress).toHaveBeenCalledWith('turn two: ' + '𝄞'.repeat((MAX_PROGRESS_CHARS - 10) / 2));
 
       // The fire restarted the window: nothing new sealed → nothing more.
       await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);

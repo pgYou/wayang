@@ -311,7 +311,7 @@ describe('updateProgressTool', () => {
     expect(tool.description).not.toContain('replaces automatic step-based progress');
   });
 
-  it('a message over 200 code points is rejected with the shared error and NOT reported', async () => {
+  it('a message over 200 characters (JS .length) is rejected with the shared error and NOT reported', async () => {
     const reportProgress = vi.fn();
     const tool = updateProgressTool({ reportProgress });
     const long = '字'.repeat(201);
@@ -323,15 +323,30 @@ describe('updateProgressTool', () => {
     expect(result).toContain('详细内容请在结束时使用 done/fail 工具上报');
     // Not truncated — the message body never leaks into the result.
     expect(result).not.toContain('字字字');
+    // Astral chars count as 2 UTF-16 units: 101 of them is 202 — over.
+    const astralResult = await exec(tool, { message: '𝄞'.repeat(101) });
+    expect(reportProgress).not.toHaveBeenCalled();
+    expect(astralResult).toContain('202');
   });
 
-  it('exactly 200 code points (astral ones too) is accepted', async () => {
+  it('exactly 200 characters is accepted (astral ones count as 2: 100 of them)', async () => {
     const reportProgress = vi.fn();
     const tool = updateProgressTool({ reportProgress });
-    const message = '𝄞'.repeat(200);
+    const message = '𝄞'.repeat(100);
     const result = await exec(tool, { message });
     expect(reportProgress).toHaveBeenCalledWith(message);
     expect(result).toBe(`Progress reported: ${message}`);
+  });
+
+  it('an empty message is rejected with the shared error and NOT reported', async () => {
+    const reportProgress = vi.fn();
+    const tool = updateProgressTool({ reportProgress });
+    const result = await exec(tool, { message: '' });
+    expect(reportProgress).not.toHaveBeenCalled();
+    expect(result).toContain('[ERROR] update_progress');
+    expect(result).toContain('non-empty');
+    expect(result).toContain('nothing was reported');
+    expect(result).not.toContain('Progress reported');
   });
 });
 

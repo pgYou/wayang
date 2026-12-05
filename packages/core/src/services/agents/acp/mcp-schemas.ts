@@ -16,7 +16,7 @@ export const MCP_SERVER_NAME = 'wayang';
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
 /**
- * MAX_PROGRESS_CHARS (200 code points) and PROGRESS_FALLBACK_MS (3 minutes)
+ * MAX_PROGRESS_CHARS (200 characters, JS `.length`) and PROGRESS_FALLBACK_MS (3 minutes)
  * are the shared progress rule — see ../progress-fallback.ts. Here the ceiling
  * only advertises the limit in the schema; the invoker enforces it with an
  * error (never a truncation).

@@ -9,29 +9,35 @@ import {
   MAX_PROGRESS_CHARS,
   PROGRESS_FALLBACK_MS,
   ProgressFallbackTracker,
+  buildProgressEmptyError,
   buildProgressTooLongError,
   clipProgressText,
   isProgressTooLong,
   progressLength,
+  validateProgressMessage,
 } from '../progress-fallback';
 
 describe('progress limits', () => {
-  it('pins the shared rule: 200 code points, 3 minutes', () => {
+  it('pins the shared rule: 200 characters (JS .length), 3 minutes', () => {
     expect(MAX_PROGRESS_CHARS).toBe(200);
     expect(PROGRESS_FALLBACK_MS).toBe(180_000);
   });
 
-  it('counts Unicode code points, not UTF-16 units', () => {
+  it('counts UTF-16 code units (JS .length): an astral char counts as 2', () => {
     expect(progressLength('ab')).toBe(2);
     expect(progressLength('进度')).toBe(2);
-    // Astral plane: one code point, two UTF-16 units.
-    expect(progressLength('𝄞')).toBe(1);
+    // Astral plane (U+1D11E): one code point, two UTF-16 units — counted as 2.
+    expect(progressLength('𝄞')).toBe(2);
+    expect(progressLength('a𝄞')).toBe(3);
   });
 
   it('rejects exactly over the limit, accepts exactly at it', () => {
     expect(isProgressTooLong('x'.repeat(MAX_PROGRESS_CHARS))).toBe(false);
     expect(isProgressTooLong('x'.repeat(MAX_PROGRESS_CHARS + 1))).toBe(true);
     expect(isProgressTooLong('字'.repeat(MAX_PROGRESS_CHARS + 1))).toBe(true);
+    // 100 astral chars = 200 UTF-16 units: at the limit; 101 is over.
+    expect(isProgressTooLong('𝄞'.repeat(MAX_PROGRESS_CHARS / 2))).toBe(false);
+    expect(isProgressTooLong('𝄞'.repeat(MAX_PROGRESS_CHARS / 2 + 1))).toBe(true);
   });
 
   it('the too-long error names the real length and the limit, and points at done/fail', () => {
@@ -40,13 +46,36 @@ describe('progress limits', () => {
     expect(error).toContain(`${MAX_PROGRESS_CHARS}-character limit`);
     expect(error).toContain('详细内容请在结束时使用 done/fail 工具上报');
     expect(error).toContain('nothing was reported');
+    // The length in the error is the JS .length too (101 astral chars = 202).
+    expect(buildProgressTooLongError('𝄞'.repeat(101))).toContain('202');
   });
 
-  it('clipProgressText keeps the first 200 code points (fallback text)', () => {
+  it('validateProgressMessage: empty / non-string → the shared empty error, too long → the shared too-long error, else null', () => {
+    expect(validateProgressMessage('')).toBe(buildProgressEmptyError());
+    expect(validateProgressMessage(undefined)).toBe(buildProgressEmptyError());
+    expect(validateProgressMessage(null)).toBe(buildProgressEmptyError());
+    expect(validateProgressMessage(42)).toBe(buildProgressEmptyError());
+    // ACP semantics: whitespace is NOT trimmed — a space is a non-empty message.
+    expect(validateProgressMessage(' ')).toBeNull();
+    const long = '𝄞'.repeat(MAX_PROGRESS_CHARS / 2 + 1);
+    expect(validateProgressMessage(long)).toBe(buildProgressTooLongError(long));
+    expect(validateProgressMessage('𝄞'.repeat(MAX_PROGRESS_CHARS / 2))).toBeNull();
+    expect(validateProgressMessage('half way')).toBeNull();
+    expect(buildProgressEmptyError()).toContain('non-empty');
+    expect(buildProgressEmptyError()).toContain('nothing was reported');
+  });
+
+  it('clipProgressText keeps the first 200 UTF-16 code units (fallback text)', () => {
     const clipped = clipProgressText('𝄞'.repeat(500));
-    expect(progressLength(clipped)).toBe(MAX_PROGRESS_CHARS);
-    expect(clipped).toBe('𝄞'.repeat(MAX_PROGRESS_CHARS));
+    expect(clipped).toBe('𝄞'.repeat(MAX_PROGRESS_CHARS / 2));
+    expect(clipped.length).toBe(MAX_PROGRESS_CHARS);
+    // Cutting at exactly 200 units may split a surrogate pair — that is the
+    // JS `.length` contract (no code-point expansion).
+    const odd = 'a' + '𝄞'.repeat(300);
+    expect(clipProgressText(odd)).toBe(odd.slice(0, MAX_PROGRESS_CHARS));
+    expect(clipProgressText(odd).length).toBe(MAX_PROGRESS_CHARS);
     expect(clipProgressText('short')).toBe('short');
+    expect(clipProgressText('字'.repeat(MAX_PROGRESS_CHARS + 1))).toBe('字'.repeat(MAX_PROGRESS_CHARS));
   });
 });
 
@@ -167,12 +196,13 @@ describe('ProgressFallbackTracker (idle fallback)', () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it('long reply is clipped to the first MAX_PROGRESS_CHARS code points (never a summary)', () => {
+  it('long reply is clipped to the first MAX_PROGRESS_CHARS UTF-16 code units (never a summary)', () => {
     tracker.start();
-    const long = '𝄞'.repeat(MAX_PROGRESS_CHARS + 500);
+    const long = '字'.repeat(MAX_PROGRESS_CHARS + 500);
     seal(long);
     vi.advanceTimersByTime(PROGRESS_FALLBACK_MS);
-    expect(emitted).toEqual(['𝄞'.repeat(MAX_PROGRESS_CHARS)]);
+    expect(emitted).toEqual(['字'.repeat(MAX_PROGRESS_CHARS)]);
+    expect(emitted[0].length).toBe(MAX_PROGRESS_CHARS);
   });
 
   it('never fires when the run guards are closed (terminal state / cancel / abort / run over)', () => {
