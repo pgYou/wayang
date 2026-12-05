@@ -6,7 +6,7 @@ import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 
 /**
- * worker 调 update_progress 的进度上报行：行头是「仪表盘图标 + message（n%）」，
+ * worker 调 update_progress 的进度上报行：行头是「蓝色信封图标 + 固定标签「进度上报」+ message（n%）」，
  * 不再是通用的「✓ update_progress {原始 JSON}」；点开仍能看原始参数与结果。
  * Collapse 的内容常驻 DOM（靠高度裁切），所以「行头里没有原始 JSON」只断言行头按钮本身。
  */
@@ -140,24 +140,30 @@ describe('ProgressReportItem', () => {
     });
   };
 
-  it('header line: Gauge icon first, the message with its percent, the chevron last — no raw JSON', () => {
+  it('header line: Mail icon, the fixed「进度上报」label, the message with its percent, the chevron last — no raw JSON, no tool name', () => {
     renderTool({ callArgs: ARGS, resultText: RESULT });
     const head = byTestId('progress-report', container);
     expect(head.getAttribute('data-state')).toBe('closed');
     expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect(byTestId('progress-report-label', container).textContent).toBe('进度上报');
     expect(byTestId('progress-report-text', container).textContent).toBe('正在迁移用户表（40%）');
+    // 图标 → 「进度上报」→ message（n%）：箭头是行头的最后一个子元素、紧跟文字。
+    expect(head.textContent).toBe('进度上报正在迁移用户表（40%）');
     expect(head.textContent).not.toContain('update_progress');
     expect(head.textContent).not.toContain('{"message"');
     expect(head.textContent).not.toContain('"percent"');
     const icons = [...head.querySelectorAll('svg')];
     expect(icons.map((icon) => icon.getAttribute('class'))).toEqual([
-      expect.stringContaining('lucide-gauge'),
+      expect.stringContaining('lucide-mail'),
       expect.stringContaining('lucide-chevron-right'),
     ]);
     expect(head.firstElementChild).toBe(icons[0]);
     expect(head.lastElementChild).toBe(icons[1]);
-    // State lives on the semantic icon only: done → success color, text stays neutral.
-    expect(icons[0].getAttribute('class')).toContain('text-success');
+    expect(icons[0].nextElementSibling).toBe(byTestId('progress-report-label', container));
+    expect(byTestId('progress-report-label', container).nextElementSibling).toBe(byTestId('progress-report-text', container));
+    // 信封固定蓝色（与 signal-group 同色），完成态不再变绿；文字保持前景色。
+    expect(icons[0].getAttribute('class')).toContain('text-sky');
+    expect(icons[0].getAttribute('class')).not.toContain('text-success');
     expect(head.className).toContain('h-6');
   });
 
@@ -176,18 +182,20 @@ describe('ProgressReportItem', () => {
     expect(head.getAttribute('data-state')).toBe('closed');
   });
 
-  it('unreadable arguments show the fixed label and nothing else on the header', () => {
+  it('unreadable arguments leave only the fixed label on the header — no dynamic text, no duplicated label', () => {
     renderTool({ callArgs: 'not json', resultText: RESULT });
     const head = byTestId('progress-report', container);
-    expect(byTestId('progress-report-text', container).textContent).toBe(PROGRESS_FALLBACK_LABEL);
+    expect(queryByTestId('progress-report-text', container)).toBeNull();
+    expect(byTestId('progress-report-label', container).textContent).toBe(PROGRESS_FALLBACK_LABEL);
     expect(head.textContent).toBe(PROGRESS_FALLBACK_LABEL);
     // The raw text is still reachable in the card, not lost.
     expect(byTestId('progress-report-card', container).textContent).toContain('not json');
   });
 
-  it('a percent without a message is kept: 「进度上报（n%）」', () => {
+  it('a percent without a message is kept after the label: 「进度上报（n%）」', () => {
     renderTool({ callArgs: JSON.stringify({ percent: 65 }) });
-    expect(byTestId('progress-report-text', container).textContent).toBe('进度上报（65%）');
+    expect(byTestId('progress-report-text', container).textContent).toBe('（65%）');
+    expect(byTestId('progress-report', container).textContent).toBe('进度上报（65%）');
   });
 
   it('an out-of-range percent from an old transcript is clamped on the header; a non-finite one is left out', () => {
@@ -201,19 +209,25 @@ describe('ProgressReportItem', () => {
     expect(byTestId('progress-report-text', container).textContent).toBe('迁移中');
   });
 
-  it('state colors: loading sky, error destructive — with the failed output labelled as such', () => {
+  it('state colors: sky while loading and when done (never green), destructive on error — with the failed output labelled as such', () => {
     const lead = (): string | null => byTestId('progress-report', container).querySelector('svg')!.getAttribute('class');
     renderTool({ status: 'loading', callArgs: ARGS });
     expect(lead()).toContain('text-sky');
+    expect(lead()).not.toContain('text-destructive');
+    renderTool({ status: 'completed', callArgs: ARGS });
+    expect(lead()).toContain('text-sky');
+    expect(lead()).not.toContain('text-success');
     renderTool({ status: 'error', callArgs: ARGS, resultText: 'boom', isError: true });
     expect(lead()).toContain('text-destructive');
+    expect(lead()).not.toContain('text-sky');
     expect(byTestId('progress-report-card', container).textContent).toContain('错误输出');
     expect(byTestId('progress-report-card', container).textContent).toContain('boom');
   });
 
-  it('a call with no arguments yet (loading) renders the fallback label and an empty card', () => {
+  it('a call with no arguments yet (loading) renders just the label and an empty card', () => {
     renderTool({ status: 'loading' });
-    expect(byTestId('progress-report-text', container).textContent).toBe(PROGRESS_FALLBACK_LABEL);
+    expect(queryByTestId('progress-report-text', container)).toBeNull();
+    expect(byTestId('progress-report', container).textContent).toBe(PROGRESS_FALLBACK_LABEL);
     expect(byTestId('progress-report-card', container).textContent).toBe('');
   });
 
@@ -221,7 +235,8 @@ describe('ProgressReportItem', () => {
     renderTool({ toolName: 'mcp__wayang__update_progress', callArgs: ARGS, resultText: RESULT });
     const head = byTestId('progress-report', container);
     expect(byTestId('progress-report-text', container).textContent).toBe('正在迁移用户表（40%）');
-    expect(head.querySelector('svg')?.getAttribute('class')).toContain('lucide-gauge');
+    expect(head.textContent).toBe('进度上报正在迁移用户表（40%）');
+    expect(head.querySelector('svg')?.getAttribute('class')).toContain('lucide-mail');
     expect(head.textContent).not.toContain('{"message"');
     expect(container.textContent).not.toContain('mcp__wayang__');
     // The raw arguments stay reachable behind the fold, untouched.
@@ -257,7 +272,7 @@ describe('assistant rows route update_progress to the progress row', () => {
 
   const item = (sections: DisplayItem['sections']): DisplayItem => ({ id: 'a1', timestamp: 0, read: true, role: 'assistant', content: '', sections });
 
-  it('update_progress gets the dedicated row — icon + message（n%）— never the generic tool line', () => {
+  it('update_progress gets the dedicated row — Mail icon +「进度上报」+ message（n%）— never the generic tool line', () => {
     act(() => {
       root.render(
         <AssistantRow
@@ -269,19 +284,20 @@ describe('assistant rows route update_progress to the progress row', () => {
       );
     });
     const head = byTestId('progress-report', container);
-    expect(head.textContent).toBe('正在迁移用户表（40%）');
-    expect(head.querySelector('svg')?.getAttribute('class')).toContain('lucide-gauge');
+    expect(head.textContent).toBe('进度上报正在迁移用户表（40%）');
+    expect(head.querySelector('svg')?.getAttribute('class')).toContain('lucide-mail');
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(0);
     expect(document.querySelectorAll('.wayang-progress-report')).toHaveLength(1);
     // Raw JSON only behind the fold.
     expect(byTestId('progress-report-card', container).textContent).toContain(ARGS);
   });
 
-  it('arguments that are not JSON fall back to the fixed label', () => {
+  it('arguments that are not JSON leave only the fixed label on the header', () => {
     act(() => {
       root.render(<AssistantRow item={item([{ kind: 'tool_call', id: 't1', toolName: 'update_progress', text: '{broken' }])} />);
     });
-    expect(byTestId('progress-report-text', container).textContent).toBe('进度上报');
+    expect(queryByTestId('progress-report-text', container)).toBeNull();
+    expect(byTestId('progress-report', container).textContent).toBe('进度上报');
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(0);
   });
 
@@ -305,7 +321,7 @@ describe('assistant rows route update_progress to the progress row', () => {
     // The generic line still shows the tool name and its raw arguments, as before.
     expect(generic[1].querySelector('button')!.textContent).toBe('Bash{"command":"ls"}');
     const progress = byTestId('progress-report', container);
-    expect(progress.textContent).toBe('正在迁移用户表（40%）');
+    expect(progress.textContent).toBe('进度上报正在迁移用户表（40%）');
     // Node.DOCUMENT_POSITION_FOLLOWING (4): generic → progress → generic, in call order.
     expect(generic[0].compareDocumentPosition(progress) & 4).toBe(4);
     expect(progress.compareDocumentPosition(generic[1]) & 4).toBe(4);
@@ -334,7 +350,7 @@ describe('assistant rows route update_progress to the progress row', () => {
         />,
       );
     });
-    expect(byTestId('progress-report', container).textContent).toBe('正在迁移用户表（40%）');
+    expect(byTestId('progress-report', container).textContent).toBe('进度上报正在迁移用户表（40%）');
     expect(document.querySelectorAll('.wayang-progress-report')).toHaveLength(1);
     // The generic line still shows those names as recorded — the progress row is routed by exact name only.
     const generic = document.querySelectorAll('.wayang-toolcall-item');
@@ -358,7 +374,7 @@ describe('assistant rows route update_progress to the progress row', () => {
         />,
       );
     });
-    expect(byTestId('progress-report', container).textContent).toBe(MESSAGE);
+    expect(byTestId('progress-report', container).textContent).toBe(`进度上报${MESSAGE}`);
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(0);
     expect(container.textContent).not.toContain('mcp__wayang__');
     expect(byTestId('progress-report-card', container).textContent).toContain(`Progress reported: ${MESSAGE}`);
