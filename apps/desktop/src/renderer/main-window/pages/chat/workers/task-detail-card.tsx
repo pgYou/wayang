@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ClipboardListIcon } from 'lucide-react';
 import type { TaskDetail } from '@wayang-ai/protocol';
-import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron } from '../rows/line-parts';
+import { Collapse } from '@/renderer/shared/components/ui/collapse';
+import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre } from '../rows/line-parts';
 import { formatGroupDuration } from '../signal-groups';
 import { formatProgressTime } from './worker-progress';
 
@@ -22,7 +23,13 @@ export interface TaskDetailCardProps {
 
 /**
  * 侧边页顶部的任务详情卡：收起时是一行行头（时间线行的统一形式：语义图标、文字、箭头在后），
- * 展开是任务的字段。默认收起——看会话是主线，任务信息按需看。
+ * 展开是任务的字段（Collapse 高度缓动，内容常驻 DOM，折叠态看 data-state）。默认收起——
+ * 看会话是主线，任务信息按需看。
+ *
+ * 展开卡限高 50vh、卡内滚动：第三方 worker 的结果可到 20000 字符，不限高会把下面的会话区
+ * 挤没。根节点的 data-state 给外层的展开态限高用（worker-side-page.scss 的
+ * .wayang-worker-side__detail）；Collapse 走 grid-template-rows 0fr → 1fr，不量高度，
+ * 动画到的就是限高后的高度。
  */
 export function TaskDetailCard({ task, now, testId }: TaskDetailCardProps) {
   const [open, setOpen] = useState(false);
@@ -31,58 +38,63 @@ export function TaskDetailCard({ task, now, testId }: TaskDetailCardProps) {
   const duration = started ? formatGroupDuration((ended ? (task.completedAt ?? now) : now) - started) : null;
 
   return (
-    <div className="wayang-worker-side__detail" data-testid={testId}>
+    <div className="wayang-worker-side__detail" data-state={open ? 'open' : 'closed'} data-testid={testId}>
       <button type="button" className={LINE_BUTTON_CLASS} aria-expanded={open} onClick={() => setOpen(!open)} data-testid="task-detail-toggle">
         <ClipboardListIcon className="size-3 shrink-0" />
         <span className="truncate">任务详情</span>
         <span className="shrink-0 text-muted-foreground/70">· {STATUS_LABEL[task.status]}</span>
         <LineChevron open={open} />
       </button>
-      {open && (
-        <LineCard testId="task-detail-body">
-          <LineBlock label="标题">
-            <div className="text-foreground">{task.title}</div>
-          </LineBlock>
-          {task.description && (
-            <LineBlock label="描述">
-              <div className="whitespace-pre-wrap break-words">{task.description}</div>
+      <Collapse open={open}>
+        {/* 限高 + 卡内滚动；break-words 让窄栏（320px）下两列字段里的长串在格内断行，不撑破布局。 */}
+        <div className="max-h-[50vh] overflow-y-auto break-words" data-testid="task-detail-body">
+          <LineCard>
+            <LineBlock label="标题">
+              <div className="text-foreground">{task.title}</div>
             </LineBlock>
-          )}
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-            <LineBlock label="状态">
-              <div>{STATUS_LABEL[task.status]}</div>
-            </LineBlock>
-            <LineBlock label="优先级">
-              <div>{task.priority === 'high' ? '高' : '普通'}</div>
-            </LineBlock>
-            <LineBlock label="Worker">
-              <div>{task.workerType ?? 'puppet'}</div>
-            </LineBlock>
-            <LineBlock label="开始">
-              <div>
-                {started ? (
-                  <>
-                    {formatProgressTime(started, now)}
-                    {duration && <span className="text-muted-foreground"> · 用时 {duration}</span>}
-                  </>
-                ) : (
-                  '—'
-                )}
-              </div>
-            </LineBlock>
-          </div>
-          {task.result && (
-            <LineBlock label="结果">
-              <div>{task.result}</div>
-            </LineBlock>
-          )}
-          {task.error && (
-            <LineBlock label="错误">
-              <div className="text-destructive">{task.error}</div>
-            </LineBlock>
-          )}
-        </LineCard>
-      )}
+            {task.description && (
+              <LineBlock label="描述">
+                <div className="whitespace-pre-wrap break-words">{task.description}</div>
+              </LineBlock>
+            )}
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+              <LineBlock label="状态">
+                <div>{STATUS_LABEL[task.status]}</div>
+              </LineBlock>
+              <LineBlock label="优先级">
+                <div>{task.priority === 'high' ? '高' : '普通'}</div>
+              </LineBlock>
+              <LineBlock label="Worker">
+                <div>{task.workerType ?? 'puppet'}</div>
+              </LineBlock>
+              <LineBlock label="开始">
+                <div>
+                  {started ? (
+                    <>
+                      {formatProgressTime(started, now)}
+                      {duration && <span className="text-muted-foreground"> · 用时 {duration}</span>}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </div>
+              </LineBlock>
+            </div>
+            {task.result && (
+              <LineBlock label="结果">
+                <LinePre testId="task-detail-result">{task.result}</LinePre>
+              </LineBlock>
+            )}
+            {task.error && (
+              <LineBlock label="错误">
+                <LinePre className="text-destructive" testId="task-detail-error">
+                  {task.error}
+                </LinePre>
+              </LineBlock>
+            )}
+          </LineCard>
+        </div>
+      </Collapse>
     </div>
   );
 }

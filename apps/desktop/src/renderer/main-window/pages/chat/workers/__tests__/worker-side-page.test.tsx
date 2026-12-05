@@ -156,11 +156,62 @@ describe('WorkerSidePage', () => {
     await flush();
     const toggle = byTestId('task-detail-toggle', container);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(queryByTestId('task-detail-body', container)).toBeNull();
+    // Collapse keeps the content in the DOM (height clipping), so the collapsed state is read from data-state.
+    expect(byTestId('task-detail', container).dataset.state).toBe('closed');
     expect(toggle.textContent).toContain('任务详情· 运行中');
     click(toggle);
     expect(byTestId('task-detail-toggle', container).getAttribute('aria-expanded')).toBe('true');
+    expect(byTestId('task-detail', container).dataset.state).toBe('open');
     expect(byTestId('task-detail-body', container).textContent).toContain('重试归档慢查询日志');
+  });
+
+  it('an over-long task detail is capped and scrolls inside its card; the conversation keeps its place', async () => {
+    // A third-party worker's result can reach 20000 characters (core caps it there): the card must
+    // not grow with it, or it pushes the conversation out of the side page.
+    const long = 'x'.repeat(20000);
+    rootRender(
+      { tabs: ['w2'], activeTab: 'w2' },
+      [
+        task('t2', {
+          title: '迁移订单库',
+          workerSessionId: 'w2',
+          workerType: 'claude-code',
+          status: 'failed',
+          startedAt: START,
+          completedAt: START + 60_000,
+          description: long,
+          result: long,
+          error: 'EACCES',
+        }),
+      ],
+    );
+    await flush();
+    click(byTestId('task-detail-toggle', container));
+    expect(byTestId('task-detail', container).dataset.state).toBe('open');
+
+    // The expanded body is height-capped and scrolls inside the card.
+    const body = byTestId('task-detail-body', container);
+    expect(body.className).toContain('max-h-[50vh]');
+    expect(body.className).toContain('overflow-y-auto');
+    expect(body.textContent).toContain(long.slice(0, 200));
+    // Result and error go through the shared LinePre (own max-h + overflow): the long result is intact
+    // inside a <pre>, the error keeps the destructive tone.
+    const result = byTestId('task-detail-result', container);
+    expect(result.tagName).toBe('PRE');
+    expect(result.className).toContain('max-h-40');
+    expect(result.textContent).toBe(long);
+    const error = byTestId('task-detail-error', container);
+    expect(error.tagName).toBe('PRE');
+    expect(error.className).toContain('text-destructive');
+    expect(error.textContent).toBe('EACCES');
+
+    // The conversation container is still there under the expanded detail, with its minimum height —
+    // the detail area shrinks (flex-shrink: 1 in worker-side-page.scss) instead of squeezing it out.
+    const area = byTestId('worker-conversation-area', container);
+    expect(area.className).toContain('min-h-[160px]');
+    const conversation = byTestId('worker-conversation', container);
+    expect(area.contains(conversation)).toBe(true);
+    expect(conversation.textContent).toContain('迁移订单库的任务说明');
   });
 
   it('a running worker: the conversation is read for it and the status bar offers to cancel its task', async () => {
@@ -247,6 +298,6 @@ describe('WorkerSidePage', () => {
     await flush();
     const side = container.querySelector('.wayang-worker-side') as HTMLElement;
     const order = Array.from(side.children).map((el) => el.getAttribute('data-testid') ?? el.className.split(' ')[0]);
-    expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'wayang-worker-side__detail', 'relative', 'worker-status']);
+    expect(order.slice(0, 4)).toEqual(['wayang-worker-side__tabs', 'task-detail', 'worker-conversation-area', 'worker-status']);
   });
 });
