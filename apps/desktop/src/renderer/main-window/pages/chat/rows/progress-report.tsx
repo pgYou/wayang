@@ -38,8 +38,17 @@ export function isUpdateProgressTool(toolName: string): boolean {
 export interface ProgressReport {
   /** worker 写的这句进度说明；读不到时为空串。 */
   message: string;
-  /** 0–100；参数里没有或不是有限数字时为 undefined。 */
+  /** 夹取到 0–100 的百分比；参数里没有、不是有限数字时为 undefined。 */
   percent?: number;
+}
+
+/**
+ * 渲染前对 percent 的防御：只认有限数字并夹取到 0–100。旧 transcript 里的值没经 core 校验
+ * （150、-5、NaN 都可能出现在原始参数里），行头不裸插值；非法值当没有百分比。
+ */
+export function clampPercent(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.min(100, Math.max(0, value));
 }
 
 /**
@@ -65,7 +74,7 @@ export function parseProgressReport(callArgs: unknown): ProgressReport {
   const { message, percent } = parsed as { message?: unknown; percent?: unknown };
   return {
     message: typeof message === 'string' ? message.trim() : '',
-    percent: typeof percent === 'number' && Number.isFinite(percent) ? percent : undefined,
+    percent: clampPercent(percent),
   };
 }
 
@@ -80,10 +89,11 @@ function rawArgsText(callArgs: unknown): string | undefined {
   }
 }
 
-/** 行头文案：message，percent 存在时追加「（n%）」；message 为空退回固定文案。 */
+/** 行头文案：message，percent 存在时追加「（n%）」；message 为空退回固定文案。percent 再过一遍 clampPercent：这里是渲染的出口。 */
 export function progressHeadline({ message, percent }: ProgressReport): string {
   const text = message || PROGRESS_FALLBACK_LABEL;
-  return percent === undefined ? text : `${text}（${percent}%）`;
+  const ratio = clampPercent(percent);
+  return ratio === undefined ? text : `${text}（${ratio}%）`;
 }
 
 /** 状态只由语义图标的颜色说（与成对事件行同一套）：进行中 sky、完成 success、失败 destructive。 */

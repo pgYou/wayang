@@ -77,11 +77,33 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
   }
 
   /**
-   * Fallback guard: run alive AND undecided. A result ends the turn's progress
-   * — the pending text is the result's duplicate, never a fallback candidate.
+   * Fallback guard: run alive AND the current turn undecided. A result ends
+   * the turn's progress — the pending text is the result's duplicate, never a
+   * fallback candidate — and the gate reopens only when the next turn opens
+   * (beginTurnProgress). `_terminalResult` is deliberately NOT consulted: it
+   * is the result of record and stays set across the turn boundary (it used
+   * to gate this, which left every turn after the first unarmed).
    */
   private progressGuardsOpen(): boolean {
-    return this.runInProgress() && this._terminalResult === null;
+    return this.runInProgress() && this.turnInFlight();
+  }
+
+  /** A prompt is in the CLI's hands that no result has answered yet. */
+  protected turnInFlight(): boolean {
+    return this._turnsOpened > this._resultsReceived;
+  }
+
+  /**
+   * The next turn opens — its prompt is in the CLI's hands, so the 3-minute
+   * safety net must cover it from its first moment. Per-turn reset, the
+   * claude-code counterpart of ACP's resetTurnProgress + noteNewMessage:
+   * `start()` drops the previous turn's candidate (its last text duplicates
+   * its result and is never progress for the new turn) and opens a fresh idle
+   * window. Arming is the tracker's own canFire check, so this is a no-op
+   * once the run is over or aborted.
+   */
+  protected beginTurnProgress(): void {
+    this._progressFallback?.start();
   }
 
   protected handleAssistantMessage(msg: SDKAssistantMessage): void {
@@ -234,11 +256,15 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
   }
 
   private handleResultMessage(msg: SDKResultSuccess | SDKResultError): void {
-    // Cancel any pending progress — the result supersedes it (the last
-    // assistant text usually duplicates the result). The message queue is NOT
-    // flushed here: leftover controller messages are reported by the engine
+    // Turn end (ACP's noteTurnEnd): the result supersedes the pending progress
+    // — the last assistant text usually duplicates it. Counting the result
+    // closes the turn's gate first, so the hook arms nothing; it only stamps
+    // the turn end on the tracker's window. The message queue is NOT flushed
+    // here: leftover controller messages are reported by the engine
     // (message_undelivered) instead of vanishing silently.
+    this._resultsReceived += 1;
     this.stopProgressFallback();
+    this._progressFallback?.noteTurnEnd();
 
     if (msg.subtype === 'success') {
       this._terminalResult = {
@@ -251,6 +277,12 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
         error: msg.errors.join('\n') || `Claude Code error: ${msg.subtype}`,
       };
     }
+
+    // A prompt handed over during the turn (the SDK pulls eagerly and the CLI
+    // parks it for the turn boundary) runs as the NEXT turn right now — the
+    // common multi-turn path. Reset the safety net for it; a message that only
+    // races in later is handled where the prompt iterator delivers it.
+    if (this.turnInFlight()) this.beginTurnProgress();
 
     // Wake a prompt iterator that may be parked in `_messageResolve`. It
     // re-evaluates: a message that raced in before this result was processed

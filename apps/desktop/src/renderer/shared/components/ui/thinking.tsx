@@ -202,11 +202,12 @@ export function Thinking({
     >
       {/* Header — 可点击折叠/展开。与时间线的行头是同一个形式（line-parts 的行头按钮）：
           语义图标在最前（思考 = 大脑，进行中带进行色），文字，折叠箭头跟在文字后面；
-          24px 高、hover 胶囊，负外边距让静止时与行左缘对齐。 */}
+          24px 高、hover 只把字色转成前景色（不铺底色，行内子元素都不自带灰色、跟着行色走），
+          负外边距让静止时与行左缘对齐。 */}
       <button
         type="button"
         className={cn(
-          'wayang-thinking-header -mx-2 inline-flex h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted',
+          'wayang-thinking-header -mx-2 inline-flex h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground',
           classNames.header,
         )}
         onClick={toggleExpand}

@@ -126,8 +126,10 @@ describe('WorkerSidePage', () => {
     });
   };
 
-  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', () => {
+  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', async () => {
     render();
+    // The conversation read resolves a tick later: let it land inside act like the other cases.
+    await flush();
     const tabs = Array.from(container.querySelectorAll<HTMLElement>('.wayang-worker-tab'));
     expect(tabs.map((t) => t.dataset.testid)).toEqual(['worker-tab-w1', 'worker-tab-w2']);
     expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
@@ -264,11 +266,14 @@ describe('WorkerSidePage', () => {
     expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
   });
 
-  it('while the side page is not mounted the column stays empty — no hidden tab strip left in the DOM', () => {
+  it('while the side page is not mounted the column stays empty — no hidden tab strip left in the DOM', async () => {
     // A collapsed side page must leave nothing behind: its tab strip is a window-drag region, and
     // Electron sizes drag regions from the element's own box regardless of ancestor clipping —
     // a hidden one would sit on top of the header's buttons and swallow their clicks.
     render(makeController({ side: { tabs: ['w1'], activeTab: 'w1' }, sideOpen: false, sideMounted: false }));
+    // The page still reads the worker's conversation while unmounted (the hook sits above the mount
+    // check): that update belongs to this test too.
+    await flush();
     expect(container.querySelector('.wayang-worker-side')).toBeNull();
     expect(byTestId('worker-side', container).dataset.open).toBe('closed');
   });
