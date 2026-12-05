@@ -63,9 +63,9 @@ export function PairEventRow({ testId, cardTestId, state, Lead, verb, emoji, nou
         className={LINE_BUTTON_CLASS}
       >
         <Lead className={cn('size-3 shrink-0', look.lead)} />
-        {/* 胶囊透明、只留一圈细边框，不带状态色——状态只由前面的图标说；悬停时与整行的
-            hover 底色融为一体。胶囊比正文小一档（外 12px / 内 10px，高 16px）：带描边的
-            小块，同字号会显得比旁边的正文大。 */}
+        {/* 胶囊透明、只留一圈细边框，不带状态色——状态只由前面的图标说；行头 hover 只转
+            字色、不铺底色，透明胶囊在任何时候都只是一圈描边。胶囊比正文小一档（外 12px /
+            内 10px，高 16px）：带描边的小块，同字号会显得比旁边的正文大。 */}
         <Badge variant="outline" className={cn(LINE_BADGE_CLASS, 'rounded-full bg-transparent text-foreground')}>
           {verb && <span>{verb}</span>}
           {emoji && (

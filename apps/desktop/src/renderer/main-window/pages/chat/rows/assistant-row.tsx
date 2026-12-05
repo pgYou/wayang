@@ -46,13 +46,13 @@ function ToolCallItem({ tool }: { tool: PairedTool }) {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={cn(LINE_BUTTON_CLASS, tool.status === 'error' && 'text-destructive')}
+        className={cn(LINE_BUTTON_CLASS, tool.status === 'error' && 'text-destructive hover:text-destructive')}
       >
         {tool.status === 'loading' && <Loader2Icon className="size-3 shrink-0 animate-spin text-sky" />}
         {tool.status === 'completed' && <CheckCircle2Icon className="size-3 shrink-0 text-success" />}
         {tool.status === 'error' && <XCircleIcon className="size-3 shrink-0 text-destructive" />}
         <span className="shrink-0 font-mono font-medium text-foreground">{tool.toolName}</span>
-        {argPreview && <span className="min-w-0 truncate font-mono text-muted-foreground">{argPreview}</span>}
+        {argPreview && <span className="min-w-0 truncate font-mono">{argPreview}</span>}
         <LineChevron open={open} />
       </button>
       {/* 展开/折叠内容（Collapse 高度缓动）。 */}
