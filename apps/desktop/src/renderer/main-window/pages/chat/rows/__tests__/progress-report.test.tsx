@@ -13,6 +13,8 @@ import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors
 
 import { AssistantRow } from '@/renderer/main-window/pages/chat/rows/assistant-row';
 import {
+  isUpdateProgressTool,
+  normalizeToolName,
   parseProgressReport,
   progressHeadline,
   ProgressReportItem,
@@ -46,6 +48,41 @@ describe('parseProgressReport', () => {
     // percent alone is still worth showing; message alone too.
     expect(parseProgressReport(JSON.stringify({ percent: 40 }))).toEqual({ message: '', percent: 40 });
     expect(parseProgressReport(JSON.stringify({ message: '整理中' }))).toEqual({ message: '整理中', percent: undefined });
+  });
+
+  it('also accepts the arguments as a plain object (the SDK tool_use input shape, not yet stringified)', () => {
+    expect(parseProgressReport({ message: '整理中', percent: 40 })).toEqual({ message: '整理中', percent: 40 });
+    expect(parseProgressReport({ percent: 65 })).toEqual({ message: '', percent: 65 });
+    // Same field typing rules as the string form.
+    expect(parseProgressReport({ message: '   ' })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport({ message: 42, percent: '40' })).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport(['a'])).toEqual({ message: '', percent: undefined });
+    expect(parseProgressReport(null)).toEqual({ message: '', percent: undefined });
+  });
+});
+
+describe('normalizeToolName / isUpdateProgressTool', () => {
+  it('strips the MCP server prefix the MCP bridge injects for claude-code / ACP workers', () => {
+    expect(normalizeToolName('mcp__wayang__update_progress')).toBe('update_progress');
+    // A server name may itself contain underscores — the LAST `__` is the separator.
+    expect(normalizeToolName('mcp__wayang_other__update_progress')).toBe('update_progress');
+    expect(isUpdateProgressTool('mcp__wayang__update_progress')).toBe(true);
+    expect(isUpdateProgressTool('mcp__wayang_other__update_progress')).toBe(true);
+  });
+
+  it('bare names pass through unchanged and still match (puppet workers)', () => {
+    expect(normalizeToolName('update_progress')).toBe('update_progress');
+    expect(normalizeToolName('Bash')).toBe('Bash');
+    expect(isUpdateProgressTool('update_progress')).toBe(true);
+  });
+
+  it('other MCP tools and look-alike names are not routed to the progress row', () => {
+    expect(isUpdateProgressTool('mcp__wayang__list_tasks')).toBe(false);
+    expect(isUpdateProgressTool('mcp__wayang__ask_question')).toBe(false);
+    expect(normalizeToolName('mcp__wayang__list_tasks')).toBe('list_tasks');
+    expect(isUpdateProgressTool('my_update_progress')).toBe(false);
+    expect(isUpdateProgressTool('update_progress_v2')).toBe(false);
+    expect(isUpdateProgressTool('mcp__wayang__update_progress_v2')).toBe(false);
   });
 });
 
@@ -158,6 +195,25 @@ describe('ProgressReportItem', () => {
     expect(byTestId('progress-report-text', container).textContent).toBe(PROGRESS_FALLBACK_LABEL);
     expect(byTestId('progress-report-card', container).textContent).toBe('');
   });
+
+  it('the MCP-prefixed name (claude-code / ACP workers) renders the same dedicated row — no prefix, no raw JSON in the header', () => {
+    renderTool({ toolName: 'mcp__wayang__update_progress', callArgs: ARGS, resultText: RESULT });
+    const head = byTestId('progress-report', container);
+    expect(byTestId('progress-report-text', container).textContent).toBe('正在迁移用户表（40%）');
+    expect(head.querySelector('svg')?.getAttribute('class')).toContain('lucide-gauge');
+    expect(head.textContent).not.toContain('{"message"');
+    expect(container.textContent).not.toContain('mcp__wayang__');
+    // The raw arguments stay reachable behind the fold, untouched.
+    expect(byTestId('progress-report-card', container).textContent).toContain(ARGS);
+  });
+
+  it('object-shaped arguments (SDK input not yet stringified) drive the headline and show as JSON in the card', () => {
+    const input = { message: '整理中', percent: 65 };
+    renderTool({ toolName: 'mcp__wayang__update_progress', callArgs: input as unknown as string });
+    expect(byTestId('progress-report-text', container).textContent).toBe('整理中（65%）');
+    expect(byTestId('progress-report-card', container).textContent).toContain('"percent":65');
+    expect(container.textContent).not.toContain('mcp__wayang__');
+  });
 });
 
 describe('assistant rows route update_progress to the progress row', () => {
@@ -240,5 +296,47 @@ describe('assistant rows route update_progress to the progress row', () => {
     });
     expect(queryByTestId('progress-report', container)).toBeNull();
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(1);
+  });
+
+  it('the MCP-prefixed name gets the dedicated row; other mcp__wayang__ tools and look-alikes keep the generic line', () => {
+    act(() => {
+      root.render(
+        <AssistantRow
+          item={item([
+            { kind: 'tool_call', id: 't1', toolName: 'mcp__wayang__list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't2', toolName: 'mcp__wayang__update_progress', text: ARGS },
+            { kind: 'tool_result', id: 't2', text: RESULT },
+            { kind: 'tool_call', id: 't3', toolName: 'my_update_progress', text: ARGS },
+          ])}
+        />,
+      );
+    });
+    expect(byTestId('progress-report', container).textContent).toBe('正在迁移用户表（40%）');
+    expect(document.querySelectorAll('.wayang-progress-report')).toHaveLength(1);
+    // The generic line still shows those names as recorded — only the progress row is normalised.
+    const generic = document.querySelectorAll('.wayang-toolcall-item');
+    expect(generic).toHaveLength(2);
+    expect(generic[0].querySelector('button')!.textContent).toContain('mcp__wayang__list_tasks');
+    expect(generic[1].querySelector('button')!.textContent).toContain('my_update_progress');
+  });
+
+  it('real claude-code transcript shape (sanitised): prefixed name on call and result, message-only string arguments', () => {
+    // 摘自 dev 会话里 claude-code worker 的 transcript（message 已脱敏）：toolCalls[].arguments 是
+    // JSON 字符串、只含 message（三通道统一后没有 percent），toolResults 同样带前缀名。
+    const MESSAGE = '正在读取变更并核对上下文';
+    act(() => {
+      root.render(
+        <AssistantRow
+          item={item([
+            { kind: 'tool_call', id: 'tc-cc-1', toolName: 'mcp__wayang__update_progress', text: JSON.stringify({ message: MESSAGE }) },
+            { kind: 'tool_result', id: 'tc-cc-1', toolName: 'mcp__wayang__update_progress', text: `Progress reported: ${MESSAGE}` },
+          ])}
+        />,
+      );
+    });
+    expect(byTestId('progress-report', container).textContent).toBe(MESSAGE);
+    expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(0);
+    expect(container.textContent).not.toContain('mcp__wayang__');
+    expect(byTestId('progress-report-card', container).textContent).toContain(`Progress reported: ${MESSAGE}`);
   });
 });
