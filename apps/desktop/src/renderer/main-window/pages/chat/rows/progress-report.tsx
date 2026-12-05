@@ -11,16 +11,28 @@ import type { PairedTool } from './paired-tool';
  * 这里行头换成「仪表盘图标 + 这条上报的 message（带百分比时追加「（n%）」）」；
  * 展开后仍可看原始参数与结果，折叠卡与通用工具行同一个（line-parts）。
  *
+ * 工具名有两种写法，都显式枚举在 PROGRESS_TOOL_NAMES 里：puppet 通道是裸的 `update_progress`；
+ * claude-code worker 经 MCP 桥注入，名字带服务器前缀 `mcp__wayang__update_progress`（服务器名
+ * `wayang` 由 core 的 MCP_SERVER_NAME 固定，桥只注入这一个服务器）。判定只在显示层做精确匹配，
+ * transcript 里保留真实工具名（数据保真）。不做通用的「剥 mcp__<server>__ 前缀」：其他 MCP
+ * 服务器恰好同名的工具不是我们的进度工具，不该被误判。ACP 通道落盘名取自 ACP 的 name/kind，
+ * 裸名或带 `mcp__wayang__` 前缀都在枚举里；若将来换成别的写法，这里要显式补上。
+ *
  * 行头与其他行同一个形式：语义图标在最前，文字，折叠箭头跟在文字后面；24px 高。
  */
 
-const PROGRESS_TOOL_NAME = 'update_progress';
+/**
+ * 进度工具的落盘名，穷举：裸名来自 puppet 通道；带前缀名来自 claude-code / ACP worker 经 MCP 桥
+ * 注入的工具（服务器名 `wayang` 固定，见 core acp/mcp-schemas 的 MCP_SERVER_NAME）。
+ */
+const PROGRESS_TOOL_NAMES: ReadonlySet<string> = new Set(['update_progress', 'mcp__wayang__update_progress']);
 
 /** 参数读不出来（不是 JSON、缺 message）时行头的固定文案。 */
 export const PROGRESS_FALLBACK_LABEL = '进度上报';
 
+/** 命中条件：工具名精确等于 PROGRESS_TOOL_NAMES 之一（不剥前缀，其他 MCP 服务器的同名工具不算）。 */
 export function isUpdateProgressTool(toolName: string): boolean {
-  return toolName === PROGRESS_TOOL_NAME;
+  return PROGRESS_TOOL_NAMES.has(toolName);
 }
 
 export interface ProgressReport {
@@ -40,17 +52,23 @@ export function clampPercent(value: unknown): number | undefined {
 }
 
 /**
- * 从 update_progress 的 arguments（字符串化的 JSON）里读 message 与 percent。
+ * 从 update_progress 的 arguments 里读 message 与 percent。
+ * 兼容两种形态：JSON 字符串（落盘就是这个——core 侧 claude-code 的 toolUseBlockToRecord 与
+ * ACP 的 snapshotToToolCallRecord 都先经 toolPayloadText 把 SDK 的 input 对象 stringify，
+ * puppet 本身是字符串）与直接对象（防御：SDK tool_use 的 input 原本就是对象，DisplaySection.text
+ * 若放宽类型，这里不必跟着改）。字符串先 JSON.parse，对象直接取字段。
  * 防御式：解析失败、不是对象、字段类型不对都退成空值，不抛错。
  */
-export function parseProgressReport(callArgs?: string): ProgressReport {
+export function parseProgressReport(callArgs: unknown): ProgressReport {
   const empty: ProgressReport = { message: '' };
   if (!callArgs) return empty;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(callArgs);
-  } catch {
-    return empty;
+  let parsed: unknown = callArgs;
+  if (typeof callArgs === 'string') {
+    try {
+      parsed = JSON.parse(callArgs);
+    } catch {
+      return empty;
+    }
   }
   if (typeof parsed !== 'object' || parsed === null) return empty;
   const { message, percent } = parsed as { message?: unknown; percent?: unknown };
@@ -58,6 +76,17 @@ export function parseProgressReport(callArgs?: string): ProgressReport {
     message: typeof message === 'string' ? message.trim() : '',
     percent: clampPercent(percent),
   };
+}
+
+/** 卡片里的原始参数文本：字符串原样（保真）；对象形态（见 parseProgressReport）退回 JSON，避免 React 渲染不了对象。 */
+function rawArgsText(callArgs: unknown): string | undefined {
+  if (callArgs === undefined || callArgs === null || callArgs === '') return undefined;
+  if (typeof callArgs === 'string') return callArgs;
+  try {
+    return JSON.stringify(callArgs);
+  } catch {
+    return undefined;
+  }
 }
 
 /** 行头文案：message，percent 存在时追加「（n%）」；message 为空退回固定文案。percent 再过一遍 clampPercent：这里是渲染的出口。 */
@@ -77,6 +106,7 @@ const STATUS_COLOR: Record<PairedTool['status'], string> = {
 export function ProgressReportItem({ tool }: { tool: PairedTool }) {
   const [open, setOpen] = useState(false);
   const headline = progressHeadline(parseProgressReport(tool.callArgs));
+  const rawArgs = rawArgsText(tool.callArgs);
 
   return (
     <div className="wayang-progress-report flex flex-col">
@@ -89,7 +119,8 @@ export function ProgressReportItem({ tool }: { tool: PairedTool }) {
         className={LINE_BUTTON_CLASS}
       >
         <GaugeIcon className={cn('size-3 shrink-0', STATUS_COLOR[tool.status])} />
-        {/* 可读文案是这一行的主体，用前景色；超长按行头的规则单行截断。 */}
+        {/* 可读文案是这一行的主体，用前景色；超长按行头的规则单行截断。
+            行头不显示工具名（裸名或带 MCP 前缀的真实名都不显示），只显示 message。 */}
         <span data-testid="progress-report-text" className="min-w-0 truncate text-foreground">
           {headline}
         </span>
@@ -97,9 +128,9 @@ export function ProgressReportItem({ tool }: { tool: PairedTool }) {
       </button>
       <Collapse open={open}>
         <LineCard testId="progress-report-card">
-          {tool.callArgs && (
+          {rawArgs !== undefined && (
             <LineBlock label="参数">
-              <LinePre>{tool.callArgs}</LinePre>
+              <LinePre>{rawArgs}</LinePre>
             </LineBlock>
           )}
           {tool.resultText && (

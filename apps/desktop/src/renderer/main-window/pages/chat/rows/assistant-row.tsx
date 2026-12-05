@@ -135,6 +135,8 @@ export const AssistantRow = memo(function AssistantRow({
             // 成对事件不画成通用的工具行：controller 问用户是问答卡，回答 worker 提问 /
             // 处理权限申请是成对事件行（入参不是问题的形状时退回通用工具行）。
             // 进度上报（update_progress）也有自己的行：仪表盘图标 + message 可读文案。
+            // claude-code / ACP worker 的名字带 MCP 前缀（mcp__wayang__update_progress），
+            // isUpdateProgressTool 显式枚举了裸名与这个带前缀名；transcript 里的真实名不改写。
             if (isAskUserTool(tool.toolName) && parseAskRecord(tool.callArgs, tool.resultText)) {
               return <AskRecordItem key={tool.id} tool={tool} />;
             }
