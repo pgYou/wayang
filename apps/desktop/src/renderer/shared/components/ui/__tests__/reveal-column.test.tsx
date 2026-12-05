@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { byTestId } from '@/renderer/shared/lib/__tests__/anchors';
@@ -98,6 +98,20 @@ describe('RevealColumn', () => {
     render(true, true);
     expect(column().style.width).toBe('296px');
     expect(column().dataset.settled).toBe('true');
+  });
+
+  it('with reduced motion preferred a toggle counts as settled at once — the CSS turns the transition off, so no end event will come', () => {
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+    try {
+      render(true);
+      render(false);
+      render(true);
+      expect(column().style.width).toBe('296px');
+      expect(column().dataset.instant).toBe('false');
+      expect(column().dataset.settled).toBe('true');
+    } finally {
+      matchMedia.mockRestore();
+    }
   });
 
   it('with widthVar the open width is that CSS variable on both layers, so a media query can drive it', () => {
