@@ -11,34 +11,28 @@ import type { PairedTool } from './paired-tool';
  * 这里行头换成「仪表盘图标 + 这条上报的 message（带百分比时追加「（n%）」）」；
  * 展开后仍可看原始参数与结果，折叠卡与通用工具行同一个（line-parts）。
  *
- * 工具名有两种写法：puppet 通道是裸的 `update_progress`；claude-code worker 经 MCP 桥注入，
- * 名字带服务器前缀 `mcp__wayang__update_progress`。判定走 normalizeToolName 归一化——只在
- * 这一层做，transcript 里保留真实工具名（数据保真）。ACP 通道落盘名目前取自 ACP 的
- * name/kind（core 侧从 rawInput 解析身份后），一旦带前缀，同样经这里命中，无需再改。
+ * 工具名有两种写法，都显式枚举在 PROGRESS_TOOL_NAMES 里：puppet 通道是裸的 `update_progress`；
+ * claude-code worker 经 MCP 桥注入，名字带服务器前缀 `mcp__wayang__update_progress`（服务器名
+ * `wayang` 由 core 的 MCP_SERVER_NAME 固定，桥只注入这一个服务器）。判定只在显示层做精确匹配，
+ * transcript 里保留真实工具名（数据保真）。不做通用的「剥 mcp__<server>__ 前缀」：其他 MCP
+ * 服务器恰好同名的工具不是我们的进度工具，不该被误判。ACP 通道落盘名取自 ACP 的 name/kind，
+ * 裸名或带 `mcp__wayang__` 前缀都在枚举里；若将来换成别的写法，这里要显式补上。
  *
  * 行头与其他行同一个形式：语义图标在最前，文字，折叠箭头跟在文字后面；24px 高。
  */
 
-const PROGRESS_TOOL_NAME = 'update_progress';
+/**
+ * 进度工具的落盘名，穷举：裸名来自 puppet 通道；带前缀名来自 claude-code / ACP worker 经 MCP 桥
+ * 注入的工具（服务器名 `wayang` 固定，见 core acp/mcp-schemas 的 MCP_SERVER_NAME）。
+ */
+const PROGRESS_TOOL_NAMES: ReadonlySet<string> = new Set(['update_progress', 'mcp__wayang__update_progress']);
 
 /** 参数读不出来（不是 JSON、缺 message）时行头的固定文案。 */
 export const PROGRESS_FALLBACK_LABEL = '进度上报';
 
-/**
- * 显示层用的短工具名：剥掉 MCP 桥注入的服务器前缀，`mcp__<server>__<tool>` → `<tool>`。
- * 服务器名本身可含下划线，所以以最后一个 `__` 为界（与 core acp/permission-bridge 的
- * mcpToolIdentity 同一规则：`mcp__wayang_other__update_progress` 的服务器是 `wayang_other`）。
- * 裸名、以及前缀残缺（没有服务器名或没有工具名）的名字原样返回。
- */
-export function normalizeToolName(toolName: string): string {
-  if (!toolName.startsWith('mcp__')) return toolName;
-  const sep = toolName.lastIndexOf('__');
-  return sep > 'mcp__'.length && sep + 2 < toolName.length ? toolName.slice(sep + 2) : toolName;
-}
-
-/** 命中条件：归一化后的名字等于 update_progress（裸名与 `mcp__<server>__update_progress` 都算）。 */
+/** 命中条件：工具名精确等于 PROGRESS_TOOL_NAMES 之一（不剥前缀，其他 MCP 服务器的同名工具不算）。 */
 export function isUpdateProgressTool(toolName: string): boolean {
-  return normalizeToolName(toolName) === PROGRESS_TOOL_NAME;
+  return PROGRESS_TOOL_NAMES.has(toolName);
 }
 
 export interface ProgressReport {

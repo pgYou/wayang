@@ -14,7 +14,6 @@ import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors
 import { AssistantRow } from '@/renderer/main-window/pages/chat/rows/assistant-row';
 import {
   isUpdateProgressTool,
-  normalizeToolName,
   parseProgressReport,
   progressHeadline,
   ProgressReportItem,
@@ -61,25 +60,19 @@ describe('parseProgressReport', () => {
   });
 });
 
-describe('normalizeToolName / isUpdateProgressTool', () => {
-  it('strips the MCP server prefix the MCP bridge injects for claude-code / ACP workers', () => {
-    expect(normalizeToolName('mcp__wayang__update_progress')).toBe('update_progress');
-    // A server name may itself contain underscores — the LAST `__` is the separator.
-    expect(normalizeToolName('mcp__wayang_other__update_progress')).toBe('update_progress');
-    expect(isUpdateProgressTool('mcp__wayang__update_progress')).toBe(true);
-    expect(isUpdateProgressTool('mcp__wayang_other__update_progress')).toBe(true);
-  });
-
-  it('bare names pass through unchanged and still match (puppet workers)', () => {
-    expect(normalizeToolName('update_progress')).toBe('update_progress');
-    expect(normalizeToolName('Bash')).toBe('Bash');
+describe('isUpdateProgressTool', () => {
+  it('matches exactly the bare name (puppet workers) and the MCP-bridge name (claude-code / ACP workers)', () => {
     expect(isUpdateProgressTool('update_progress')).toBe(true);
+    expect(isUpdateProgressTool('mcp__wayang__update_progress')).toBe(true);
   });
 
-  it('other MCP tools and look-alike names are not routed to the progress row', () => {
+  it('other MCP servers, other tools and look-alike names are not routed to the progress row', () => {
+    // The MCP bridge only ever injects our own server (`wayang`). A same-named tool on another
+    // server is not our progress tool, so there is no generic `mcp__<server>__` prefix stripping.
+    expect(isUpdateProgressTool('mcp__wayang_other__update_progress')).toBe(false);
     expect(isUpdateProgressTool('mcp__wayang__list_tasks')).toBe(false);
     expect(isUpdateProgressTool('mcp__wayang__ask_question')).toBe(false);
-    expect(normalizeToolName('mcp__wayang__list_tasks')).toBe('list_tasks');
+    expect(isUpdateProgressTool('Bash')).toBe(false);
     expect(isUpdateProgressTool('my_update_progress')).toBe(false);
     expect(isUpdateProgressTool('update_progress_v2')).toBe(false);
     expect(isUpdateProgressTool('mcp__wayang__update_progress_v2')).toBe(false);
@@ -298,7 +291,7 @@ describe('assistant rows route update_progress to the progress row', () => {
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(1);
   });
 
-  it('the MCP-prefixed name gets the dedicated row; other mcp__wayang__ tools and look-alikes keep the generic line', () => {
+  it('the MCP-prefixed name gets the dedicated row; other mcp__wayang__ tools, other servers and look-alikes keep the generic line', () => {
     act(() => {
       root.render(
         <AssistantRow
@@ -307,17 +300,20 @@ describe('assistant rows route update_progress to the progress row', () => {
             { kind: 'tool_call', id: 't2', toolName: 'mcp__wayang__update_progress', text: ARGS },
             { kind: 'tool_result', id: 't2', text: RESULT },
             { kind: 'tool_call', id: 't3', toolName: 'my_update_progress', text: ARGS },
+            // Same short name on another server: not our tool, generic line.
+            { kind: 'tool_call', id: 't4', toolName: 'mcp__wayang_other__update_progress', text: ARGS },
           ])}
         />,
       );
     });
     expect(byTestId('progress-report', container).textContent).toBe('正在迁移用户表（40%）');
     expect(document.querySelectorAll('.wayang-progress-report')).toHaveLength(1);
-    // The generic line still shows those names as recorded — only the progress row is normalised.
+    // The generic line still shows those names as recorded — the progress row is routed by exact name only.
     const generic = document.querySelectorAll('.wayang-toolcall-item');
-    expect(generic).toHaveLength(2);
+    expect(generic).toHaveLength(3);
     expect(generic[0].querySelector('button')!.textContent).toContain('mcp__wayang__list_tasks');
     expect(generic[1].querySelector('button')!.textContent).toContain('my_update_progress');
+    expect(generic[2].querySelector('button')!.textContent).toContain('mcp__wayang_other__update_progress');
   });
 
   it('real claude-code transcript shape (sanitised): prefixed name on call and result, message-only string arguments', () => {

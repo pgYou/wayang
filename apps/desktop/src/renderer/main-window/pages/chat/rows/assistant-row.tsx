@@ -136,7 +136,7 @@ export const AssistantRow = memo(function AssistantRow({
             // 处理权限申请是成对事件行（入参不是问题的形状时退回通用工具行）。
             // 进度上报（update_progress）也有自己的行：仪表盘图标 + message 可读文案。
             // claude-code / ACP worker 的名字带 MCP 前缀（mcp__wayang__update_progress），
-            // isUpdateProgressTool 内部剥前缀后同样命中；transcript 里的真实名不改写。
+            // isUpdateProgressTool 显式枚举了裸名与这个带前缀名；transcript 里的真实名不改写。
             if (isAskUserTool(tool.toolName) && parseAskRecord(tool.callArgs, tool.resultText)) {
               return <AskRecordItem key={tool.id} tool={tool} />;
             }
