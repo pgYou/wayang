@@ -28,6 +28,7 @@ import {
   truncateForStorage,
 } from '../utils/claude-tool-records';
 import { clampToolOutput } from '../utils/tool-output-clamp';
+import { declaredMcpToolName } from './mcp-tool-identity';
 
 /**
  * Merged per-toolCallId snapshot — the single source both the permission
@@ -87,9 +88,22 @@ function isTerminal(snapshot: AcpToolSnapshot): boolean {
   return snapshot.status === 'completed' || snapshot.status === 'failed';
 }
 
-/** Display name for a tool call: the agent's tool name, else its kind, else a placeholder. */
+/**
+ * Name a tool call is FILED under (ToolCallRecord.toolName and the paired
+ * ToolResultRecord.toolName): the agent's `name`, else the server-qualified
+ * MCP identity the rawInput declares, else the kind, else a placeholder.
+ *
+ * Measured ACP shape: the agent sends no `name` and kind 'other', with the
+ * real identity (`mcp__wayang__update_progress`, the deferred executor's
+ * target in `rawInput.params.toolName`, …) hidden in rawInput — so without the
+ * middle step every ACP tool row is filed as `other` and the desktop cannot
+ * route it by tool. The parser is the permission bridge's own
+ * (`declaredMcpToolName`, same 口径 as the exemption decision); a non-MCP call
+ * or an unresolvable identity resolves nothing and keeps the kind fallback.
+ * Only the name is derived — `arguments` stays the untouched rawInput JSON.
+ */
 export function snapshotToolName(snapshot: AcpToolSnapshot): string {
-  return snapshot.name || snapshot.kind || 'unknown';
+  return snapshot.name || declaredMcpToolName(snapshot.rawInput) || snapshot.kind || 'unknown';
 }
 
 /**

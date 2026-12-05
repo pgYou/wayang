@@ -10,7 +10,11 @@
  * - flushUnsettled marks unsettled calls 'cancelled';
  * - snapshot → ToolCallRecord / ToolResultRecord shapes (transcript
  *   isomorphism: arguments = rawInput JSON, output = content text else
- *   rawOutput.text — measured as a single object, not a block array).
+ *   rawOutput.text — measured as a single object, not a block array);
+ * - tool name: no `name` + kind 'other' → the MCP identity declared in
+ *   rawInput (measured ACP shape, same parser as the permission bridge),
+ *   with the kind/unknown fallbacks intact for everything that resolves
+ *   nothing.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -264,5 +268,87 @@ describe('snapshot records: transcript isomorphism (frozen §7)', () => {
       ],
     });
     expect(record.output.value).toBe('text part\n[diff: /tmp/f.txt]\n[terminal: term-1]');
+  });
+});
+
+describe('tool name: the MCP identity a kind-other call declares in rawInput (measured ACP shape)', () => {
+  /** A `tool_call` frame as the worker layer receives it (the session/update discriminant + the call). */
+  type ToolCallFrame = { sessionUpdate: 'tool_call' } & AcpToolCall;
+  // Measured (0.9.4, codebuddy): no `name`, kind 'other', the identity in
+  // rawInput.toolName beside the tool arguments.
+  const measuredMcpCall: ToolCallFrame = {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'tc-mcp',
+    title: '进度',
+    kind: 'other',
+    status: 'in_progress',
+    rawInput: { params: { message: 'halfway', percent: 50 }, toolName: 'mcp__wayang__update_progress' },
+  };
+
+  it('no `name` + kind other → call AND result records carry the declared MCP name, arguments untouched', () => {
+    const call = snapshotToToolCallRecord(measuredMcpCall);
+    expect(call.toolName).toBe('mcp__wayang__update_progress');
+    // Only the name field changes: the stored arguments stay the rawInput JSON.
+    expect(call.arguments).toBe(JSON.stringify(measuredMcpCall.rawInput));
+    expect(snapshotToToolResultRecord({ ...measuredMcpCall, status: 'completed' }).toolName).toBe(
+      'mcp__wayang__update_progress',
+    );
+  });
+
+  it('deferred executor: the target in rawInput.params.toolName wins over the dispatcher in rawInput.toolName (0.9.5)', () => {
+    // Nested tool arguments…
+    const nested: ToolCallFrame = {
+      ...measuredMcpCall,
+      rawInput: { toolName: 'DeferExecuteTool', params: { toolName: 'mcp__wayang__ask_question', params: { message: 'q' } } },
+    };
+    expect(snapshotToToolCallRecord(nested).toolName).toBe('mcp__wayang__ask_question');
+    // …and arguments flattened beside the identity resolve the same way.
+    const flat: ToolCallFrame = {
+      ...measuredMcpCall,
+      rawInput: { toolName: 'DeferExecuteTool', params: { message: 'q', toolName: 'mcp__wayang__ask_question' } },
+    };
+    expect(snapshotToToolCallRecord(flat).toolName).toBe('mcp__wayang__ask_question');
+  });
+
+  it('an explicit non-empty `name` still wins; an empty/null one yields to the rawInput identity', () => {
+    expect(snapshotToToolCallRecord({ ...measuredMcpCall, name: 'my_tool' }).toolName).toBe('my_tool');
+    expect(snapshotToToolCallRecord({ ...measuredMcpCall, name: '' }).toolName).toBe('mcp__wayang__update_progress');
+    expect(snapshotToToolCallRecord({ ...measuredMcpCall, name: null }).toolName).toBe('mcp__wayang__update_progress');
+  });
+
+  it('nothing MCP-qualified declared → the kind/unknown fallback is unchanged', () => {
+    // A dispatcher without a target, a bare name (no server), an empty rawInput,
+    // an empty declared name.
+    for (const rawInput of [{ toolName: 'DeferExecuteTool' }, { toolName: 'update_progress' }, {}, { params: {}, toolName: '' }]) {
+      expect(snapshotToToolCallRecord({ toolCallId: 'a', title: '?', kind: 'other', rawInput }).toolName).toBe('other');
+    }
+    // Malformed shapes never throw and never invent a name.
+    for (const rawInput of [
+      [{ toolName: 'mcp__wayang__update_progress' }],
+      'mcp__wayang__update_progress',
+      { params: 'x', toolName: 42 },
+    ]) {
+      expect(snapshotToToolCallRecord({ toolCallId: 'a', title: '?', rawInput }).toolName).toBe('unknown');
+    }
+    // A `params` that is not an object is skipped — the outer identity still resolves.
+    expect(
+      snapshotToToolCallRecord({ toolCallId: 'a', title: '?', kind: 'other', rawInput: { params: [1], toolName: 'mcp__wayang__update_progress' } }).toolName,
+    ).toBe('mcp__wayang__update_progress');
+  });
+
+  it('end to end: the measured MCP stream lands the real name on every persisted record', () => {
+    const acc = createAcpToolAccumulator();
+    expect(mapSessionUpdate(measuredMcpCall, acc)).toEqual([{ kind: 'ignored', variant: 'tool_call', reason: 'first-snapshot' }]);
+    const resend = mapSessionUpdate(measuredMcpCall, acc);
+    expect(kindsOf(resend)).toEqual(['tool-call']);
+    const terminal = mapSessionUpdate(
+      { sessionUpdate: 'tool_call_update', toolCallId: 'tc-mcp', status: 'completed', rawOutput: { type: 'text', text: 'ok' } },
+      acc,
+    );
+    expect(kindsOf(terminal)).toEqual(['tool-call', 'tool-result']);
+    const names = [...resend, ...terminal].map((event) =>
+      event.kind === 'tool-call' || event.kind === 'tool-result' ? event.record.toolName : `not-a-record:${event.kind}`,
+    );
+    expect(names).toEqual(['mcp__wayang__update_progress', 'mcp__wayang__update_progress', 'mcp__wayang__update_progress']);
   });
 });
