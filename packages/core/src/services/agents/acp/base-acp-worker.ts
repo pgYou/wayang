@@ -92,7 +92,7 @@ export interface AcpWorkerUserConfig {
   env?: Record<string, string>;
   protocol?: AcpProtocolOverrides;
   permissionMode?: 'client' | 'agent';
-  /** Per-run MCP injection; enabled by default, `fallbackMs` overrides 120s. */
+  /** Per-run MCP injection; enabled by default, `fallbackMs` overrides the 3-minute idle fallback. */
   mcp?: { enabled?: boolean; fallbackMs?: number };
 }
 

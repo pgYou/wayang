@@ -1,17 +1,18 @@
 /**
- * AcpProgress — the run layer's progress wiring around McpProgressTracker:
- * the single choke point for real `update_progress` and the idle fallback,
- * plus the bridge from the transcript layer (AcpTurnWriter) to the tracker.
+ * AcpProgress — the run layer's progress wiring around the shared
+ * ProgressFallbackTracker (../progress-fallback.ts): the single choke point
+ * for real `update_progress` and the idle fallback, plus the bridge from the
+ * transcript layer (AcpTurnWriter) to the tracker.
  *
  * The text exists exactly once in the process: AcpTurnWriter aggregates the
  * streamed chunks into complete entries (a tool call or the turn end closes
  * the open segment); `recordReply()` hands the latest flushed entry to the
- * tracker, which replays it verbatim when the idle window expires or (on the
- * degraded path) the turn ends. This layer keeps no copy of any text.
+ * tracker, which replays it (clipped to MAX_PROGRESS_CHARS) when the idle
+ * window expires or (on the degraded path) the turn ends. This layer keeps no
+ * copy of any text.
  */
 
-import { McpProgressTracker, type ProgressPosition } from './mcp-progress-fallback';
-import { capText } from './mcp-schemas';
+import { ProgressFallbackTracker } from '../progress-fallback';
 import type { AcpTurnWriter } from './acp-turn-writer';
 
 /** Whitespace/punctuation-only text (e.g. a lone "。") is not progress. */
@@ -20,6 +21,22 @@ const PROGRESS_FILLER_RE = /[\s\p{P}]/gu;
 /** True when the text still has substance once whitespace/punctuation are removed. */
 function hasProgressSubstance(text: string): boolean {
   return text.replace(PROGRESS_FILLER_RE, '').length > 0;
+}
+
+/**
+ * Where an entry sits in the run's text stream: the turn it belongs to and the
+ * number of agent-text characters produced in that turn by its end. Positions
+ * only ever move forward, so they order entries and a real `update_progress`
+ * (which carries no text identity) can advance a watermark to "here".
+ */
+export interface ProgressPosition {
+  turn: number;
+  chars: number;
+}
+
+/** True when `a` lies strictly after `b` in the run's text stream. */
+export function isAfterProgressPosition(a: ProgressPosition, b: ProgressPosition): boolean {
+  return a.turn > b.turn || (a.turn === b.turn && a.chars > b.chars);
 }
 
 export interface AcpProgressDeps {
@@ -31,19 +48,20 @@ export interface AcpProgressDeps {
   writer: AcpTurnWriter;
   /** Where the run currently is in its own text stream (turn + chars so far). */
   position: () => ProgressPosition;
-  /** Idle window override (config `mcp.fallbackMs`); default 120s. */
+  /** Idle window override (config `mcp.fallbackMs`); default 3 minutes. */
   idleMs?: number;
 }
 
 export class AcpProgress {
-  readonly tracker: McpProgressTracker;
+  readonly tracker: ProgressFallbackTracker<ProgressPosition>;
   private readonly deps: AcpProgressDeps;
 
   constructor(deps: AcpProgressDeps) {
     this.deps = deps;
-    this.tracker = new McpProgressTracker({
+    this.tracker = new ProgressFallbackTracker<ProgressPosition>({
       canFire: deps.canFire,
       emit: (message) => deps.onProgress(message),
+      isAfter: isAfterProgressPosition,
       ...(deps.idleMs !== undefined && { idleMs: deps.idleMs }),
     });
   }
@@ -62,14 +80,14 @@ export class AcpProgress {
 
   /**
    * Single choke point for a real `update_progress` (the MCP tool layer calls
-   * this). Guards FIRST — a late tool call must not re-arm the idle timer
-   * either — then advance the watermark to the current position: everything
-   * produced so far counts as announced.
+   * this after the length check). Guards FIRST — a late tool call must not
+   * re-arm the idle timer either — then advance the watermark to the current
+   * position: everything produced so far counts as announced.
    */
   report(message: string): void {
     if (!this.deps.canFire()) return;
     this.tracker.noteProgress(this.deps.position());
-    this.deps.onProgress(capText(message));
+    this.deps.onProgress(message);
   }
 
   /**

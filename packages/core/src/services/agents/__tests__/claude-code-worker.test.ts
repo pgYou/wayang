@@ -7,13 +7,16 @@ import type { WorkerConfig, TaskDetail } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
 import { readWorkerTranscript, summarizeTranscript } from '@/services/worker-transcript';
 import { createMockCtx } from '@/__tests__/helpers';
+import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS, buildProgressTooLongError } from '@/services/agents/progress-fallback';
 
 // Empty registry — worker needs it for prompt building.
 const skills = new SkillRegistry([]);
 
-// Mock the Claude Agent SDK
+// Mock the Claude Agent SDK. createSdkMcpServer hands the server definition
+// back unchanged so the tests can drive the injected tool handlers.
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: vi.fn(),
+  createSdkMcpServer: vi.fn((def: unknown) => def),
 }));
 
 // cliPath resolution + the --version probe touch the real filesystem / spawn a
@@ -218,9 +221,8 @@ describe('ClaudeCodeWorker', () => {
     expect(result.error).toContain('SDK connection failed');
   });
 
-  it('should set up progress debounce mechanism', async () => {
+  it('a result cancels the pending fallback: the last assistant text (a duplicate of the result) is never reported', async () => {
     const onProgress = vi.fn();
-    // Result arrives immediately after assistant message — timer is cancelled
     const messages = [
       makeAssistantMessage('Working...'),
       makeSuccessResult('Done'),
@@ -230,29 +232,135 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     const result = await worker.run(makeTask(), {}, onProgress);
 
-    // Progress should NOT be called — result cleared the debounce timer
+    // Long after the 3-minute window: nothing was reported.
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS * 2);
     expect(onProgress).not.toHaveBeenCalled();
     expect(result.status).toBe('completed');
   });
 
-  it('should cancel pending progress when result arrives', async () => {
+  it('idle fallback: no per-message delivery; after 3 minutes the latest assistant text is reported once, clipped to 200', async () => {
     const onProgress = vi.fn();
-    const messages = [
-      makeAssistantMessage('Working...'),
-      makeSuccessResult('Done'),
-    ];
-    mockQuery.mockReturnValue(asyncYield(messages) as any);
+    let releaseStream!: () => void;
+    const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
+    async function* parkedStream() {
+      yield makeAssistantMessage('first message');
+      yield makeAssistantMessage('𝄞'.repeat(MAX_PROGRESS_CHARS + 50));
+      await streamClosed;
+    }
+    mockQuery.mockReturnValue(parkedStream() as any);
 
     const worker = createWorker();
-    // Run but don't advance debounce timer — result arrives first
     const runPromise = worker.run(makeTask(), {}, onProgress);
-    const result = await runPromise;
+    for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0);
 
-    // Advance timer to confirm progress was NOT called
-    await vi.advanceTimersByTimeAsync(600);
-
+    // Messages sealed — but nothing is forwarded per message any more.
     expect(onProgress).not.toHaveBeenCalled();
-    expect(result.status).toBe('completed');
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 1);
+    expect(onProgress).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS));
+
+    // The fallback restarts the window: with nothing new sealed, nothing more.
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+
+    releaseStream();
+    await runPromise;
+  });
+
+  it('the injected update_progress MCP tool reports via onProgress and resets the idle window', async () => {
+    const onProgress = vi.fn();
+    let releaseStream!: () => void;
+    const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
+    async function* parkedStream() {
+      yield makeAssistantMessage('sealed before the explicit call');
+      await streamClosed;
+    }
+    mockQuery.mockReturnValue(parkedStream() as any);
+
+    const worker = createWorker();
+    const runPromise = worker.run(makeTask(), {}, onProgress);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Drive the MCP tool handler directly — the mock SDK never calls it.
+    const server = (mockQuery.mock.calls[0][0] as any).options.mcpServers.wayang;
+    const tool = server.tools.find((t: { name: string }) => t.name === 'update_progress');
+    expect(tool).toBeDefined();
+    // Message-only surface: no percent anywhere.
+    expect(Object.keys(tool.inputSchema.shape ?? tool.inputSchema)).toEqual(['message']);
+    expect(tool.description).not.toContain('%');
+
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS - 60_000);
+    const out = await tool.handler({ message: 'explicit progress' });
+    expect(out.isError).toBeUndefined();
+    expect(out.content[0].text).toBe('Progress reported: explicit progress');
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalledWith('explicit progress');
+
+    // The text sealed before the call is covered (never replayed), and the
+    // window restarted AT the call: the original one would have expired 60s in.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+
+    releaseStream();
+    await runPromise;
+  });
+
+  it('the injected update_progress rejects a message over 200 code points with isError and reports nothing', async () => {
+    const onProgress = vi.fn();
+    let releaseStream!: () => void;
+    const streamClosed = new Promise<void>((resolve) => { releaseStream = resolve; });
+    async function* parkedStream() {
+      // Park (no text at all) until released, then finish the turn.
+      await streamClosed;
+      yield makeSuccessResult('done');
+    }
+    mockQuery.mockReturnValue(parkedStream() as any);
+
+    const worker = createWorker();
+    const runPromise = worker.run(makeTask(), {}, onProgress);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const server = (mockQuery.mock.calls[0][0] as any).options.mcpServers.wayang;
+    const tool = server.tools.find((t: { name: string }) => t.name === 'update_progress');
+    const long = '字'.repeat(MAX_PROGRESS_CHARS + 1);
+    const rejected = await tool.handler({ message: long });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.content[0].text).toBe(buildProgressTooLongError(long));
+    expect(rejected.content[0].text).toContain('201');
+    expect(rejected.content[0].text).toContain('详细内容请在结束时使用 done/fail 工具上报');
+    expect(onProgress).not.toHaveBeenCalled();
+
+    // Exactly 200 passes.
+    const accepted = await tool.handler({ message: '字'.repeat(MAX_PROGRESS_CHARS) });
+    expect(accepted.isError).toBeUndefined();
+    expect(onProgress).toHaveBeenCalledWith('字'.repeat(MAX_PROGRESS_CHARS));
+
+    releaseStream();
+    await runPromise;
+  });
+
+  it('injects update_progress whenever onProgress exists, ask_question only with inquiry support, nothing without either', async () => {
+    mockQuery.mockReturnValue(asyncYield([makeSuccessResult('done')]) as any);
+    const names = () => ((mockQuery.mock.calls.at(-1)![0] as any).options.mcpServers?.wayang.tools ?? []).map((t: { name: string }) => t.name);
+
+    await createWorker().run(makeTask(), {});                       // no sink, no inquiry
+    expect(names()).toEqual([]);
+
+    mockQuery.mockReturnValue(asyncYield([makeSuccessResult('done')]) as any);
+    await createWorker().run(makeTask(), {}, vi.fn());               // progress sink only
+    expect(names()).toEqual(['update_progress']);
+
+    mockQuery.mockReturnValue(asyncYield([makeSuccessResult('done')]) as any);
+    const withInquiry = createWorker();
+    withInquiry.setInquirySupport(async () => '[Controller] yes');
+    await withInquiry.run(makeTask(), {}, vi.fn());
+    expect(names()).toEqual(['update_progress', 'ask_question']);
   });
 
   it('should return aborted result when aborted', async () => {
@@ -288,16 +396,17 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     const runPromise = worker.run(makeTask(), {}, onProgress);
 
-    // Let the first message land: it arms the 500ms progress debounce.
+    // Let the message land: it is sealed as the fallback candidate and the
+    // 3-minute idle window is armed.
     await vi.advanceTimersByTimeAsync(0);
-    expect((worker as any)._progressTimer).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
 
     worker.abort();
     releaseStream();
     const result = await runPromise;
 
-    // The debounce would have fired by now — the abort must have dropped it.
-    await vi.advanceTimersByTimeAsync(600);
+    // The window would have expired by now — the abort must have dropped it.
+    await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS * 2);
 
     expect(onProgress).not.toHaveBeenCalled();
     expect(result.status).toBe('failed');
