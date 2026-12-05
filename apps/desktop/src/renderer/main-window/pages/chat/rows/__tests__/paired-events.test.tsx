@@ -645,6 +645,34 @@ describe('controller response rows (assistant side)', () => {
     }
   });
 
+  it('the jump anchor is a no-op once its request row is gone (compacted context): following stays on, nothing scrolls', () => {
+    // happy-dom's Element#scrollIntoView is a no-op, so spy on the prototype: any element scrolling would count.
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const stopFollowing = vi.fn();
+    try {
+      // The response outlived the question it answers: no rendered row carries the data-pair anchor any more.
+      act(() => {
+        root.render(
+          <StopFollowingProvider value={stopFollowing}>
+            <AssistantRow
+              item={step(call('t1', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: '先删 30 天前的' }, { text: 'Answer delivered' }))}
+              pairs={answered()}
+            />
+          </StopFollowingProvider>,
+        );
+      });
+      expect(document.querySelector('[data-pair]')).toBeNull();
+      click(byTestId('worker-answer', container));
+      click(byTestId('worker-answer-jump', container));
+      // Neither half of the jump fires — the same guard as the turn-nav dots: the lock stays open
+      // (no back-to-bottom button lights up) and the list does not move.
+      expect(stopFollowing).not.toHaveBeenCalled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      scrollIntoView.mockRestore();
+    }
+  });
+
   it('a decision that arrived too late: red icon and the expiry error in the card', () => {
     act(() => {
       root.render(
