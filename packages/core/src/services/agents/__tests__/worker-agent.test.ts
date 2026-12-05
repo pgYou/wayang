@@ -536,8 +536,8 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
   /** Let the mocked stream deliver its chunks and the step finish. */
   const flush = async () => { for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(0); };
 
-  it('no per-step forwarding: the step text is reported once after 3 minutes, clipped to 200 code points', async () => {
-    const release = parkedStep('𝄞'.repeat(MAX_PROGRESS_CHARS + 50));
+  it('no per-step forwarding: the step text is reported once after 3 minutes, clipped to 200 characters (JS .length)', async () => {
+    const release = parkedStep('𝄞'.repeat(MAX_PROGRESS_CHARS / 2 + 50));
     const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
     const onProgress = vi.fn();
     const runPromise = worker.run({ ...TASK }, {}, onProgress);
@@ -549,7 +549,7 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
     expect(onProgress).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onProgress).toHaveBeenCalledTimes(1);
-    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS));
+    expect(onProgress).toHaveBeenCalledWith('𝄞'.repeat(MAX_PROGRESS_CHARS / 2));
 
     // The fallback restarted the window: nothing new sealed → nothing more.
     await vi.advanceTimersByTimeAsync(119_000);

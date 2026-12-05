@@ -264,7 +264,7 @@ describe('AcpWorkerRun: MCP injection', () => {
     await runPromise;
   });
 
-  it('update_progress over 200 code points is an isError result and is NOT reported; exactly 200 passes', async () => {
+  it('update_progress over 200 characters (JS .length) is an isError result and is NOT reported; exactly 200 passes', async () => {
     const onProgress = vi.fn();
     const worker = new TestAcpWorker(tempDir);
     const { runPromise, ready } = startRun(worker, onProgress);
@@ -284,6 +284,31 @@ describe('AcpWorkerRun: MCP injection', () => {
     expect(accepted.isError).toBeUndefined();
     expect(onProgress).toHaveBeenCalledTimes(1);
     expect(onProgress).toHaveBeenCalledWith('字'.repeat(MAX_PROGRESS_CHARS));
+
+    respondTo(worker.transport, 2, { stopReason: 'end_turn' });
+    await runPromise;
+  });
+
+  it('update_progress with an empty message is an isError result and is NOT reported (shared rule)', async () => {
+    const onProgress = vi.fn();
+    const worker = new TestAcpWorker(tempDir);
+    const { runPromise, ready } = startRun(worker, onProgress);
+    await ready;
+    respondTo(worker.transport, 1, { sessionId: 's-1' });
+    await worker.transport.waitForClientOutput(3);
+
+    for (const bad of ['', undefined, 42]) {
+      const rejected = await worker.transportOpts!.invoker.invoke('update_progress', { message: bad });
+      expect(rejected.isError).toBe(true);
+      expect(rejected.text).toContain('non-empty');
+      expect(rejected.text).toContain('nothing was reported');
+    }
+    expect(onProgress).not.toHaveBeenCalled();
+
+    // ACP semantics, not trimmed: a whitespace message is non-empty and passes.
+    const accepted = await worker.transportOpts!.invoker.invoke('update_progress', { message: ' ' });
+    expect(accepted.isError).toBeUndefined();
+    expect(onProgress).toHaveBeenCalledWith(' ');
 
     respondTo(worker.transport, 2, { stopReason: 'end_turn' });
     await runPromise;
