@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownIcon } from 'lucide-react';
 import type { ConversationEntry } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
@@ -9,9 +9,6 @@ import { renderRow } from '../rows/render-row';
 import { useScrollLock } from '../use-scroll-lock';
 import type { WorkerConversationState } from './use-worker-conversation';
 import './worker-side-page.scss';
-
-/** 离底不超过这么多像素就算「在底部」（与 ChatArea 一致）。 */
-const AT_BOTTOM_PX = 64;
 
 /** 末尾这几条不进缓存：最可能被原地改写（中断标记、工具结果回填）。 */
 const UNCACHED_TAIL = 2;
@@ -55,12 +52,9 @@ export function WorkerConversation({ state, active }: { state: WorkerConversatio
   const pinnedRef = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
 
-  // 跟随的「锁」，与 ChatArea 同一套：往上翻的意图（滚轮、触摸、拖滚动条、翻页键）一出现
-  // 就停掉吸底；只由输入事件触发，scroll 事件只负责滚回距底 ≤ 64px 时解锁。
-  const stopFollowing = useCallback((): void => {
-    pinnedRef.current = false;
-  }, []);
-  useScrollLock(scrollerRef, stopFollowing);
+  // 跟随的「锁」，与 ChatArea 同一套（use-scroll-lock）：往上翻的意图（滚轮、触摸、拖滚动条、
+  // 翻页键）一出现就同步置 ref 停掉吸底；scroll 事件只负责「往下走并落回距底 ≤ 64px」时解锁。
+  const refreshAtBottom = useScrollLock(scrollerRef, pinnedRef, setAtBottom);
 
   const items = useDisplayItems(state.entries);
   const lastAssistantId = useMemo(() => {
@@ -77,25 +71,21 @@ export function WorkerConversation({ state, active }: { state: WorkerConversatio
   };
 
   // 吸底跟随：条目变了且用户还在底部（没被往上翻的意图锁住），就压到底。行高要等 Markdown /
-  // 折叠状态落定（ChatArea 也是先压一次、下一帧再压一次）。
+  // 折叠状态落定（ChatArea 也是先压一次、下一帧再压一次）。锁着的时候内容照样长：离底距离变了
+  // 却不会有 scroll 事件，回底按钮的显隐线在这里重算。
   useEffect(() => {
-    if (!pinnedRef.current) return;
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    const settle = (): void => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+      else refreshAtBottom();
+    };
+    settle();
     const raf = requestAnimationFrame((): void => {
-      if (pinnedRef.current && el.isConnected) el.scrollTop = el.scrollHeight;
+      if (el.isConnected) settle();
     });
     return () => cancelAnimationFrame(raf);
-  }, [items]);
-
-  const onScroll = (event: UIEvent<HTMLDivElement>): void => {
-    const el = event.currentTarget;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX;
-    // scroll 只管解锁：回到距底 ≤ 64px 就恢复跟随。离开底部不在这里判——那是输入意图的事。
-    if (bottom) pinnedRef.current = true;
-    setAtBottom(bottom);
-  };
+  }, [items, refreshAtBottom]);
 
   let body: ReactNode;
   if (state.loading) {
@@ -135,7 +125,7 @@ export function WorkerConversation({ state, active }: { state: WorkerConversatio
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" onScroll={onScroll} data-testid="worker-conversation">
+      <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
         {body}
         {active && !state.loading && (
           <div className="pt-3" data-testid="worker-busy-indicator">

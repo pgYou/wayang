@@ -6,7 +6,13 @@ import type { ControllerSignal, ConversationEntry, UserEntry } from '@wayang-ai/
 import { EEntryType, ESignalSubtype, type AssistantEntry, type SignalEntry, type SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
-import { ChatArea } from '@/renderer/main-window/pages/chat/chat-area';
+import { ChatArea, useAtBottom } from '@/renderer/main-window/pages/chat/chat-area';
+
+/** 回底按钮的消费者（应用里是 ChatPage 经 useAtBottom 接线）：非底部才渲染。 */
+function BottomButton() {
+  const { atBottom, scrollToBottom } = useAtBottom();
+  return atBottom ? null : <button data-testid="to-bottom" onClick={scrollToBottom} />;
+}
 
 /**
  * TurnNav 的跳转落点由锚点自己声明：提问行（data-turn-uuid）带 scroll-margin-top，
@@ -429,12 +435,19 @@ describe('ChatArea scroll lock', () => {
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    geometry.scrollHeight = 1000;
+    geometry.clientHeight = 400;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
     act(() => {
-      root.render(<ChatArea busy={false} />);
+      root.render(
+        <>
+          <ChatArea busy={false} />
+          <BottomButton />
+        </>
+      );
     });
     scroller = byTestId('chat-scroller', container);
     top = 0;
@@ -461,6 +474,7 @@ describe('ChatArea scroll lock', () => {
     container.remove();
     wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [] });
     wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+    vi.unstubAllGlobals();
   });
 
   const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
@@ -477,6 +491,39 @@ describe('ChatArea scroll lock', () => {
     });
   };
   const wheelUp = (): void => intent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+  /**
+   * 触控板上滚一小步：wheel 事件 → 浏览器当场把列表挪动并排队 scroll 事件。整步在同一帧里完成，
+   * 手势与 scroll 事件之间没有渲染周期——流式片段只会紧跟在它后面到达。
+   */
+  const trackpadStepUp = (px: number): void => {
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -px, bubbles: true }));
+      scroller.scrollTop = scroller.scrollTop - px;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  /**
+   * 行内可滚动块（展开的详情行、代码块、思考框正文）的几何。Tailwind 类在 happy-dom 里不是样式表，
+   * overflow-y 和尺寸都手工立起来；组件读的是全局 getComputedStyle，stub 它而不是 window 上的那个。
+   */
+  const stubScrollable = (el: HTMLElement, scrollTop: number): void => {
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 300 });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 100 });
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrollTop, set: () => undefined });
+    const originalComputed = globalThis.getComputedStyle;
+    vi.stubGlobal('getComputedStyle', (node: Element) => (node === el ? { overflowY: 'auto' } : originalComputed(node)));
+  };
+  /** 流式中的思考行：思考框正文（thinking-content）是时间线里真实存在的行内可滚动块。 */
+  const thinkingLive = (): HTMLElement => {
+    act(() => {
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'dynamicState.streamingEntries',
+        data: [{ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant', reasoning: '先看源库大小' } } as AssistantEntry],
+      });
+    });
+    return byTestId('thinking-content', container);
+  };
   /** More output arrives while the controller streams: the list grows and ChatArea re-renders. */
   const grow = (n: number): void => {
     const entry = {
@@ -540,6 +587,101 @@ describe('ChatArea scroll lock', () => {
     wheelUp();
     // Output makes the list outgrow the viewport: following was never switched off.
     grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 触控板的小步上滚：每一步都还在 64px 的「在底部」带里。手势置锁之后浏览器报出来的 scroll 事件
+   * 若只按「距底 ≤ 64px」解锁，第一下就把锁解开，紧跟的流式片段立刻压回底部——每一步都如此，
+   * 用户就被按在底部上滚不走。scroll 解锁必须同时看方向：往下走并落回带内才算回底。
+   */
+  it('a small trackpad step up holds the lock: the streamed chunk right behind it does not drag the list back down', () => {
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+    trackpadStepUp(12);
+    trackpadStepUp(12);
+    expect(scroller.scrollTop).toBe(bottom() - 24);
+    grow(2);
+    // Still where the user left it — 24px up from the old bottom, not pinned to the new one.
+    expect(scroller.scrollTop).toBe(bottom() - 324);
+  });
+
+  it('a step up and back down inside the 64px band is a return to the bottom: following resumes', () => {
+    grow(1);
+    trackpadStepUp(12);
+    scrollTo(bottom());
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 行内可滚动块（思考框正文、展开的详情行、代码块）上的滚轮会冒泡到列表容器。那块自己还能往上滚时
+   * 这一下归它——容器根本没动，锁了也不会有 scroll 事件来解：人明明在底部，跟随却停了、回底按钮也不出现。
+   */
+  it('a wheel-up over a sub-block that can still scroll up is not a gesture on the list: following goes on', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 100);
+    act(() => {
+      nested.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    });
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+  });
+
+  it('PageUp with the focus inside a scrollable sub-block scrolls that block, not the list', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 100);
+    act(() => {
+      nested.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a wheel-up over a sub-block already at its top edge chains to the list and locks like a direct wheel-up', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 0);
+    act(() => {
+      nested.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    });
+    scrollTo(200);
+    grow(1);
+    expect(scroller.scrollTop).toBe(200);
+  });
+
+  it('the back-to-bottom button releases the lock and the list follows again', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+    const button = byTestId('to-bottom', container);
+    scroller.scrollTo = vi.fn();
+    act(() => {
+      button.click();
+    });
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('locked while the list keeps growing: the back-to-bottom button shows once the reader is more than 64px up', () => {
+    grow(1);
+    trackpadStepUp(12);
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+    // 300px of output land under a stationary reader: no scroll event reports the new distance.
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom() - 312);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+  });
+
+  it('the input card swapping (AskPanel ↔ Composer) only changes the box: nothing locks, the next output still follows', () => {
+    grow(1);
+    // AskPanel is taller: the list box shrinks and the bottom padding grows with it. No input, no scroll event.
+    geometry.clientHeight = 300;
+    geometry.scrollHeight += 100;
+    grow(2);
     expect(scroller.scrollTop).toBe(bottom());
   });
 });

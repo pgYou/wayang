@@ -23,9 +23,6 @@ interface ChatAreaProps {
   busy: boolean;
 }
 
-/** 离底不超过这么多像素就算「在底部」：跟随的解锁线，也是回底按钮的显隐线。 */
-const AT_BOTTOM_PX = 64;
-
 /**
  * 滚动位置状态（页面级共享）：atBottom（距底 <64px）与 scrollToBottom。
  * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
@@ -68,12 +65,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
 
   // 跟随的「锁」：用户一有往上翻的意图（滚轮、触摸、拖滚动条、翻页键）就停掉吸底，
-  // 之后新内容来了不再把列表拽回底部。只由输入事件触发（useScrollLock），scroll 事件
-  // 只负责解锁（见下）——程序化压底也会触发 scroll，靠它判锁定会把吸底误判成手势。
-  const stopFollowing = useCallback((): void => {
-    pinnedRef.current = false;
-  }, []);
-  useScrollLock(scrollRef, stopFollowing);
+  // 之后新内容来了不再把列表拽回底部。锁是同步 ref（吸底 effect 直接读），只由输入事件触发；
+  // scroll 事件只负责解锁，且必须是「往下走并落回距底 ≤ 64px」——细节都在 use-scroll-lock。
+  const refreshAtBottom = useScrollLock(scrollRef, pinnedRef, setAtBottomState);
 
   const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
@@ -130,34 +124,31 @@ export function ChatArea({ busy }: ChatAreaProps) {
     });
   }, []);
 
+  // 把内部滚动容器交给 TurnNav（跳转落点要在同一个容器里滚）。
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    setScrollEl(el);
-    const onScroll = (): void => {
-      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX;
-      // scroll 只管解锁：回到距底 ≤ 64px 就恢复跟随。离开底部不在这里判——那是输入意图的事。
-      if (bottom) pinnedRef.current = true;
-      setAtBottomState(bottom);
-    };
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    if (el) setScrollEl(el);
   }, []);
 
-  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底；用户往上翻了（锁着）就直接 return。
+  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底；用户往上翻了（锁着）就不碰列表，
+  // 只重算回底按钮的显隐。
   // 不用 scrollIntoView——commit 时刻浏览器尚未完成新行布局（markdown/
   // 代码块高度延迟确定），读到的是旧 scrollHeight，滚完后内容继续长高
   // 就停在半途。requestAnimationFrame 再压一次兜住异步布局。
   useEffect(() => {
-    if (!pinnedRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    // 锁着的时候内容照样长：读者脚下离底的距离变了却不会有 scroll 事件，回底按钮的显隐线在这里重算。
+    const settle = (): void => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+      else refreshAtBottom();
+    };
+    settle();
     const raf = requestAnimationFrame((): void => {
-      if (pinnedRef.current && el.isConnected) el.scrollTop = el.scrollHeight;
+      if (el.isConnected) settle();
     });
     return () => cancelAnimationFrame(raf);
-  }, [conversationItems, streamingItems, unreadSignalItems, busy]);
+  }, [conversationItems, streamingItems, unreadSignalItems, busy, refreshAtBottom]);
 
   // 注册回底动作（useAtBottom 的 scrollToBottom 消费端）：直接把滚动
   // 容器压到底（scrollTop = scrollHeight），不依赖 bottomRef 锚点的
