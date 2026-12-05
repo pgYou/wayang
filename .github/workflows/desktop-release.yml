@@ -26,10 +26,31 @@ jobs:
     # 下面还有一步断言 runner 是 arm64，标签哪天变了会直接失败而不是默默出 x64 的包。
     runs-on: macos-15
     steps:
-      # fetch-depth 0：下面要判断 tag 所在的提交在不在 main 上。
+      # fetch-depth 0：下面要判断 tag 所在的提交在不在 main 上，空变更防护也要找上一个 desktop-v* tag。
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # 空变更防护（版本解耦，AGENTS.md「版本迭代流程」）：桌面线的版本只看 apps/desktop 的
+      # 实际 diff。相对上一个 desktop-v* tag 这下面没有任何 diff 就不该发版——没动桌面端却推了
+      # desktop-v* tag、或在没动桌面端的提交上重打 tag，都在这里停下，不白跑一次 macOS 构建。
+      - name: Empty-change guard (a desktop-v* tag must carry desktop changes)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          # 上一个 desktop-v* tag：已合入当前提交的 desktop-v* tag 按版本号降序，排除当前 tag 后取第一个。
+          PREV="$(git tag --list 'desktop-v[0-9]*' --merged HEAD --sort=-v:refname | grep -vxF "${TAG}" | head -n 1 || true)"
+          if [ -z "${PREV}" ]; then
+            echo "no previous desktop-v* tag reachable from HEAD; nothing to compare — skipping the empty-change guard"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "${PREV}" HEAD -- apps/desktop)"
+          if [ -z "${CHANGED}" ]; then
+            echo "::error::${TAG} carries no changes under apps/desktop since ${PREV} — nothing to ship. Do not cut a desktop-v* tag for a release without desktop changes (AGENTS.md「版本迭代流程」)."
+            exit 1
+          fi
+          echo "current=${TAG} previous=${PREV}; desktop files changed since ${PREV}:"
+          echo "${CHANGED}"
 
       # pnpm 版本由根 package.json 的 packageManager 字段锁定（corepack 读取）。
       - uses: pnpm/action-setup@v4
@@ -73,7 +94,7 @@ jobs:
 
       - name: Release notes
         # CHANGELOG 已按实际交付校准是发版前置条件：找不到这个版本的段落就停在这里，
-        # 不白跑一次 macOS 构建。
+        # 不白跑一次 macOS 构建。桌面端的段落在 CHANGELOG-desktop.md（自 1.0.1 起按产品拆文件）。
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
@@ -85,7 +106,7 @@ jobs:
             echo
             echo "> 安装包是 ad-hoc 签名、未公证：首次打开请右键点安装包里的 Wayang → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」。"
             echo
-            node scripts/changelog-section.mjs "$VERSION" CHANGELOG.md
+            node scripts/changelog-section.mjs "${VERSION}" CHANGELOG-desktop.md
           } > "$NOTES"
           head -n 6 "$NOTES"
           echo "..."
