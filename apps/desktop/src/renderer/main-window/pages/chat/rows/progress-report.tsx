@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GaugeIcon } from 'lucide-react';
+import { MailIcon } from 'lucide-react';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
 import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre } from './line-parts';
@@ -8,7 +8,7 @@ import type { PairedTool } from './paired-tool';
 /**
  * 进度上报（worker 调 `update_progress`）的专属行。通用工具行会把这一步画成
  * 「✓ update_progress {"message":…,"percent":40}」——灰字、原始 JSON，既不显眼也读不出说了什么。
- * 这里行头换成「仪表盘图标 + 这条上报的 message（带百分比时追加「（n%）」）」；
+ * 这里行头换成「信封图标 + 固定标签「进度上报」+ 这条上报的 message（带百分比时追加「（n%）」）」；
  * 展开后仍可看原始参数与结果，折叠卡与通用工具行同一个（line-parts）。
  *
  * 工具名有两种写法，都显式枚举在 PROGRESS_TOOL_NAMES 里：puppet 通道是裸的 `update_progress`；
@@ -18,7 +18,10 @@ import type { PairedTool } from './paired-tool';
  * 服务器恰好同名的工具不是我们的进度工具，不该被误判。ACP 通道落盘名取自 ACP 的 name/kind，
  * 裸名或带 `mcp__wayang__` 前缀都在枚举里；若将来换成别的写法，这里要显式补上。
  *
- * 行头与其他行同一个形式：语义图标在最前，文字，折叠箭头跟在文字后面；24px 高。
+ * 行头与其他行同一个形式：语义图标在最前，固定标签，动态文字，折叠箭头跟在文字后面；24px 高。
+ * 图标是信封（Mail）：这一行本质是 worker 发回的一条上报，信封比仪表盘贴切；颜色固定 sky
+ * （与 signal-group 同一个语义色），蓝色信封因此和常规工具行区分开，也不再随状态变绿——
+ * 只有这次调用 errored 才转 destructive，错误仍然一眼可见。
  */
 
 /**
@@ -27,7 +30,10 @@ import type { PairedTool } from './paired-tool';
  */
 const PROGRESS_TOOL_NAMES: ReadonlySet<string> = new Set(['update_progress', 'mcp__wayang__update_progress']);
 
-/** 参数读不出来（不是 JSON、缺 message）时行头的固定文案。 */
+/**
+ * 行头的固定标签：这一行是「进度上报」，替代不显示的工具名。progressHeadline 在 message 读不到时
+ * 也退回它——此时整行文字只剩标签，带百分比则是「进度上报（n%）」。
+ */
 export const PROGRESS_FALLBACK_LABEL = '进度上报';
 
 /** 命中条件：工具名精确等于 PROGRESS_TOOL_NAMES 之一（不剥前缀，其他 MCP 服务器的同名工具不算）。 */
@@ -89,23 +95,30 @@ function rawArgsText(callArgs: unknown): string | undefined {
   }
 }
 
-/** 行头文案：message，percent 存在时追加「（n%）」；message 为空退回固定文案。percent 再过一遍 clampPercent：这里是渲染的出口。 */
-export function progressHeadline({ message, percent }: ProgressReport): string {
-  const text = message || PROGRESS_FALLBACK_LABEL;
+/** 固定标签之后跟在行头上的动态部分：message，percent 存在时追加「（n%）」；message 读不到时只剩「（n%）」或空串。percent 再过一遍 clampPercent：这里是渲染的出口。 */
+function progressDetail({ message, percent }: ProgressReport): string {
   const ratio = clampPercent(percent);
-  return ratio === undefined ? text : `${text}（${ratio}%）`;
+  return ratio === undefined ? message : `${message}（${ratio}%）`;
 }
 
-/** 状态只由语义图标的颜色说（与成对事件行同一套）：进行中 sky、完成 success、失败 destructive。 */
+/** 整行行头文字（图标与箭头之间）：标签 + 动态部分；message 为空时由标签顶上、不重复。 */
+export function progressHeadline({ message, percent }: ProgressReport): string {
+  return progressDetail({ message: message || PROGRESS_FALLBACK_LABEL, percent });
+}
+
+/**
+ * 信封颜色：正常态（进行中 / 已完成）固定 sky，与 signal-group 同一个语义色——蓝色信封和常规工具行
+ * 区分开，完成态不再单独变绿。只有这次调用 errored 才转 destructive，错误仍然一眼可见。
+ */
 const STATUS_COLOR: Record<PairedTool['status'], string> = {
   loading: 'text-sky',
-  completed: 'text-success',
+  completed: 'text-sky',
   error: 'text-destructive',
 };
 
 export function ProgressReportItem({ tool }: { tool: PairedTool }) {
   const [open, setOpen] = useState(false);
-  const headline = progressHeadline(parseProgressReport(tool.callArgs));
+  const detail = progressDetail(parseProgressReport(tool.callArgs));
   const rawArgs = rawArgsText(tool.callArgs);
 
   return (
@@ -118,12 +131,18 @@ export function ProgressReportItem({ tool }: { tool: PairedTool }) {
         onClick={() => setOpen((v) => !v)}
         className={LINE_BUTTON_CLASS}
       >
-        <GaugeIcon className={cn('size-3 shrink-0', STATUS_COLOR[tool.status])} />
-        {/* 可读文案是这一行的主体，用前景色；超长按行头的规则单行截断。
-            行头不显示工具名（裸名或带 MCP 前缀的真实名都不显示），只显示 message。 */}
-        <span data-testid="progress-report-text" className="min-w-0 truncate text-foreground">
-          {headline}
+        <MailIcon className={cn('size-3 shrink-0', STATUS_COLOR[tool.status])} />
+        {/* 固定标签替代工具名（裸名或带 MCP 前缀的真实名都不显示），层级同 ask-records 行头的「向用户提问」。 */}
+        <span data-testid="progress-report-label" className="shrink-0 font-medium text-foreground">
+          {PROGRESS_FALLBACK_LABEL}
         </span>
+        {/* 可读文案是这一行的主体，用前景色；超长按行头的规则单行截断。
+            message 读不到时不渲染这一段，行头只剩标签（带百分比则标签 +「（n%）」），不会出现两个「进度上报」。 */}
+        {detail !== '' && (
+          <span data-testid="progress-report-text" className="min-w-0 truncate text-foreground">
+            {detail}
+          </span>
+        )}
         <LineChevron open={open} />
       </button>
       <Collapse open={open}>
