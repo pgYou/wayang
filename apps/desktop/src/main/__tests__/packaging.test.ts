@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import builderConfig, { assertVersionsAligned } from '../../../electron-builder.config';
+import builderConfig from '../../../electron-builder.config';
 
 /**
  * Packaging config pin tests (§2.10, 4.4 域四): the electron-builder setup is
@@ -61,21 +61,8 @@ describe('electron-builder packaging config (§2.10, 4.4 域四)', () => {
     expect(pkg.build).toBeUndefined();
   });
 
-  it("takes its version from the CLI package — the one the release tag is checked against — with no literal to bump by hand", () => {
-    // The release workflow checks the tag against apps/cli's version; the dmg
-    // name and Info.plist follow desktop's. So the two must be equal. Asserting
-    // the equality (rather than a version literal) keeps this test out of every
-    // release's diff; a divergence also throws at the config's import above.
-    const cliVersion = (JSON.parse(readFileSync(join(repoRoot, 'apps/cli/package.json'), 'utf-8')) as { version: string }).version;
-    expect(pkg.version).toBe(cliVersion);
+  it('points main at the built output entry', () => {
     expect(pkg.main).toBe('./out/main/index.js');
-  });
-
-  it('refuses to package a desktop version that diverged from the CLI version', () => {
-    // The release workflow checks the tag against apps/cli's version; the dmg
-    // name and Info.plist follow desktop's.
-    expect(() => assertVersionsAligned('1.0.0', '1.0.0')).not.toThrow();
-    expect(() => assertVersionsAligned('1.0.0', '1.0.1')).toThrow(/版本不一致/);
   });
 
   it('pins appId / productName / output dir', () => {

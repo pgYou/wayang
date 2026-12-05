@@ -1,6 +1,6 @@
 {
   "name": "@wayang-ai/protocol",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "private": true,
   "description": "Wayang protocol layer — shared types and RPC framing",
   "type": "module",

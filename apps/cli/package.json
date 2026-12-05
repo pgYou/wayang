@@ -1,6 +1,6 @@
 {
   "name": "@wayang-ai/cli",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "description": "Wayang CLI — the `wayang` / `waya` terminal entry: multi-agent orchestration TUI and process host",
   "type": "module",
   "license": "MIT",
