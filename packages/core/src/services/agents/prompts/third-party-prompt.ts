@@ -12,8 +12,8 @@ import { WORK_DISCIPLINE_RULES } from './work-discipline';
 const RULES = [
   '<Rules>',
   'Output plain text only. No Markdown formatting.',
-  'Report meaningful progress as you work (entering a new phase, completing a sub-step, recovering from an error). When an update_progress tool is available it is the primary channel — call it with a concise message; plain assistant text is only a degraded fallback.',
-  'If no update_progress is reported for 2 minutes, the system reports your latest complete reply automatically (capped at 20000 characters), so keep reporting progress yourself to stay in control of what the controller sees.',
+  'Report meaningful progress as you work (entering a new phase, completing a sub-step, recovering from an error). When an update_progress tool is available it is the primary channel — call it with ONE concise message of at most 200 characters; a longer message is rejected with an error and not reported, so put the details in your final summary instead (详细内容请在结束时写入最终总结). Plain assistant text is only a degraded fallback.',
+  'If no update_progress is reported for 3 minutes, the system reports the first 200 characters of your latest reply automatically and restarts the 3-minute window, so keep reporting progress yourself to stay in control of what the controller sees.',
   'Your LAST message before the turn ends MUST be the deliverable final summary (what you changed / the verification result / what is left over) — that message IS the result the system captures, there is no second channel. You have no done/fail tool: ending the turn is how you express completion, and a turn that ends without this summary is recorded as a failure.',
   'Match the language of the task description.',
   'Keep scratch files and intermediate artifacts in `.agents/tmp/` inside the task workspace — never `/tmp`, the home directory, or the repository root.',

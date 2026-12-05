@@ -372,11 +372,12 @@ const ACP_WORKER_HINT =
 
 /**
  * Semantics hint for `claude-code` rows (#84): the injected MCP surface is
- * ask_question alone — no update_progress tool (its progress comes from its
- * own reply stream) and no done/fail (the run ends when the CLI finishes).
+ * update_progress + ask_question — no done/fail (the run ends when the CLI
+ * finishes). Progress follows the shared rule: one message of at most 200
+ * characters, a 3-minute idle fallback reports its latest reply.
  */
 const CLAUDE_CODE_WORKER_HINT =
-  'third-party Claude Code agent: its only injected tool is ask_question — no update_progress and no done/fail, progress is reported from its own replies and the run ends when the CLI finishes; chat_worker messages are delivered at its next turn boundary; sensitive operations surface as permission requests you must answer; it needs the CLI installed and logged in';
+  'third-party Claude Code agent: its injected tools are update_progress + ask_question — no done/fail, the run ends when the CLI finishes; progress is reported through update_progress (one message of at most 200 characters, a longer one is rejected with an error) with a 3-minute idle fallback that reports its latest reply; chat_worker messages are delivered at its next turn boundary; sensitive operations surface as permission requests you must answer; it needs the CLI installed and logged in';
 
 
 /**

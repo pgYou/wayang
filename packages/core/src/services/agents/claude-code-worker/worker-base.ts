@@ -25,6 +25,7 @@ import { DEFAULT_APPROVAL_MEMORY } from '../../../infra/permission/permission-co
 import type { SkillRegistry } from '../../skills/registry';
 import type { SignalTurnLineage } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../../config/model-resolution';
+import type { ProgressFallbackTracker } from '../progress-fallback';
 
 export class ClaudeWorkerBase {
   readonly id: string;
@@ -132,8 +133,15 @@ export class ClaudeWorkerBase {
   /** Turn lineage stamped on entries written by the run in flight. */
   protected _currentTurnEnv: TurnEnvelope | null = null;
 
-  protected _progressTimer: ReturnType<typeof setTimeout> | null = null;
-  protected _pendingProgress: string | null = null;
+  /**
+   * Idle progress fallback of the run in flight (progress-fallback.ts): every
+   * sealed assistant text is its candidate; 3 minutes without an explicit
+   * update_progress (MCP tool) or a fallback reports the latest one once. A
+   * result / abort / stream end cancels the pending fire. Null outside a run.
+   */
+  protected _progressFallback: ProgressFallbackTracker<number> | null = null;
+  /** Reply counter — the position of each sealed assistant text in the run. */
+  protected _replySeq = 0;
 
   protected readonly ctx: SystemContext;
   protected readonly skills: SkillRegistry;

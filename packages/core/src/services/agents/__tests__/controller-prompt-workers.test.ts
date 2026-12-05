@@ -4,7 +4,8 @@
  * external-agent semantics hint is appended, and rows that are not in the
  * config never appear. The hints must describe the REAL tool surface (#84):
  * ACP = update_progress + ask_question (no done/fail), claude-code =
- * ask_question only.
+ * update_progress + ask_question (no done/fail) — same shared progress rule
+ * (200 characters, 3-minute idle fallback).
  */
 import { describe, it, expect } from 'vitest';
 import { buildControllerSystemPrompt } from '@/services/agents/prompts/controller-prompt';
@@ -48,10 +49,14 @@ describe('buildControllerSystemPrompt: worker list for *-acp rows (05 §7)', () 
     expect(prompt).toContain('`claude-code` — Coding assistant [code]');
     expect(prompt).not.toContain('[acp:');
     expect(prompt).not.toContain('external ACP agent');
-    // #84: the claude-code row describes its real surface — ask_question
-    // only, no update_progress and no done/fail, progress from its own replies.
-    expect(prompt).toContain('third-party Claude Code agent: its only injected tool is ask_question');
-    expect(prompt).toContain('no update_progress and no done/fail');
+    // #84 + progress unification: the claude-code row describes its real
+    // surface — update_progress + ask_question, no done/fail; progress follows
+    // the shared rule (200 characters, 3-minute idle fallback).
+    expect(prompt).toContain('third-party Claude Code agent: its injected tools are update_progress + ask_question — no done/fail');
+    expect(prompt).toContain('at most 200 characters');
+    expect(prompt).toContain('3-minute idle fallback');
+    expect(prompt).not.toContain('its only injected tool is ask_question');
+    expect(prompt).not.toContain('no update_progress and no done/fail');
   });
 
   it('with no workers section at all, only puppet is listed', () => {
