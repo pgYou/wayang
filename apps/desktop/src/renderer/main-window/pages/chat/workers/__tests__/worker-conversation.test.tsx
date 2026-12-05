@@ -50,7 +50,7 @@ describe('WorkerConversation', () => {
 
   const render = (state: WorkerConversationState, active: boolean): void => {
     act(() => {
-      root.render(<WorkerConversation state={state} active={active} />);
+      root.render(<WorkerConversation workerId="w1" state={state} active={active} />);
     });
   };
   const loaded = (entries: ConversationEntry[]): WorkerConversationState => ({ entries, loading: false, found: true, error: null });

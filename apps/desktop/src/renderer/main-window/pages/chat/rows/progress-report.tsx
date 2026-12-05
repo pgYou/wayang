@@ -57,13 +57,43 @@ export function clampPercent(value: unknown): number | undefined {
   return Math.min(100, Math.max(0, value));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** params 往下找的层数上限：实测形态最多两层（延迟执行器再包一层），多出来的是畸形数据，不再往里走。 */
+const PARAMS_DEPTH_LIMIT = 4;
+
+/**
+ * message / percent 所在的那一层参数对象。
+ * - puppet / 直接对象：就是顶层；
+ * - ACP 通道：core 的 acp/event-mapper 只从 rawInput 取工具名，arguments 是整份 rawInput 的 JSON，
+ *   参数包在 params 里、外面挂着 toolName（{"params":{"message":…,"percent":…},"toolName":"mcp__wayang__update_progress"}）；
+ * - 经延迟执行器（acp/mcp-tool-identity 实测）：params.toolName 才是真身份，参数与它平铺或再包一层 params。
+ * 所以顶层有 message 就取顶层；否则沿 params 往下找第一个带 message 的那层；一路都没有 message
+ * （只剩 percent，或压根读不出）就取最底下那层参数对象——percent 单独出现仍要认。
+ * toolName 不是我们的字段，走到哪层都不读它。
+ */
+function progressFields(record: Record<string, unknown>): Record<string, unknown> {
+  let deepest = record;
+  let level: unknown = record;
+  for (let depth = 0; depth < PARAMS_DEPTH_LIMIT && isRecord(level); depth += 1) {
+    if (typeof level.message === 'string') return level;
+    deepest = level;
+    level = level.params;
+  }
+  return deepest;
+}
+
 /**
  * 从 update_progress 的 arguments 里读 message 与 percent。
- * 兼容两种形态：JSON 字符串（落盘就是这个——core 侧 claude-code 的 toolUseBlockToRecord 与
+ * 兼容两种载体：JSON 字符串（落盘就是这个——core 侧 claude-code 的 toolUseBlockToRecord 与
  * ACP 的 snapshotToToolCallRecord 都先经 toolPayloadText 把 SDK 的 input 对象 stringify，
  * puppet 本身是字符串）与直接对象（防御：SDK tool_use 的 input 原本就是对象，DisplaySection.text
  * 若放宽类型，这里不必跟着改）。字符串先 JSON.parse，对象直接取字段。
- * 防御式：解析失败、不是对象、字段类型不对都退成空值，不抛错。
+ * 结构上顶层（puppet / claude-code）与 ACP 的 params 嵌套（见 progressFields）正交：字符串解析出来
+ * 是哪种就按哪种读。
+ * 防御式：解析失败、不是对象、字段类型不对、params 畸形都退成空值，不抛错。
  */
 export function parseProgressReport(callArgs: unknown): ProgressReport {
   const empty: ProgressReport = { message: '' };
@@ -76,8 +106,8 @@ export function parseProgressReport(callArgs: unknown): ProgressReport {
       return empty;
     }
   }
-  if (typeof parsed !== 'object' || parsed === null) return empty;
-  const { message, percent } = parsed as { message?: unknown; percent?: unknown };
+  if (!isRecord(parsed)) return empty;
+  const { message, percent } = progressFields(parsed);
   return {
     message: typeof message === 'string' ? message.trim() : '',
     percent: clampPercent(percent),

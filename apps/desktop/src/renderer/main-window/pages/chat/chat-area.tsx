@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationEntry, ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
   buildConversationItems,
   buildStreamingItems,
   buildUnreadSignalItems,
+  useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
@@ -29,25 +30,32 @@ interface ChatAreaProps {
  * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
  * Composer 悬浮卡内锚定的回底按钮。
  */
-const atBottomListeners = new Set<(atBottom: boolean) => void>();
+const atBottomListeners = new Set<() => void>();
 let atBottomState = true;
 let scrollBottomAction: (() => void) | null = null;
 
 function setAtBottomState(next: boolean): void {
   if (atBottomState === next) return;
   atBottomState = next;
-  for (const listener of atBottomListeners) listener(next);
+  for (const listener of atBottomListeners) listener();
 }
 
-/** 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。 */
+function subscribeAtBottom(listener: () => void): () => void {
+  atBottomListeners.add(listener);
+  return () => {
+    atBottomListeners.delete(listener);
+  };
+}
+
+/**
+ * 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。
+ * 走 useSyncExternalStore，不用 useState + useEffect 订阅：ChatArea 是消费者的子组件，它的挂载
+ * effect 先于消费者的订阅跑，吸底压底后同步重算的 atBottom 可能在没人订阅时就翻转了——useState 在
+ * 渲染时取的值停在旧状态上，之后同一个值不再通知，回底按钮就一直留着。useSyncExternalStore 在
+ * 订阅时重读快照，不存在这段空窗。
+ */
 export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void } {
-  const [atBottom, setAtBottom] = useState(atBottomState);
-  useEffect(() => {
-    atBottomListeners.add(setAtBottom);
-    return () => {
-      atBottomListeners.delete(setAtBottom);
-    };
-  }, []);
+  const atBottom = useSyncExternalStore(subscribeAtBottom, () => atBottomState);
   const scrollToBottom = useCallback((): void => {
     scrollBottomAction?.();
   }, []);
@@ -80,6 +88,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
   const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
+  const sessionId = useConnectionStatus().sessionId;
 
   const conversationItems = useMemo(
     () => buildConversationItems({ [SLICE.conversation]: conversation }),
@@ -138,6 +147,20 @@ export function ChatArea({ busy }: ChatAreaProps) {
     if (el) setScrollEl(el);
   }, []);
 
+  // 会话身份变化（切换会话、懒新会话的 server 会话在首条消息时建立）：跟随回到默认。ChatArea 不随
+  // 切换重挂载（切换走 IPC + store.rehydrate），上一场里往上翻锁住的 pinnedRef 会残留——不复位的话
+  // 新会话不自动滚底、回底按钮一直亮着。身份信号是 connection.sessionId：server ready 时报出，先于
+  // 新内容到达，此时列表还是旧内容——复位只动意图，回底按钮按旧内容的几何重算（读者还翻在旧内容上，
+  // 按钮该留）；新内容到达时下面的吸底 effect 按默认的跟随压到底，按钮随压底收起。
+  // 声明在吸底 effect 之前：同一提交里两者都触发时先复位再吸底，压底当次提交就生效，不会先按旧几何
+  // 判成「不在底部」把按钮留住、再等下一批内容才压底。
+  // 切换中 / 还没连上（sessionId 为空）不是身份，不复位。
+  useEffect(() => {
+    if (sessionId === undefined) return;
+    pinnedRef.current = true;
+    refreshAtBottom();
+  }, [sessionId, refreshAtBottom]);
+
   // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底；用户往上翻了（锁着）就不碰列表，
   // 只重算回底按钮的显隐。
   // 不用 scrollIntoView——commit 时刻浏览器尚未完成新行布局（markdown/
@@ -147,9 +170,11 @@ export function ChatArea({ busy }: ChatAreaProps) {
     const el = scrollRef.current;
     if (!el) return;
     // 锁着的时候内容照样长：读者脚下离底的距离变了却不会有 scroll 事件，回底按钮的显隐线在这里重算。
+    // 跟随时压完底也重算：压底落在距底 0，按钮随即收起，不等浏览器报 scroll——新会话的底恰好落在
+    // 读者原来的位置时根本没有 scroll 事件可等。
     const settle = (): void => {
       if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-      else refreshAtBottom();
+      refreshAtBottom();
     };
     settle();
     const raf = requestAnimationFrame((): void => {

@@ -46,8 +46,17 @@ function useDisplayItems(entries: ConversationEntry[]): DisplayItem[] {
  * 用户停在底部时新内容来了自动跟随；往上翻去看的时候就不再拽他，只给一个回底按钮。
  * 进行中指示（跳动圆点）统一画在列表尾部：worker 还在跑就一直亮着。思考框自己不画。
  * 第一页读回来之前是 wayang 标的律动动画（空状态同款）。
+ * 换 worker（侧边页切 tab）时跟随回到默认：身份是 workerId（见下面的复位 effect）。
  */
-export function WorkerConversation({ state, active }: { state: WorkerConversationState; active: boolean }) {
+export function WorkerConversation({
+  workerId,
+  state,
+  active,
+}: {
+  workerId: string;
+  state: WorkerConversationState;
+  active: boolean;
+}) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -70,15 +79,26 @@ export function WorkerConversation({ state, active }: { state: WorkerConversatio
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
 
+  // 换了 worker：跟随回到默认。组件不随切换重挂载，上一个 worker 里往上翻锁住的 pinnedRef 会残留——
+  // 不复位的话新 worker 的会话到了不自动滚底、回底按钮一直亮着。workerId 变化时新 worker 的第一页
+  // 还没读回来（use-worker-conversation 保留旧条目到新页到达），复位只动意图、不动列表，回底按钮按
+  // 旧条目的几何重算；新条目到达时下面的吸底 effect 按默认的跟随压到底、按钮收起。
+  // 声明在吸底 effect 之前：同一提交里两者都触发时先复位再吸底。
+  useEffect(() => {
+    pinnedRef.current = true;
+    refreshAtBottom();
+  }, [workerId, refreshAtBottom]);
+
   // 吸底跟随：条目变了且用户还在底部（没被往上翻的意图锁住），就压到底。行高要等 Markdown /
   // 折叠状态落定（ChatArea 也是先压一次、下一帧再压一次）。锁着的时候内容照样长：离底距离变了
-  // 却不会有 scroll 事件，回底按钮的显隐线在这里重算。
+  // 却不会有 scroll 事件，回底按钮的显隐线在这里重算；跟随时压完底也重算——压底落在距底 0，按钮
+  // 随即收起，不等浏览器报 scroll。
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
     const settle = (): void => {
       if (pinnedRef.current) el.scrollTop = el.scrollHeight;
-      else refreshAtBottom();
+      refreshAtBottom();
     };
     settle();
     const raf = requestAnimationFrame((): void => {
