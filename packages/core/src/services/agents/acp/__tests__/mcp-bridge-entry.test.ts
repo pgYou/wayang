@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { createServer, type Server, type Socket } from 'node:net';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { build } from 'esbuild';
-import { MAX_PROGRESS_CHARS, MCP_PROTOCOL_VERSION } from '../mcp-schemas';
+import { MCP_PROTOCOL_VERSION } from '../mcp-schemas';
+import { MAX_PROGRESS_CHARS } from '../../progress-fallback';
 import corePkg from '../../../../../package.json';
 
 /**

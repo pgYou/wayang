@@ -8,7 +8,8 @@ import { connect, type Socket } from 'node:net';
 import { createMockLogger } from '@/__tests__/helpers';
 import { generateMcpToken, mcpSocketPathFor, startMcpHost, startStdioMcpTransport, type McpHost } from '../mcp-transport';
 import { createWayangMcpToolInvoker } from '../mcp-tools';
-import { MAX_PROGRESS_CHARS, MCP_PROTOCOL_VERSION, MCP_TOOLS } from '../mcp-schemas';
+import { MCP_PROTOCOL_VERSION, MCP_TOOLS } from '../mcp-schemas';
+import { MAX_PROGRESS_CHARS, buildProgressTooLongError } from '../../progress-fallback';
 
 class TestClient {
   private buffer = '';
@@ -113,15 +114,18 @@ describe('ACP MCP host (Unix socket)', () => {
     await expect(host!.ready).resolves.toBe(true);
   });
 
-  it('tools/list returns exactly update_progress and ask_question with their schemas', async () => {
+  it('tools/list carries the shared update_progress schema: message only (no percent), maxLength 200', async () => {
     const client = await openClient();
     const response = await client.request(2, 'tools/list');
     expect(response.result.tools).toEqual(MCP_TOOLS);
     expect(response.result.tools.map((t: { name: string }) => t.name)).toEqual(['update_progress', 'ask_question']);
     const progress = response.result.tools[0];
+    expect(MAX_PROGRESS_CHARS).toBe(200);
     expect(progress.inputSchema.required).toEqual(['message']);
     expect(Object.keys(progress.inputSchema.properties)).toEqual(['message']);
     expect(progress.inputSchema.properties.message.maxLength).toBe(MAX_PROGRESS_CHARS);
+    expect(progress.description).toContain('rejected with an error');
+    expect(progress.description).toContain('3 minutes');
     const inquiry = response.result.tools[1];
     expect(inquiry.inputSchema.required).toEqual(['question']);
     expect(inquiry.inputSchema.properties.question.maxLength).toBe(500);
@@ -132,6 +136,7 @@ describe('ACP MCP host (Unix socket)', () => {
     const client = await openClient();
     const progress = await client.request(3, 'tools/call', { name: 'update_progress', arguments: { message: 'half way' } });
     expect(onProgress).toHaveBeenCalledWith('half way');
+    expect(onProgress.mock.calls[0]).toHaveLength(1);
     expect(progress.result.content[0].text).toBe('Progress reported: half way');
     expect(progress.result.isError).toBeUndefined();
 
@@ -140,12 +145,19 @@ describe('ACP MCP host (Unix socket)', () => {
     expect(answer.result.content[0].text).toBe('[Controller] do it this way');
   });
 
-  it('caps a 25k message at 20000 characters with an explicit marker', async () => {
+  it('a message over 200 code points is an isError result and is NOT reported (never truncated)', async () => {
     const client = await openClient();
-    await client.request(5, 'tools/call', { name: 'update_progress', arguments: { message: 'x'.repeat(25_000) } });
-    const reported = onProgress.mock.calls[0][0] as string;
-    expect(reported.length).toBeLessThanOrEqual(MAX_PROGRESS_CHARS + 20);
-    expect(reported).toContain('…[truncated]');
+    const long = '字'.repeat(MAX_PROGRESS_CHARS + 1);
+    const response = await client.request(5, 'tools/call', { name: 'update_progress', arguments: { message: long } });
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(response.result.isError).toBe(true);
+    expect(response.result.content[0].text).toBe(buildProgressTooLongError(long));
+    expect(response.result.content[0].text).toContain('201');
+    expect(response.result.content[0].text).toContain('详细内容请在结束时使用 done/fail 工具上报');
+    expect(response.result.content[0].text).not.toContain('…[truncated]');
+    // A legacy percent argument changes nothing — the message alone is reported.
+    await client.request(6, 'tools/call', { name: 'update_progress', arguments: { message: 'half way', percent: 50 } });
+    expect(onProgress).toHaveBeenCalledWith('half way');
   });
 
   it('unknown methods get -32601 and notifications get no reply', async () => {

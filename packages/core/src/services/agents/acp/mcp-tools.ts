@@ -17,6 +17,7 @@ import {
   MCP_PROGRESS_TIMEOUT_MS,
   capText,
 } from './mcp-schemas';
+import { buildProgressTooLongError, isProgressTooLong } from '../progress-fallback';
 import type { McpCallResult } from './mcp-protocol';
 
 export interface McpToolInvoker {
@@ -76,7 +77,12 @@ export function createWayangMcpToolInvoker(deps: WayangMcpToolDeps): McpToolInvo
       if (typeof args.message !== 'string' || args.message.length === 0) {
         return { text: '[MCP ERROR] update_progress requires a non-empty string "message"', isError: true };
       }
-      const message = capText(args.message);
+      // Shared ceiling (200 code points): too long is an ERROR, never a
+      // truncation — the details belong in the agent's final summary.
+      if (isProgressTooLong(args.message)) {
+        return { text: buildProgressTooLongError(args.message), isError: true };
+      }
+      const message = args.message;
       const settled = await withTimeout(
         Promise.resolve().then(() => deps.onProgress(message)),
         deps.progressTimeoutMs ?? MCP_PROGRESS_TIMEOUT_MS,

@@ -8,19 +8,24 @@
  * new transport implementation plus capability detection is needed.
  */
 
+import { MAX_PROGRESS_CHARS } from '../progress-fallback';
+
 /** Name the agent sees in its tool catalog (`mcp__wayang__*`). */
 export const MCP_SERVER_NAME = 'wayang';
 /** MCP protocolVersion is a DATE string (ACP's protocolVersion is the number 1). */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
-/** Only protects against pathological streaming/paste sizes — never a summary. */
-export const MAX_PROGRESS_CHARS = 20_000;
+/**
+ * MAX_PROGRESS_CHARS (200 code points) and PROGRESS_FALLBACK_MS (3 minutes)
+ * are the shared progress rule — see ../progress-fallback.ts. Here the ceiling
+ * only advertises the limit in the schema; the invoker enforces it with an
+ * error (never a truncation).
+ */
 export const MAX_QUESTION_CHARS = 500;
 export const MAX_CONTEXT_CHARS = 1_000;
+/** Marks a capped ask_question field (the only texts still capped, never summarized). */
 export const TRUNCATION_MARKER = '\n…[truncated]';
 
-/** Idle window before the fallback reports the latest complete reply. */
-export const PROGRESS_FALLBACK_MS = 60_000;
 /** Tool invocation ceilings (askAndWait itself times out at 300s). */
 export const MCP_PROGRESS_TIMEOUT_MS = 5_000;
 export const MCP_ASK_TIMEOUT_MS = 310_000;
@@ -46,13 +51,15 @@ export const MCP_TOOLS: McpToolDescriptor[] = [
   {
     name: 'update_progress',
     description:
-      'Report progress for the current task. This is the PRIMARY progress channel: ' +
-      'call it when entering a new phase, finishing a sub-deliverable, recovering from an error. ' +
-      'Do not rely on session/update text — it is only a degraded fallback.',
+      `Report progress for the current task with one short message (at most ${MAX_PROGRESS_CHARS} characters). `
+      + 'This is the PRIMARY progress channel: call it when entering a new phase, finishing a sub-deliverable, '
+      + 'recovering from an error. A longer message is rejected with an error and not reported — put the details '
+      + 'in your final summary instead. Do not rely on session/update text — it is only a degraded fallback '
+      + '(reported when nothing was reported for 3 minutes).',
     inputSchema: {
       type: 'object',
       properties: {
-        message: { type: 'string', maxLength: MAX_PROGRESS_CHARS, description: 'Progress description' },
+        message: { type: 'string', maxLength: MAX_PROGRESS_CHARS, description: `Progress description (at most ${MAX_PROGRESS_CHARS} characters; longer messages are rejected)` },
       },
       required: ['message'],
       additionalProperties: false,
@@ -79,8 +86,8 @@ export const MCP_TOOLS: McpToolDescriptor[] = [
 
 export const MCP_TOOL_NAMES: readonly string[] = MCP_TOOLS.map((tool) => tool.name);
 
-/** Cap oversized text with an explicit truncation marker. No summarising. */
-export function capText(text: string, max: number = MAX_PROGRESS_CHARS): string {
+/** Cap an oversized ask_question field with an explicit truncation marker. No summarising. */
+export function capText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}${TRUNCATION_MARKER}` : text;
 }
 
