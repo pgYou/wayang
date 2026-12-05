@@ -8,32 +8,54 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 ## 版本迭代流程
 
-本节描述人（维护者）参与的发版流程，分三步：版本准备、版本规划、需求开发与合流。
+本节描述人（维护者）参与的发版流程，分三步：版本准备、版本规划、需求开发与合流。发版按产品拆线、版本按组解耦：
+
+- 两条 release 线各自从 main 切、各自收口（PR → main）、各自打 tag：`release/cli/x.y.z` 管 CLI（`apps/cli` + `packages/core` + `packages/protocol`），`release/desktop/x.y.z` 管桌面端（`apps/desktop`）。
+- 三组版本序列各自独立：`apps/desktop`、`apps/cli`、`packages/core` + `packages/protocol`（core 与 protocol 同组、同步升降）。发版只看实际 diff：相对上一个对应 tag 没有变更的组不 bump、不占版本号、不发。
+- CHANGELOG 按产品拆文件：CLI 发版追加在 `CHANGELOG-cli.md`，桌面发版追加在 `CHANGELOG-desktop.md`；`CHANGELOG.md` 只保留 ≤1.0.0 的历史。
+
+| 产品 | release 线              | 版本组                                            | tag              | 发布物                                                                | CHANGELOG              |
+| ---- | ----------------------- | ------------------------------------------------- | ---------------- | --------------------------------------------------------------------- | ---------------------- |
+| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol`  | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol 内联进 bundle，不单独发）   | `CHANGELOG-cli.md`     |
+| 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                    | `desktop-vX.Y.Z` | dmg → GitHub Release                                                  | `CHANGELOG-desktop.md` |
 
 ### 版本准备
 
-进入一个新版本时，先做分支与元信息准备：
+版本准备从实际 diff 出发，先定这一轮谁发版、bump 谁，再动分支与元信息：
 
-- 从 main 拉出 `release/x.y.z` 分支并推送远端，例如 `git branch release/0.8.1 main && git push -u origin release/0.8.1`。
-- 修改 `package.json` 的 `version` 为新版本号。
-- 在 `CHANGELOG.md` 顶部新增该版本的段落，写清版本号与日期。
+1. 以 main 为基线找上一个对应 tag（CLI 看最新的 `v*`，桌面看最新的 `desktop-v*`），按组看 diff：
+   - `git diff --name-only <上一个 v* tag> origin/main -- apps/cli packages/core packages/protocol`
+   - `git diff --name-only <上一个 desktop-v* tag> origin/main -- apps/desktop`
+2. 按组决定：有变更的组 bump 对应 `package.json` 的 `version`；无变更的组不动——不占版本号、不发。三组都没变就不发版。典型形态：
+   - 只改了桌面端：只 bump `apps/desktop`，走桌面线，只打 `desktop-v*`。
+   - 改了 `apps/cli`、`packages/core` 或 `packages/protocol`：bump `apps/cli` 与有变更的 core / protocol（二者同步），走 CLI 线，只打 `v*`；桌面端不动。
+   - 两个产品都有变更：两条线各走各的，版本号互不绑定（可以相同也可以不同）。
+3. 从 main 拉对应产品的 release 线并推送远端，例如 `git branch release/cli/1.0.1 main && git push -u origin release/cli/1.0.1`。
+4. 在该产品的 CHANGELOG 文件顶部新增该版本的段落，写清版本号与日期。
 
 ### 版本规划
 
-- 版本规划先以 draft 形式写进 `CHANGELOG.md` 的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
-- 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。`CHANGELOG.md` 最终以实际交付为准，不保留与实施不符的规划文字。
+- 版本规划先以 draft 形式写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
+- 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
+- 桌面线只写 `CHANGELOG-desktop.md`，CLI 线只写 `CHANGELOG-cli.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 
 ### 需求开发与合流
 
-- 并行需求或改动较大的需求，基于 `release/x.y.z` 拉 `feat/xxx` 分支开发；需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
-- 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入 `release/x.y.z` 并推送，例如 `git checkout release/x.y.z && git merge --no-ff feat/xxx && git push`。
-- 合入 release 分支不需要开 PR（feat → release 走本地合并）；PR 只用于需要评审的场景，以及 release 最终合回 main（release → main）。
+- feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
+- 跨产品变更（一个需求同时改桌面与 CLI / 核心）先落 main（`feat/xxx` → main 开 PR），合入后另一条线 `git rebase main` 同步；不要在一条产品线里夹带另一个产品的改动。
+- 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入对应产品的 release 线并推送，例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`。
+- 合入 release 线不需要开 PR（feat → release 走本地合并）；PR 只用于需要评审的场景、跨产品变更（feat → main），以及 release 线最终合回 main（release → main）。
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
-- release 收口：版本号与 `CHANGELOG.md` 按实际交付校准、`pnpm run lint` / `pnpm exec vitest run` / `pnpm run build` 全绿后，开 PR（`release/x.y.z` → `main`）。
+- release 收口：按「版本准备」对一次 diff，只给有变更的组保留 bump（最终没变更的组撤回）；版本号与对应 CHANGELOG 段落按实际交付校准、门槛全绿后，开 PR（`release/cli/x.y.z` → `main` 或 `release/desktop/x.y.z` → `main`）。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
-- 维护者合入后：切到 main、`git pull` 拉最新，再在 main 上打 tag `vX.Y.Z` 并推送（push tag 即正式发布，见下节）；桌面端再打 `desktop-vX.Y.Z` 并推送（自动构建 dmg 并发布 GitHub Release）。
-- 具体发布流程见下方《发布与 tag》。
+- 维护者合入后：切到 main、`git pull` 拉最新，只给本次有变更的产品打 tag——CLI 线打 `vX.Y.Z`，桌面线打 `desktop-vX.Y.Z`（push tag 即正式发布，见下节）。
 - 小改动（文档、文案、单文件修补）可直接在 release 分支上提交，不必单开 feat 分支。
+
+### Hotfix
+
+- 线上问题按产品修：从出问题的那个 tag 切 fix 分支——CLI 从 `vX.Y.Z`、桌面从 `desktop-vX.Y.Z` 切 `fix/xxx`，不要从已经往前走的 release 线切。
+- 修完 bump 对应包的 patch 版本、在该产品的 CHANGELOG 追加段落，门槛全绿后开 PR 回 main（`fix/xxx` → `main`），维护者合入后在 main 打 tag 发布。
+- 合入 main 后，把 fix 提交 cherry-pick 回该产品当前活跃的 release 线（`git checkout release/cli/x.y.z && git cherry-pick <sha>`），避免下一次发版把修复丢掉；没有活跃的 release 线就跳过。
 
 ### 发布与 tag
 
@@ -41,26 +63,33 @@ tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分�
 
 | tag              | 触发                   | 结果                                                                              |
 | ---------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| `vX.Y.Z`         | `release.yml`          | 立即正式发布 `@wayang-ai/cli` 到 npm                                                |
+| `vX.Y.Z`         | `release.yml`          | 立即正式发布 `@wayang-ai/cli` 到 npm（core / protocol 内联在包里，不单独发）       |
 | `desktop-vX.Y.Z` | `desktop-release.yml`  | 在 GitHub 的 arm64 macOS runner 上构建 dmg，建 GitHub Release 并挂上 `Wayang-<version>-arm64.dmg` |
+
+只给本次有变更的产品打 tag：桌面线收口只推 `desktop-v*`，CLI 线收口只推 `v*`。两条线的版本号互不绑定，各自独立发版。
 
 npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 
-- push 形如 `v0.9.4` 的 tag：立即正式发布到 npm。没有 dry-run、没有二次确认，推送即生效。
+- push 形如 `v1.0.1` 的 tag：立即正式发布到 npm。没有 dry-run、没有二次确认，推送即生效。
 - 手动 workflow_dispatch：`dry_run` 默认 `true`，只执行 `npm publish --dry-run`；要正式发布必须把 `dry_run` 显式设为 `false`。
 
 桌面端的手动 workflow_dispatch 是演练：只构建、把 dmg 作为 workflow artifact 上传，不建 Release。
 
-发布前置条件：tag 名与对应包的 `version` 一致——npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）；CHANGELOG.md 已按实际交付校准（桌面端的 Release 说明直接取自该版本段落，找不到段落就中止）；`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
+发布前置条件：
+
+- tag 名与对应包的 `version` 一致：npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）。
+- 空变更防护：`v*` tag 相对上一个 `v*` tag 在 `apps/cli`、`packages/core`、`packages/protocol` 下没有任何 diff，`release.yml` 失败；`desktop-v*` tag 相对上一个 `desktop-v*` tag 在 `apps/desktop` 下没有任何 diff，`desktop-release.yml` 失败。没变更就别打 tag（见「版本准备」）。
+- CHANGELOG 已按实际交付校准：`release.yml` 要求 `CHANGELOG-cli.md` 有该版本的段落；桌面端的 Release 说明直接取自 `CHANGELOG-desktop.md` 的该版本段落，找不到就中止。
+- `pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 
 改 workflow 的 `run:` 块时，变量展开一律写 `${VAR}`：macOS runner 的 `run:` 用的是系统自带的 bash 3.2，`$VAR` 后面紧跟非 ASCII 字符时它会把该字符的第一个字节并进变量名——展开为空、字符成乱码（1.0.0 桌面端 Release 说明的首行就栽在这里）。验证 `run:` 块要把它抽出来用 `/bin/bash` 真正执行一遍，`bash -n` 查不出这类问题。
 
 ### 工作区布局
 
-- 主仓常驻 `release/x.y.z` 分支，不用于直接开发需求；它承担合流与发布收口的角色（正式发布在 main 上打 tag）。
-- 需求一律在独立 worktree 的功能分支上开发，worktree 从 release 分支拉出，例如 `git worktree add -b feat/xxx ../wayang-xxx release/x.y.z`；并行需求各占一个 worktree。
-- 同一个分支只能被一个工作区检出：`release/x.y.z` 由主仓检出，worktree 只挂 `feat/xxx` 或 `docs/xxx`。
-- 需求完成后回到主仓合流：`git merge --no-ff feat/xxx && git push`，不需要 PR。
+- 主仓常驻当前活跃产品的 release 线（`release/cli/x.y.z` 或 `release/desktop/x.y.z`），不用于直接开发需求；它承担合流与发布收口的角色（正式发布在 main 上打 tag）。两条线同时活跃时，另一条线用独立 worktree 检出，例如 `git worktree add ../wayang-release-desktop release/desktop/x.y.z`。
+- 需求一律在独立 worktree 的功能分支上开发，worktree 从对应产品的 release 线拉出，例如 `git worktree add -b feat/xxx ../wayang-xxx release/desktop/x.y.z`；并行需求各占一个 worktree。
+- 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂 `feat/xxx` 或 `docs/xxx`。
+- 需求完成后回到检出该 release 线的工作区合流：`git merge --no-ff feat/xxx && git push`，不需要 PR。
 - 合流后清理：`git worktree remove ../wayang-xxx` 并删除已合入的功能分支，保持 `git worktree list` 只有主仓与在进行中的需求。
 
 ### 临时文件与中间产物
