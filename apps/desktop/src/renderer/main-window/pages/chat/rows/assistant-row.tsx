@@ -14,6 +14,7 @@ import { MarkdownContent } from '../markdown/markdown-content';
 import type { PairedTool } from './paired-tool';
 import { pairToolSections } from './paired-tool';
 import { AskRecordItem, isAskUserTool, parseAskRecord } from './ask-records';
+import { isUpdateProgressTool, ProgressReportItem } from './progress-report';
 import { PermissionDecisionRow, WorkerReplyRow } from './paired-events';
 import {
   isPermissionDecisionTool,
@@ -80,7 +81,7 @@ function ToolCallItem({ tool }: { tool: PairedTool }) {
  * Controller 输出 Borderless 撑开，按步骤里真实发生的顺序排：
  * - 思考过程：移植的 Thinking（loading 自动展开、结束自动收起）
  * - 正文：x-markdown 排版（无外框卡片）
- * - 工具调用：配对后的紧凑状态行；成对事件有自己的行（见 ask-records、paired-events）——
+ * - 工具调用：配对后的紧凑状态行；成对事件与进度上报有自己的行（见 ask-records、paired-events、progress-report）——
  *   一步之内模型先写字再调工具，所以正文在上、工具在下
  * - 操作栏（复制、点赞/点踩、时间戳）只在「连续 assistant 块的最后一条」渲染（`showActions`，
  *   由 ChatArea 依据块尾判定传入），且 hover 时才显现。
@@ -133,6 +134,7 @@ export const AssistantRow = memo(function AssistantRow({
           {pairedTools.map((tool) => {
             // 成对事件不画成通用的工具行：controller 问用户是问答卡，回答 worker 提问 /
             // 处理权限申请是成对事件行（入参不是问题的形状时退回通用工具行）。
+            // 进度上报（update_progress）也有自己的行：仪表盘图标 + message 可读文案。
             if (isAskUserTool(tool.toolName) && parseAskRecord(tool.callArgs, tool.resultText)) {
               return <AskRecordItem key={tool.id} tool={tool} />;
             }
@@ -151,6 +153,9 @@ export const AssistantRow = memo(function AssistantRow({
                   request={requestId ? pairs?.permissions.get(requestId) : undefined}
                 />
               );
+            }
+            if (isUpdateProgressTool(tool.toolName)) {
+              return <ProgressReportItem key={tool.id} tool={tool} />;
             }
             return <ToolCallItem key={tool.id} tool={tool} />;
           })}
