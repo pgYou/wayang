@@ -31,6 +31,13 @@
   --chat-card-inset-left: calc(var(--chat-inset-left) - 4px);
   --chat-card-inset-right: calc(var(--chat-inset-right) - 4px);
   transition: --chat-inset-right 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  /*
+   * 阅读栏的底部留白：输入栏卡片是悬浮的，不占滚动流，列表要自己让出它的高度。
+   * --composer-height 由卡片（Composer / AskPanel）实测后命令式写到本元素上
+   * （parts/use-composer-height），首帧未测到时回退 144px（与原先写死的 pb-36 一致）；
+   * 多出的 24px 是卡片顶缘之上留给最后一条的呼吸。
+   */
+  --chat-bottom: calc(var(--composer-height, 144px) + 24px);
 }
 
 .wayang-chat-column[data-panel='pinned'] {

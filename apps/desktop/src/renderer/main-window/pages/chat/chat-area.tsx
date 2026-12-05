@@ -195,9 +195,10 @@ export function ChatArea({ busy }: ChatAreaProps) {
             </div>
           </div>
         ) : (
-          // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
+          // 底部留白（--chat-bottom = 输入栏卡片实测高度 + 24px，chat-page.scss）：Composer 以
+          // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
           // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
-          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-36 pl-(--chat-inset-left) pr-(--chat-inset-right)">
+          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
             {blocks.map((block, index) => (
               <TimelineBlock
                 key={blockKey(block)}
