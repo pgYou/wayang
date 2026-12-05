@@ -465,6 +465,11 @@ describe('ChatArea scroll lock', () => {
     act(() => {
       wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
     });
+    // atBottom 是模块级状态（useAtBottom 的外部订阅），跨用例留着上一个用例的结尾：报一次 scroll
+    // 把每个用例的起点统一成「在底部、跟随中」。
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
   });
 
   afterEach(() => {
@@ -648,6 +653,86 @@ describe('ChatArea scroll lock', () => {
     scrollTo(200);
     grow(1);
     expect(scroller.scrollTop).toBe(200);
+  });
+
+  /**
+   * 程序化跳转（轮次导航圆点、成对事件回跳）不是输入事件，锁认不出它：跳转之前要先停掉跟随
+   * （use-stop-following 经 ChatArea 下发），不然跳到早先轮次之后紧跟的流式片段把列表拽回底部；
+   * 回底按钮随意图亮出。happy-dom 没有布局：scrollIntoView 是 stub，跳转的位移由测试代浏览器报出来。
+   */
+  it('a turn-nav jump while streaming stops the following: the chunk right behind it does not drag the list back, and the back-to-bottom button shows', () => {
+    // The rail is virtualised against its own clientHeight: happy-dom lays nothing out, so give every
+    // element a 400px one for the duration of this case (the scroller's own box is an instance stub,
+    // which takes precedence, and nothing else here reads the height).
+    const heightProto = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight') ? HTMLElement.prototype : Element.prototype;
+    const box = vi.spyOn(heightProto, 'clientHeight', 'get').mockReturnValue(400);
+    try {
+      act(() => {
+        wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1), userEntry(2)] });
+      });
+      grow(1);
+      expect(scroller.scrollTop).toBe(bottom());
+      expect(queryByTestId('to-bottom', container)).toBeNull();
+
+      const dot = container.querySelector<HTMLElement>('[data-nav-index="0"]');
+      expect(dot).not.toBeNull();
+      act(() => {
+        dot!.click();
+      });
+      // The intent alone shows the button — before the browser has moved anything.
+      expect(byTestId('to-bottom', container)).toBeDefined();
+      // The browser performs the jump; the streamed chunk behind it leaves the list where the jump landed.
+      scrollTo(200);
+      grow(2);
+      expect(scroller.scrollTop).toBe(200);
+      expect(byTestId('to-bottom', container)).toBeDefined();
+    } finally {
+      box.mockRestore();
+    }
+  });
+
+  /**
+   * 翻页键的监听挂 window，不挂在容器上：容器自己不可聚焦，焦点在 body（没聚焦任何东西）时
+   * PageUp 照样滚它，锁得跟上。焦点在输入控件里是编辑操作、焦点在容器外的别的区域时滚的是那边——不锁。
+   * 「没锁」这样验：先做一次非手势的小位移（不置锁、仍在 64px 带内），再来新内容——还跟着就是没锁。
+   */
+  it('PageUp with no focused element (the key lands on body) locks too; from an input or another region it does not', () => {
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    scrollTo(100);
+    grow(1);
+    expect(scroller.scrollTop).toBe(100);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // Back at the bottom: following resumes.
+    scrollTo(bottom());
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    // An input inside the list: PageUp is an editing key there (the list is not what scrolls).
+    const input = document.createElement('input');
+    scroller.appendChild(input);
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    scrollTo(bottom() - 10);
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    // Focus on an element outside the list (side panel, header): the key scrolls that region.
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    try {
+      act(() => {
+        outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      });
+      scrollTo(bottom() - 10);
+      grow(4);
+      expect(scroller.scrollTop).toBe(bottom());
+    } finally {
+      outside.remove();
+    }
   });
 
   it('the back-to-bottom button releases the lock and the list follows again', () => {

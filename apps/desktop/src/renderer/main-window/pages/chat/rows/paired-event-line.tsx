@@ -5,6 +5,7 @@ import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
 import { LINE_BADGE_CLASS, LINE_BUTTON_CLASS, LineCard, LineChevron, LineText } from './line-parts';
 import { revealGroupOf } from '../signal-groups';
+import { useStopFollowing } from '../use-stop-following';
 import type { PairState } from './paired-events-model';
 import type { PairedTool } from './paired-tool';
 import './paired-event-line.scss';
@@ -20,7 +21,8 @@ import './paired-event-line.scss';
  * - 胶囊标签写明是哪条消息（emoji + 文案）。
  *
  * 请求行带 `data-pair` 锚点；回应行的展开卡里有一个跳转锚点（locatePair），点一下
- * 回到被回应的那一行——在视线外才滚动，并让那一行闪一下。
+ * 回到被回应的那一行——在视线外才滚动，并让那一行闪一下；那一行已不在列表里
+ * （如被上下文压缩掉）则什么都不做。
  */
 
 /** 状态只由语义图标的颜色说；文字与胶囊保持中性（失败 / 拒绝也不变红）。 */
@@ -128,14 +130,18 @@ export function MoreBlock({ label, testId, children }: { label: string; testId: 
 
 const FLASH_MS = 1400;
 
+/** 请求行（`data-pair` 等于 key 的那一行）；那一行已不在列表里（如被上下文压缩掉）时为 null。 */
+export function findPairRow(key: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-pair="${key.replace(/"/g, '\\"')}"]`);
+}
+
 /**
  * 回到成对事件的另一半（请求行）：那一行在视线外才滚动过去（居中），然后让它闪一下。
  * 闪烁只是「就是这一行」的提示——行头底色从 sky-soft 淡出（paired-event-line.scss）。
  * 请求行可能收在某个 signal 组里：先请那个组展开，等动画走完再定位（位置才稳定）。
+ * 行由调用方先用 findPairRow 找好——找不到就整条 no-op，不走到这里（见 PairJump）。
  */
-export function locatePair(key: string): void {
-  const row = document.querySelector<HTMLElement>(`[data-pair="${key.replace(/"/g, '\\"')}"]`);
-  if (!row) return;
+export function locatePair(row: HTMLElement): void {
   const locate = (): void => {
     const scroller = scrollParent(row);
     if (scroller && !inView(row.getBoundingClientRect(), scroller.getBoundingClientRect())) {
@@ -195,8 +201,19 @@ function endFlash(row: HTMLElement): void {
 
 /** 回应行展开卡里的跳转锚点：点一下回到被回应的那一行。 */
 export function PairJump({ target, label, testId }: { target: string; label: string; testId: string }) {
+  const stopFollowing = useStopFollowing();
+  const jump = (): void => {
+    // 与轮次导航的圆点跳转同一套判空：目标锚点已不在列表里（如被上下文压缩掉）就整条 no-op。
+    // 否则锁置下了、列表却没动——回底按钮亮了，视线还停在原地。
+    const row = findPairRow(target);
+    if (!row) return;
+    // 同轮次导航：点回跳就是离开底部，先停掉吸底跟随再定位。locatePair 可能要等所在的 signal
+    // 组展开（动画）才真正 scrollIntoView——现在就置锁，期间到达的流式片段也不会把列表压回底部。
+    stopFollowing();
+    locatePair(row);
+  };
   return (
-    <button type="button" data-testid={testId} onClick={() => locatePair(target)} className={CARD_BUTTON_CLASS}>
+    <button type="button" data-testid={testId} onClick={jump} className={CARD_BUTTON_CLASS}>
       <ArrowUpIcon className="size-3" />
       {label}
     </button>
