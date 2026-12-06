@@ -38,6 +38,8 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 版本规划先以 draft 形式写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
 - 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
 - 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
+- CHANGELOG 版本段落内的条目按「问题修复 / 体验优化 / 功能迭代」三类分小节组织，顺序固定为问题修复 → 体验优化 → 功能迭代，桌面与 CLI 同规则：修复错误行为的归「问题修复」，不改行为的显示 / 交互 / 手感改进归「体验优化」，新增能力归「功能迭代」；边界模糊的条目按主语义归类。
+- 段落内若还有产品 / 模块级小节（如桌面端的「桌面端」），三类小节置于其下；小节层级不影响发版取段——`scripts/changelog-section.mjs` 只认 `## vX.Y.Z` 版本级标题。
 
 ### 需求开发与合流
 
