@@ -103,7 +103,7 @@ describe('AssistantRow — tool line header', () => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'list_tasks', text: '{"status":"running"}' },
+            { kind: 'tool_call', id: 't1', toolName: 'run_shell', text: '{"status":"running"}' },
             { kind: 'tool_result', id: 't1', text: '[]' },
           ])}
         />,
@@ -118,7 +118,7 @@ describe('AssistantRow — tool line header', () => {
     expect(head.className).toContain('-mx-2');
     expect(head.className).toContain('px-2');
     const [name, preview] = head.querySelectorAll('span');
-    expect(name.textContent).toBe('list_tasks');
+    expect(name.textContent).toBe('run_shell');
     expect(name.className).toContain('text-foreground');
     // The argument preview used to pin its own grey; now it follows the line so the hover reaches it.
     expect(preview.textContent).toBe('{"status":"running"}');

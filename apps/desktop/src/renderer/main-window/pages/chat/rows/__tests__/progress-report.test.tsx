@@ -348,15 +348,15 @@ describe('assistant rows route update_progress to the progress row', () => {
     expect(document.querySelectorAll('.wayang-toolcall-item')).toHaveLength(0);
   });
 
-  it('other tools keep the generic tool line, in order, next to the progress row', () => {
+  it('unregistered tools keep the generic tool line, in order, next to the progress row', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't1', toolName: 'some_other_tool', text: '{}' },
             { kind: 'tool_call', id: 't2', toolName: 'update_progress', text: ARGS },
             { kind: 'tool_result', id: 't2', text: RESULT },
-            { kind: 'tool_call', id: 't3', toolName: 'Bash', text: '{"command":"ls"}' },
+            { kind: 'tool_call', id: 't3', toolName: 'SlashCommand', text: '{"command":"ls"}' },
             { kind: 'tool_result', id: 't3', text: 'a.txt' },
           ])}
         />,
@@ -364,9 +364,9 @@ describe('assistant rows route update_progress to the progress row', () => {
     });
     const generic = document.querySelectorAll('.wayang-toolcall-item');
     expect(generic).toHaveLength(2);
-    expect(generic[0].textContent).toContain('list_tasks');
+    expect(generic[0].textContent).toContain('some_other_tool');
     // The generic line still shows the tool name and its raw arguments, as before.
-    expect(generic[1].querySelector('button')!.textContent).toBe('Bash{"command":"ls"}');
+    expect(generic[1].querySelector('button')!.textContent).toBe('SlashCommand{"command":"ls"}');
     const progress = byTestId('progress-report', container);
     expect(progress.textContent).toBe('进度上报正在迁移用户表（40%）');
     // Node.DOCUMENT_POSITION_FOLLOWING (4): generic → progress → generic, in call order.
@@ -387,7 +387,7 @@ describe('assistant rows route update_progress to the progress row', () => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'mcp__wayang__list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't1', toolName: 'mcp__wayang__some_other_tool', text: '{}' },
             { kind: 'tool_call', id: 't2', toolName: 'mcp__wayang__update_progress', text: ARGS },
             { kind: 'tool_result', id: 't2', text: RESULT },
             { kind: 'tool_call', id: 't3', toolName: 'my_update_progress', text: ARGS },
@@ -402,7 +402,7 @@ describe('assistant rows route update_progress to the progress row', () => {
     // The generic line still shows those names as recorded — the progress row is routed by exact name only.
     const generic = document.querySelectorAll('.wayang-toolcall-item');
     expect(generic).toHaveLength(3);
-    expect(generic[0].querySelector('button')!.textContent).toContain('mcp__wayang__list_tasks');
+    expect(generic[0].querySelector('button')!.textContent).toContain('mcp__wayang__some_other_tool');
     expect(generic[1].querySelector('button')!.textContent).toContain('my_update_progress');
     expect(generic[2].querySelector('button')!.textContent).toContain('mcp__wayang_other__update_progress');
   });

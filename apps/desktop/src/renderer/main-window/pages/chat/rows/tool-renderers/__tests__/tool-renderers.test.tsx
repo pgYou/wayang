@@ -215,6 +215,17 @@ describe('ToolRendererItem — registered tools render a structured panel', () =
     expect(fieldKeys()).toEqual([]);
     expect(rawText()).toContain('工具名bash');
   });
+
+  it('lightweight entries (no icon of their own) lead with the default wrench icon, coloured by state like the rest', () => {
+    render(tool({ toolName: 'query_signals', callArgs: '{"type":"progress"}', resultText: 'No matching signals' }));
+    expect(byTestId('tool-renderer-icon', container).getAttribute('class')).toContain('lucide-wrench');
+    expect(byTestId('tool-renderer-icon', container).getAttribute('class')).toContain('text-success');
+    render(tool({ toolName: 'query_signals', status: 'error', isError: true, callArgs: '{}', resultText: 'boom' }));
+    expect(byTestId('tool-renderer-icon', container).getAttribute('class')).toContain('text-destructive');
+    // The first batch keeps its own semantic icons.
+    render(tool({ toolName: 'read_file', callArgs: '{"path":"a.ts"}' }));
+    expect(byTestId('tool-renderer-icon', container).getAttribute('class')).toContain('lucide-file-text');
+  });
 });
 
 describe('AssistantRow routes tool calls through the registry', () => {
@@ -269,13 +280,13 @@ describe('AssistantRow routes tool calls through the registry', () => {
     expect(container.querySelector('[data-testid="tool-raw-toggle"]')!.parentElement!.textContent).toContain('工具名mcp__wayang__bash');
   });
 
-  it('unregistered tools (list_tasks, the claude-code SDK Bash) keep the generic tool line with name and raw arguments', () => {
+  it('unregistered names (a tool outside the enumerable sets, the legacy ask-user name) keep the generic tool line with name and raw arguments', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'list_tasks', text: '{"status":"running"}' },
-            { kind: 'tool_call', id: 't2', toolName: 'Bash', text: '{"command":"ls"}' },
+            { kind: 'tool_call', id: 't1', toolName: 'SlashCommand', text: '{"command":"review-pr"}' },
+            { kind: 'tool_call', id: 't2', toolName: 'inquire', text: '{"question":"q"}' },
             { kind: 'tool_call', id: 't3', toolName: 'bash', text: JSONISH },
             { kind: 'tool_result', id: 't3', text: 'ok' },
           ])}
@@ -284,24 +295,25 @@ describe('AssistantRow routes tool calls through the registry', () => {
     });
     const generic = document.querySelectorAll('.wayang-toolcall-item');
     expect(generic).toHaveLength(2);
-    expect(generic[0].querySelector('button')!.textContent).toBe('list_tasks{"status":"running"}');
-    expect(generic[1].querySelector('button')!.textContent).toBe('Bash{"command":"ls"}');
+    expect(generic[0].querySelector('button')!.textContent).toBe('SlashCommand{"command":"review-pr"}');
+    expect(generic[1].querySelector('button')!.textContent).toBe('inquire{"question":"q"}');
     expect(document.querySelectorAll('.wayang-tool-renderer')).toHaveLength(1);
-    // Order is the call order: list_tasks → Bash → bash.
+    // Order is the call order: SlashCommand → inquire → bash.
     expect(generic[1].compareDocumentPosition(byTestId('tool-renderer-head', container)) & 4).toBe(4);
   });
 
-  it('every registered renderer has an icon, a Chinese label and at least one field; only bash / run_process share a label', () => {
-    const labels = new Set<string>();
+  it('every registered renderer has a Chinese label and at least one field; labels are shared only inside a same-family group', () => {
+    const byLabel = new Map<string, string[]>();
     for (const renderer of listToolRenderers()) {
-      // lucide 1.x icons are forwardRef objects (not functions); what matters is that one is set.
-      expect(renderer.icon, renderer.name).toBeTruthy();
-      expect(renderer.label, renderer.name).toMatch(/^[\u4e00-\u9fa5]+$/);
+      expect(renderer.label, renderer.name).toMatch(/[\u4e00-\u9fa5]/);
+      expect(renderer.label, renderer.name).not.toContain('_');
       expect(renderer.fields.length, renderer.name).toBeGreaterThan(0);
-      labels.add(renderer.label);
+      byLabel.set(renderer.label, [...(byLabel.get(renderer.label) ?? []), renderer.name]);
     }
-    // bash / run_process deliberately share「执行命令」(same family); every other tool has its own label.
-    expect(labels.size).toBe(listToolRenderers().length - 1);
+    const shared = [...byLabel.values()].filter((group) => group.length > 1);
+    expect(new Set(shared.flat())).toEqual(
+      new Set(['bash', 'run_process', 'Bash', 'read_file', 'Read', 'write_file', 'Write', 'edit_file', 'Edit', 'search_files', 'Glob', 'search_content', 'Grep', 'web_search', 'WebSearch']),
+    );
     expect(getToolRenderer('bash')!.icon).toBe(getToolRenderer('run_process')!.icon);
   });
 });
