@@ -203,12 +203,12 @@ describe('assistant rows route questions and answers to their own rows', () => {
 
   const item = (sections: DisplayItem['sections']): DisplayItem => ({ id: 'a1', timestamp: 0, read: true, role: 'assistant', content: '', sections });
 
-  it('ask_user_question and respond_inquiry get dedicated rows; other tools stay generic', () => {
+  it('ask_user_question and respond_inquiry get dedicated rows; unregistered tools stay generic', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't1', toolName: 'some_other_tool', text: '{}' },
             { kind: 'tool_call', id: 't2', toolName: 'ask_user_question', text: askArgs([{ message: '迁移方式？', type: 'select' }]) },
             { kind: 'tool_result', id: 't2', text: JSON.stringify([{ question: '迁移方式？', answer: '灰度' }]) },
             { kind: 'tool_call', id: 't3', toolName: 'respond_inquiry', text: JSON.stringify({ inquiryId: 'inq-7xvt', answer: '先删 7 天前的' }) },
@@ -244,7 +244,7 @@ describe('assistant rows route questions and answers to their own rows', () => {
           item={item([
             { kind: 'content', id: 'content', text: '接下来会弹出一次 3 连问，请配合作答。' },
             { kind: 'tool_call', id: 't1', toolName: 'ask_user_question', text: askArgs([{ message: '继续？', type: 'confirm' }]) },
-            { kind: 'tool_call', id: 't2', toolName: 'list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't2', toolName: 'some_other_tool', text: '{}' },
           ])}
         />,
       );

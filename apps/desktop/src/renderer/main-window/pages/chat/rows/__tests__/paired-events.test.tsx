@@ -387,12 +387,12 @@ describe('controller response rows (assistant side)', () => {
     container.remove();
   });
 
-  it('respond_inquiry and respond_permission get paired rows; other tools stay generic — even with unreadable arguments', () => {
+  it('respond_inquiry and respond_permission get paired rows; unregistered tools stay generic — even with unreadable arguments', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={step([
-            ...call('t1', 'list_tasks', {}, { text: '[]' }),
+            ...call('t1', 'some_other_tool', {}, { text: '[]' }),
             ...call('t2', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: 'ok' }, { text: 'delivered' }),
             ...call('t3', 'respond_permission', { requestId: 'perm-a1b2', approved: true }, { text: 'granted' }),
             ...call('t4', 'respond_permission', 'not json yet'),

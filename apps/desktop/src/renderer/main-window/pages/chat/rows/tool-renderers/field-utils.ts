@@ -59,6 +59,68 @@ export function resultText(path: string): FieldValue {
   return ({ result }) => scalarText(readPath(result, path));
 }
 
+/** 参数里第一个出现的字符串键（claude-code 的 Read 用 file_path、puppet 的 read_file 用 path——同一字段两种落盘键名）。 */
+export function firstArg(...paths: string[]): FieldValue {
+  return ({ args }) => {
+    for (const path of paths) {
+      const text = scalarText(readPath(args, path));
+      if (text !== undefined) return text;
+    }
+    return undefined;
+  };
+}
+
+/** 字符串数组参数 → 逗号分隔的一行（inspect_json 的 pointers、WebSearch 的 allowed_domains）；不是字符串数组时 undefined。 */
+export function stringListArg(path: string): FieldValue {
+  return ({ args }) => {
+    const value = readPath(args, path);
+    if (!Array.isArray(value)) return undefined;
+    const parts = value.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+    return parts.length > 0 ? parts.join(', ') : undefined;
+  };
+}
+
+/**
+ * 读「结果侧」字段的公共前置：进行中还没有结果（undefined）、调用失败统一报「失败」
+ * （错误原文在「原始数据」里），完成后才交给 read 读结果文本。计数 / 状态摘要类字段都走这里，
+ * 失败态不会把半截结果算成「0 条」。
+ */
+export function readResult(tool: PairedTool, read: (resultText: string) => string | undefined): string | undefined {
+  if (tool.status === 'loading') return undefined;
+  if (tool.status === 'error') return '失败';
+  return read(tool.resultText ?? '');
+}
+
+/** 结果里的非空行数（命中数 / 条数）；noMatch 是工具无命中时固定返回的那句，算 0。 */
+export function countResultLines(resultText: string, noMatch: Iterable<string> = []): number {
+  const trimmed = resultText.trim();
+  if (trimmed === '') return 0;
+  for (const text of noMatch) if (trimmed === text) return 0;
+  return resultText.split('\n').filter((line) => line.trim() !== '').length;
+}
+
+/**
+ * core 的分页 / 状态类工具在结果末尾附的一行机器可读元数据（`[transcript-meta] {json}`、
+ * `[conversation-meta] {json}`、`[worker-status] [...]`）→ 解析值。只认最后一行里的这一标记；
+ * 找不到 / 不是 JSON 时 undefined（结果可能被 maxResultChars 截掉了尾行）。
+ */
+export function resultMetaLine(resultText: string | undefined, tag: string): unknown {
+  if (resultText === undefined) return undefined;
+  const lines = resultText.split('\n');
+  const marker = `[${tag}] `;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (line.startsWith(marker)) {
+      try {
+        return JSON.parse(line.slice(marker.length)) as unknown;
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
 function readPath(source: unknown, path: string): unknown {
   let current: unknown = source;
   for (const segment of path.split('.')) {
@@ -66,6 +128,21 @@ function readPath(source: unknown, path: string): unknown {
     current = current[segment];
   }
   return current;
+}
+
+/**
+ * ACP worker 经 MCP 桥调用的工具，参数包在 `params` 里、外层挂着 toolName（有时再包一层 params）；
+ * puppet / claude-code 的参数就在顶层。沿 params 往下取到最底下那层参数对象（与 progress-report
+ * 的 progressFields 同一口径），一个 renderer 才能同时服务三个通道的同名工具。
+ */
+export function unwrapParams(args: Record<string, unknown>): Record<string, unknown> {
+  let level: Record<string, unknown> = args;
+  for (let depth = 0; depth < 3; depth++) {
+    const inner = level.params;
+    if (!isPlainObject(inner)) break;
+    level = inner;
+  }
+  return level;
 }
 
 /** 行头摘要用：压成单行并截到 max 字符（超出加「…」）；空串返回 undefined。 */

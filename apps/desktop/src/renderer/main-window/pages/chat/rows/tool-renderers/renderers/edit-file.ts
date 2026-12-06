@@ -20,7 +20,8 @@ export const editFileRenderer: ToolRenderer = {
   ],
 };
 
-function changeSummary({ args }: ToolRenderContext): string | undefined {
+/** 变更摘要只报规模。claude-code 的 `Edit` 同形（old_string / new_string），复用（claude-code-tools）。 */
+export function changeSummary({ args }: ToolRenderContext): string | undefined {
   const parts: string[] = [];
   const old = stringArg(args.old_string);
   const next = stringArg(args.new_string);
