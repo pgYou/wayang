@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
+import { WrenchIcon, type LucideIcon } from 'lucide-react';
 import type { PairedTool } from '../paired-tool';
 
 /**
@@ -9,6 +9,10 @@ import type { PairedTool } from '../paired-tool';
  * 描述对象只说「是什么、读哪些字段」，不写 JSX：icon + 中文 label + 行头摘要 + 字段清单。
  * 字段用声明式描述（label + 取值 + 截断规则），由 ToolRendererItem 统一画成
  * LineBlock；确需自定义布局的工具再另立组件（如进度行 progress-report 有自己的专属行）。
+ *
+ * 两种登记形态：首批的 7 个工具各占一个文件、带自己的语义图标与行头摘要（renderers/*.ts）；
+ * 其余是「仅 label + 字段」的轻量条目——icon 缺省走 DEFAULT_TOOL_ICON、summary 缺省行头只剩标签，
+ * 按通道汇成数据表（renderers/controller-tools / worker-tools / claude-code-tools / acp-kinds）。
  */
 
 /** 字段读取的上下文：配对工具本身 + 解析后的参数 / 结果（解析失败不抛，退成空值）。 */
@@ -43,15 +47,27 @@ export interface FieldSpec {
   output?: boolean;
 }
 
+/**
+ * 轻量条目缺省的行头图标：中性扳手，颜色仍由 ToolRendererItem 按状态上。本轮不给每个工具定制图标
+ * （首批 7 个除外），同一颗图标避免「随便挑一个近似图标」的误导。
+ */
+export const DEFAULT_TOOL_ICON: LucideIcon = WrenchIcon;
+
 export interface ToolRenderer {
   /** 注册的裸工具名（puppet 通道落盘名）；claude-code / ACP 的 `mcp__wayang__` 前缀名在查找时归一化。 */
   name: string;
-  /** 行头最前的语义图标（颜色由 ToolRendererItem 按状态上：进行中 sky / 完成 success / 失败 destructive）。 */
-  icon: LucideIcon;
+  /**
+   * 行头最前的语义图标（颜色由 ToolRendererItem 按状态上：进行中 sky / 完成 success / 失败 destructive）。
+   * 缺省用 DEFAULT_TOOL_ICON。
+   */
+  icon?: LucideIcon;
   /** 中文工具名，替代行头上的原始工具名。 */
   label: string;
-  /** 行头标签后的那句摘要（命令、路径、标题…），单行截断；读不到时不渲染。 */
-  summary: FieldValue;
+  /**
+   * 行头标签后的那句摘要（命令、路径、标题…），单行截断；读不到（或未声明）时不渲染，行头只剩标签。
+   * 字段函数里读得出摘要的工具（路径 / 命令 / 标题）都该声明——行头一眼能分辨是哪一次调用。
+   */
+  summary?: FieldValue;
   /** 展开卡里的字段清单，按顺序渲染；取值为 undefined 的字段跳过。 */
   fields: FieldSpec[];
 }

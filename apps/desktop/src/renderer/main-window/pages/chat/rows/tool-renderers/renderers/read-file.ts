@@ -19,8 +19,8 @@ export const readFileRenderer: ToolRenderer = {
   ],
 };
 
-/** offset / limit 都缺省时只说「从文件开头」——默认上限（core 的 DEFAULT_MAX_LINES）不在 desktop 侧重复写死。 */
-function readRange({ args }: ToolRenderContext): string {
+/** offset / limit 都缺省时只说「从文件开头」——默认上限（core 的 DEFAULT_MAX_LINES）不在 desktop 侧重复写死。claude-code 的 `Read` 同形，复用（claude-code-tools）。 */
+export function readRange({ args }: ToolRenderContext): string {
   const offset = typeof args.offset === 'number' ? args.offset : undefined;
   const limit = typeof args.limit === 'number' ? args.limit : undefined;
   const start = offset === undefined ? '从文件开头' : `从第 ${offset} 行起`;

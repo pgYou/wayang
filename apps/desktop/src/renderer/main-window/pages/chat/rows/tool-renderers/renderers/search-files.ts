@@ -1,13 +1,15 @@
 import { FileSearchIcon } from 'lucide-react';
-import { argText, scalarText } from '../field-utils';
+import { argText, countResultLines, readResult, scalarText } from '../field-utils';
 import type { ToolRenderContext, ToolRenderer } from '../registry';
 
 /**
  * `search_files`（packages/core tools/search-files.ts，controller 与 worker 两套工具集同名同参）：
  * `pattern` + 可选 `path`（缺省为工作区根目录）；结果是匹配到的相对路径，一行一个，
  * 没有命中时是固定的一句「No files matched the pattern」，错误是 `[ERROR] search_files: …`。
+ * claude-code SDK 的 `Glob` 是同一件事（参数同为 `pattern` + `path`），只是无命中时说「No files found」——
+ * claude-code-tools 里以本 renderer 换名复用，无命中句两边的都认。
  */
-const NO_MATCH = 'No files matched the pattern';
+const NO_MATCH = new Set(['No files matched the pattern', 'No files found']);
 
 export const searchFilesRenderer: ToolRenderer = {
   name: 'search_files',
@@ -23,19 +25,11 @@ export const searchFilesRenderer: ToolRenderer = {
 };
 
 function hitCount({ tool }: ToolRenderContext): string | undefined {
-  if (tool.status === 'loading') return undefined;
-  if (tool.status === 'error') return '失败';
-  return `${countHits(tool.resultText ?? '')} 个文件`;
+  return readResult(tool, (text) => `${countResultLines(text, NO_MATCH)} 个文件`);
 }
 
 function fileList({ tool }: ToolRenderContext): string | undefined {
   if (tool.status === 'error') return tool.resultText;
   const text = (tool.resultText ?? '').trim();
-  return text === '' || text === NO_MATCH ? undefined : text;
-}
-
-/** 命中数按结果里的非空行数；没有命中的固定一句算 0。 */
-function countHits(resultText: string): number {
-  if (resultText.trim() === '' || resultText.trim() === NO_MATCH) return 0;
-  return resultText.split('\n').filter((line) => line.trim() !== '').length;
+  return text === '' || NO_MATCH.has(text) ? undefined : text;
 }

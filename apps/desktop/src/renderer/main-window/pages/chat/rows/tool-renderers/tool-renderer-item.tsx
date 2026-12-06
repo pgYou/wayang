@@ -5,7 +5,7 @@ import { cn } from '@/renderer/shared/lib/cn';
 import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre, LineText } from '../line-parts';
 import { MoreBlock } from '../paired-event-line';
 import type { PairedTool } from '../paired-tool';
-import type { FieldSpec, ToolRenderContext, ToolRenderer } from './registry';
+import { DEFAULT_TOOL_ICON, type FieldSpec, type ToolRenderContext, type ToolRenderer } from './registry';
 import { buildToolRenderContext, clipLines, oneLine } from './field-utils';
 
 /**
@@ -28,10 +28,11 @@ const LEAD_COLOR: Record<PairedTool['status'], string> = {
 export function ToolRendererItem({ tool, renderer }: { tool: PairedTool; renderer: ToolRenderer }) {
   const [open, setOpen] = useState(false);
   const ctx = buildToolRenderContext(tool);
-  const Icon = renderer.icon;
+  // 轻量条目不声明图标：统一走注册表的缺省图标（颜色同样只说状态）。
+  const Icon = renderer.icon ?? DEFAULT_TOOL_ICON;
   const failed = tool.status === 'error';
-  // 行头摘要：压成单行并截断；读不到（参数缺失 / 畸形）就不渲染这一段，行头只剩标签。
-  const summary = safeValue(renderer.summary, ctx, (text) => oneLine(text));
+  // 行头摘要：压成单行并截断；未声明、读不到（参数缺失 / 畸形）都不渲染这一段，行头只剩标签。
+  const summary = renderer.summary === undefined ? undefined : safeValue(renderer.summary, ctx, (text) => oneLine(text));
 
   return (
     <div className="wayang-tool-renderer flex flex-col" data-testid="tool-renderer">
