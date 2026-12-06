@@ -10,8 +10,9 @@
  *
  * The MCP host lifecycle lives in acp-mcp-host.ts, the session/new rules in
  * acp-session-open.ts and the progress wiring (update_progress primary, idle
- * fallback over the transcript layer's latest complete entry) in
- * acp-progress.ts. This file keeps the run's own spine.
+ * fallback over the transcript layer's latest complete entry — the shared
+ * 3-minute rule in ../progress-fallback.ts) in acp-progress.ts. This file
+ * keeps the run's own spine.
  *
  * abort(): sessionCancel (the client auto-answers pending permissions
  * 'cancelled' — protocol MUST) → wait for settle within cancelGraceMs →
@@ -42,8 +43,7 @@ import { advanceGuard, classifyTurnEnd, decideNextAction, resetTurnGuard, type C
 import { buildReissuePrompt, finalizeTurnVerdict, joinControllerMessages, makeInjectedEntry, makeTerminalResult } from './acp-turn-prompt';
 import { startStdioMcpTransport, type StartMcpTransportOptions, type McpTransport } from './mcp-transport';
 import { MAX_CONTEXT_CHARS, MAX_QUESTION_CHARS, capText } from './mcp-schemas';
-import type { ProgressPosition } from './mcp-progress-fallback';
-import { AcpProgress } from './acp-progress';
+import { AcpProgress, type ProgressPosition } from './acp-progress';
 import { AcpMcpHost } from './acp-mcp-host';
 import { openAcpSession } from './acp-session-open';
 import pkg from '../../../../package.json';
@@ -95,8 +95,9 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       position: () => this.progressPosition(),
       idleMs: this.acpUserConfig().mcp?.fallbackMs,
     });
-    // The idle tracker serves BOTH paths: with MCP it is the 120s safety net,
-    // without MCP it is the only text-driven progress channel (02 §5).
+    // The idle tracker serves BOTH paths: with MCP it is the 3-minute safety
+    // net (PROGRESS_FALLBACK_MS, `mcp.fallbackMs` overrides), without MCP it
+    // is the only text-driven progress channel (02 §5).
     this._progress.start();
 
     this.state.set('runtimeState.task', { id: task.id, description: task.description });

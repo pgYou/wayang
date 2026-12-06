@@ -5,16 +5,17 @@ import { cn } from '@/renderer/shared/lib/cn';
 /**
  * 时间线「行」的积木：controller 工具行与成对事件行（worker 提问 / 权限申请 ⇄
  * controller 的回应，见 paired-events）共用同一份——折叠交互与展开卡因此不会各改各的。
- * - 行头：24px 高的 hover 胶囊按钮，整行可点，尾部箭头指示折叠态；
+ * - 行头：24px 高的按钮，整行可点，hover 只把字色转成前景色（不铺底色），尾部箭头指示折叠态；
  * - 展开卡：细边框浅底卡，里面是若干「标签 + 内容」块。
  */
 
 /**
- * 行头按钮：24px 高、hover 胶囊、默认灰字（失败的调用再用 text-destructive 盖掉）。
- * 负外边距抵消 hover 胶囊的 padding：静态时内容与行左缘对齐。
+ * 行头按钮：24px 高、默认灰字，hover 只把字色转成前景色（不铺底色）；失败的调用再用
+ * text-destructive + hover:text-destructive 盖掉，hover 仍是红。
+ * 负外边距抵消 padding：内容仍与行左缘对齐，按钮本身保持胶囊的点击几何。
  */
 export const LINE_BUTTON_CLASS =
-  '-mx-2 inline-flex max-w-full h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:bg-muted';
+  '-mx-2 inline-flex max-w-full h-6 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-muted-foreground transition-colors hover:text-foreground';
 
 /**
  * 行内标签（Badge）的小一档尺寸：带底色和描边的小块，同字号会显得比旁边的正文大，
@@ -22,11 +23,12 @@ export const LINE_BUTTON_CLASS =
  */
 export const LINE_BADGE_CLASS = 'h-4 gap-1 px-2 py-0 text-[11px] leading-3';
 
+/** 折叠箭头：颜色跟所在行头走（静态灰、hover 转前景色），所以不自带字色。 */
 export function LineChevron({ open, className }: { open: boolean; className?: string }) {
   return (
     <ChevronRightIcon
       className={cn(
-        'size-3 shrink-0 text-muted-foreground transition-transform duration-200',
+        'size-3 shrink-0 transition-transform duration-200',
         open && 'rotate-90',
         className,
       )}

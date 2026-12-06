@@ -72,3 +72,78 @@ describe('AssistantRow — interrupted steps', () => {
     expect(queryByTestId('interrupted-badge', container)).toBeNull();
   });
 });
+
+/**
+ * 工具行行头与时间线其他行头共用 line-parts 的 LINE_BUTTON_CLASS：hover 只把字色转成前景色、
+ * 不铺底色；行内文字不自带灰色（继承行色，hover 才跟着变）；失败的行整行红，hover 仍是红。
+ */
+describe('AssistantRow — tool line header', () => {
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const item = (sections: DisplayItem['sections']): DisplayItem => ({ id: 'a-tools', timestamp: 0, read: true, role: 'assistant', content: '', sections });
+  const toolHead = (): HTMLElement => container.querySelector<HTMLElement>('.wayang-toolcall-item > button')!;
+
+  it('hover turns the text to the foreground colour with no background; the preview and chevron inherit the line colour', () => {
+    act(() => {
+      root.render(
+        <AssistantRow
+          item={item([
+            { kind: 'tool_call', id: 't1', toolName: 'run_shell', text: '{"status":"running"}' },
+            { kind: 'tool_result', id: 't1', text: '[]' },
+          ])}
+        />,
+      );
+    });
+    const head = toolHead();
+    expect(head.className).toContain('h-6');
+    expect(head.className).toContain('text-muted-foreground');
+    expect(head.className).toContain('hover:text-foreground');
+    expect(head.className).not.toContain('hover:bg-muted');
+    // The padding / negative-margin geometry stays: the click target keeps its capsule without moving the alignment.
+    expect(head.className).toContain('-mx-2');
+    expect(head.className).toContain('px-2');
+    const [name, preview] = head.querySelectorAll('span');
+    expect(name.textContent).toBe('run_shell');
+    expect(name.className).toContain('text-foreground');
+    // The argument preview used to pin its own grey; now it follows the line so the hover reaches it.
+    expect(preview.textContent).toBe('{"status":"running"}');
+    expect(preview.className).not.toContain('text-muted-foreground');
+    const chevron = head.lastElementChild!;
+    expect(chevron.getAttribute('class')).toContain('lucide-chevron-right');
+    expect(chevron.getAttribute('class')).not.toContain('text-muted-foreground');
+  });
+
+  it('a failed call is red as a whole and stays red on hover', () => {
+    act(() => {
+      root.render(
+        <AssistantRow
+          item={item([
+            { kind: 'tool_call', id: 't1', toolName: 'run_shell', text: '{"command":"ls"}' },
+            { kind: 'tool_result', id: 't1', text: 'boom', isError: true },
+          ])}
+        />,
+      );
+    });
+    const head = toolHead();
+    expect(head.className).toContain('text-destructive');
+    expect(head.className).toContain('hover:text-destructive');
+    // tailwind-merge: the error colour replaces the line's grey, its hover replaces the hover foreground.
+    expect(head.className).not.toContain('text-muted-foreground');
+    expect(head.className).not.toContain('hover:text-foreground');
+  });
+});

@@ -27,6 +27,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 空变更防护（版本解耦，AGENTS.md「版本迭代流程」）：core / protocol 内联进 CLI 的
+      # bundle、不单独发 npm，所以 v* tag 的变更范围 = apps/cli + packages/core + packages/protocol。
+      # 相对上一个 v* tag 这三处没有任何 diff 就不该发版——只改了桌面端却推了 v* tag、或在
+      # 没动 CLI 侧的提交上重打 tag，都在这里停下，不走到 npm publish。
+      - name: Empty-change guard (a v* tag must carry CLI-side changes)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          # 上一个 v* tag：已合入当前提交的 v* tag 按版本号降序，排除当前 tag 后取第一个。
+          PREV="$(git tag --list 'v[0-9]*' --merged HEAD --sort=-v:refname | grep -vxF "${TAG}" | head -n 1 || true)"
+          if [ -z "${PREV}" ]; then
+            echo "no previous v* tag reachable from HEAD; nothing to compare — skipping the empty-change guard"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "${PREV}" HEAD -- apps/cli packages/core packages/protocol)"
+          if [ -z "${CHANGED}" ]; then
+            echo "::error::${TAG} carries no changes under apps/cli, packages/core or packages/protocol since ${PREV} — nothing to publish to npm. Do not cut a v* tag for a release without CLI-side changes (AGENTS.md「版本迭代流程」)."
+            exit 1
+          fi
+          echo "current=${TAG} previous=${PREV}; CLI-side files changed since ${PREV}:"
+          echo "${CHANGED}"
+
       # pnpm 版本由根 package.json 的 packageManager 字段锁定（corepack 读取）。
       - uses: pnpm/action-setup@v4
 
@@ -55,6 +77,18 @@ jobs:
             echo "::error::tag $TAG does not match apps/cli version $VERSION"
             exit 1
           fi
+
+      # CHANGELOG 已按实际交付校准是发版前置条件（AGENTS.md「版本迭代流程」）：CLI 的段落
+      # 在子包 apps/cli/CHANGELOG.md，找不到这个版本就停在这里，不发 npm。
+      - name: Check apps/cli/CHANGELOG.md has this version's section
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="${RUNNER_TEMP}/release-notes.md"
+          node scripts/changelog-section.mjs "${VERSION}" apps/cli/CHANGELOG.md > "${NOTES}"
+          echo "apps/cli/CHANGELOG.md has the v${VERSION} section:"
+          head -n 6 "${NOTES}"
+          echo "..."
 
       - run: pnpm run lint
       - run: pnpm test

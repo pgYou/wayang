@@ -1,34 +1,23 @@
 // ClaudeWorkerStream: SDK stream message processing — assistant/user/result
-// messages, buffered tool steps, debounced progress and the usage record.
-// Extends ClaudeWorkerPermissionGate.
+// messages, buffered tool steps, the idle progress fallback and the usage
+// record. Extends ClaudeWorkerPermissionGate.
 
 import type { SDKMessage, SDKResultSuccess, SDKResultError, SDKAssistantMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { EEntryType } from '@wayang-ai/protocol';
 import type { AssistantEntry, ConversationEntry, ToolCallRecord } from '@wayang-ai/protocol/types/conversation';
 import { toolUseBlockToRecord, toolResultBlockToRecord, type SdkToolUseBlock, type SdkToolResultBlock } from '../utils/claude-tool-records';
 import { applyTurnEnvelope } from '../utils/entry-envelope';
+import { ProgressFallbackTracker } from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
 import { ClaudeWorkerPermissionGate } from './worker-permission';
 
 export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
-  /**
-   * Progress debounce mechanism.
-   *
-   * Claude Code SDK streams assistant messages before the final result message.
-   * The last assistant message often contains a summary that duplicates the result.
-   * To avoid showing the user two near-identical signals (progress + completed):
-   *   1. Each assistant text is buffered for PROGRESS_DEBOUNCE_MS
-   *   2. If a result message arrives before the timer fires, the pending progress is discarded
-   *   3. If the timer fires (no result yet), the progress is emitted normally
-   */
-  private static readonly PROGRESS_DEBOUNCE_MS = 500;
-
   // --- Stream message processing ---
 
-  protected processStreamMessage(message: SDKMessage, onProgress?: (msg: string) => void): void {
+  protected processStreamMessage(message: SDKMessage): void {
     if (message.type === 'assistant') {
-      this.handleAssistantMessage(message, onProgress);
+      this.handleAssistantMessage(message);
     } else if (message.type === 'user') {
       this.handleUserMessage(message);
     } else if (message.type === 'result') {
@@ -43,20 +32,81 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
   }
 
   /**
-   * Drop a debounced progress delivery: cancel the timer and the buffered
-   * text. Called when a result supersedes the progress, when the run is
-   * aborted, and when the stream loop exits (all paths — the run is over, so
-   * nothing may be delivered afterwards).
+   * Start the run's idle progress fallback (progress-fallback.ts). Assistant
+   * texts sealed from here on are its candidates; 3 minutes without a report
+   * emits the latest one once through `onProgress`. No sink → no fallback.
    */
-  protected clearPendingProgress(): void {
-    if (this._progressTimer) {
-      clearTimeout(this._progressTimer);
-      this._progressTimer = null;
-    }
-    this._pendingProgress = null;
+  protected startProgressFallback(onProgress?: (msg: string) => void): void {
+    this._replySeq = 0;
+    const tracker: ProgressFallbackTracker<number> | null = onProgress
+      ? new ProgressFallbackTracker<number>({
+          canFire: () => this._progressFallback === tracker && this.progressGuardsOpen(),
+          emit: (message) => onProgress(message),
+          isAfter: (a, b) => a > b,
+        })
+      : null;
+    this._progressFallback = tracker;
+    tracker?.start();
   }
 
-  protected handleAssistantMessage(msg: SDKAssistantMessage, onProgress?: (msg: string) => void): void {
+  /**
+   * Drop the pending fallback: cancel the timer. Called when a result
+   * supersedes the pending text, when the run is aborted, and when the stream
+   * loop exits (all paths — the run is over, so nothing may be delivered
+   * afterwards).
+   */
+  protected stopProgressFallback(): void {
+    this._progressFallback?.stop();
+  }
+
+  /**
+   * An explicit `update_progress` (the SDK MCP tool calls this; the message
+   * is already length-validated). Same sink as the fallback, so the call
+   * restarts the idle window and the text sealed before it is never replayed.
+   * Returns false when the run is no longer in progress.
+   */
+  protected reportProgress(message: string): boolean {
+    if (!this._progressFallback || !this.runInProgress()) return false;
+    this._progressFallback.report(message);
+    return true;
+  }
+
+  /** The run is alive: stream open, not aborted (a result only ends a turn). */
+  private runInProgress(): boolean {
+    return this._progressFallback !== null && !this._streamEnded && !this.abortController.signal.aborted;
+  }
+
+  /**
+   * Fallback guard: run alive AND the current turn undecided. A result ends
+   * the turn's progress — the pending text is the result's duplicate, never a
+   * fallback candidate — and the gate reopens only when the next turn opens
+   * (beginTurnProgress). `_terminalResult` is deliberately NOT consulted: it
+   * is the result of record and stays set across the turn boundary (it used
+   * to gate this, which left every turn after the first unarmed).
+   */
+  private progressGuardsOpen(): boolean {
+    return this.runInProgress() && this.turnInFlight();
+  }
+
+  /** A prompt is in the CLI's hands that no result has answered yet. */
+  protected turnInFlight(): boolean {
+    return this._turnsOpened > this._resultsReceived;
+  }
+
+  /**
+   * The next turn opens — its prompt is in the CLI's hands, so the 3-minute
+   * safety net must cover it from its first moment. Per-turn reset, the
+   * claude-code counterpart of ACP's resetTurnProgress + noteNewMessage:
+   * `start()` drops the previous turn's candidate (its last text duplicates
+   * its result and is never progress for the new turn) and opens a fresh idle
+   * window. Arming is the tracker's own canFire check, so this is a no-op
+   * once the run is over or aborted.
+   */
+  protected beginTurnProgress(): void {
+    this._progressFallback?.start();
+  }
+
+  protected handleAssistantMessage(msg: SDKAssistantMessage): void {
     // Split the message's content blocks: text becomes the entry's text,
     // tool_use blocks become its toolCalls (puppet-shaped records).
     const textParts: string[] = [];
@@ -108,31 +158,10 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
       this.appendConversationEntry(entry);
     }
 
-    // Debounced progress: delay 500ms, cancel if result arrives first.
-    // Fires off the assistant text at message time — independent of when the
-    // conversation entry itself is written.
-    if (text && onProgress) {
-      this._pendingProgress = text.slice(0, 200);
-      if (this._progressTimer) clearTimeout(this._progressTimer);
-      this._progressTimer = setTimeout(() => {
-        this._progressTimer = null;
-        // The run may have ended between the message and this callback
-        // (abort, error, stream close). Never deliver a progress after that:
-        // the controller already saw the worker finish, and a late signal
-        // would claim work that no longer exists.
-        if (
-          this._pendingProgress === null
-          || this.abortController.signal.aborted
-          || this._streamEnded
-          || this._terminalResult !== null
-        ) {
-          this._pendingProgress = null;
-          return;
-        }
-        const pending = this._pendingProgress;
-        this._pendingProgress = null;
-        onProgress(pending);
-      }, ClaudeWorkerStream.PROGRESS_DEBOUNCE_MS);
+    // Idle fallback candidate: the sealed assistant text is reported only when
+    // nothing was reported for PROGRESS_FALLBACK_MS — no per-message delivery.
+    if (text.trim()) {
+      this._progressFallback?.noteReplySealed(text, ++this._replySeq);
     }
   }
 
@@ -227,10 +256,15 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
   }
 
   private handleResultMessage(msg: SDKResultSuccess | SDKResultError): void {
-    // Cancel any pending progress — result supersedes it. The message queue
-    // is NOT flushed here: leftover controller messages are reported by the
-    // engine (message_undelivered) instead of vanishing silently.
-    this.clearPendingProgress();
+    // Turn end (ACP's noteTurnEnd): the result supersedes the pending progress
+    // — the last assistant text usually duplicates it. Counting the result
+    // closes the turn's gate first, so the hook arms nothing; it only stamps
+    // the turn end on the tracker's window. The message queue is NOT flushed
+    // here: leftover controller messages are reported by the engine
+    // (message_undelivered) instead of vanishing silently.
+    this._resultsReceived += 1;
+    this.stopProgressFallback();
+    this._progressFallback?.noteTurnEnd();
 
     if (msg.subtype === 'success') {
       this._terminalResult = {
@@ -243,6 +277,12 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
         error: msg.errors.join('\n') || `Claude Code error: ${msg.subtype}`,
       };
     }
+
+    // A prompt handed over during the turn (the SDK pulls eagerly and the CLI
+    // parks it for the turn boundary) runs as the NEXT turn right now — the
+    // common multi-turn path. Reset the safety net for it; a message that only
+    // races in later is handled where the prompt iterator delivers it.
+    if (this.turnInFlight()) this.beginTurnProgress();
 
     // Wake a prompt iterator that may be parked in `_messageResolve`. It
     // re-evaluates: a message that raced in before this result was processed

@@ -15,6 +15,7 @@ import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__te
 import { AssistantRow } from '@/renderer/main-window/pages/chat/rows/assistant-row';
 import { SignalRow } from '@/renderer/main-window/pages/chat/rows/signal-row';
 import { SignalGroup } from '@/renderer/main-window/pages/chat/parts/signal-group';
+import { StopFollowingProvider } from '@/renderer/main-window/pages/chat/use-stop-following';
 import { formatToolCall } from '@/renderer/main-window/pages/chat/rows/paired-events';
 import { inView } from '@/renderer/main-window/pages/chat/rows/paired-event-line';
 import {
@@ -386,12 +387,12 @@ describe('controller response rows (assistant side)', () => {
     container.remove();
   });
 
-  it('respond_inquiry and respond_permission get paired rows; other tools stay generic — even with unreadable arguments', () => {
+  it('respond_inquiry and respond_permission get paired rows; unregistered tools stay generic — even with unreadable arguments', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={step([
-            ...call('t1', 'list_tasks', {}, { text: '[]' }),
+            ...call('t1', 'some_other_tool', {}, { text: '[]' }),
             ...call('t2', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: 'ok' }, { text: 'delivered' }),
             ...call('t3', 'respond_permission', { requestId: 'perm-a1b2', approved: true }, { text: 'granted' }),
             ...call('t4', 'respond_permission', 'not json yet'),
@@ -598,6 +599,77 @@ describe('controller response rows (assistant side)', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
       scrollerEl.remove();
+    }
+  });
+
+  it('the jump anchor reports the intent to stop following before it locates the row — the same intent as scrolling up', () => {
+    const originalComputed = globalThis.getComputedStyle;
+    const scrollIntoView = vi.fn();
+    const stopFollowing = vi.fn();
+    const scrollerEl = document.createElement('div');
+    scrollerEl.getBoundingClientRect = () => ({ top: 100, bottom: 900 }) as DOMRect;
+    document.body.appendChild(scrollerEl);
+    scrollerEl.appendChild(container);
+    vi.stubGlobal(
+      'getComputedStyle',
+      (el: Element) => (el === scrollerEl ? { overflowY: 'auto' } : originalComputed(el)),
+    );
+    vi.useFakeTimers();
+    try {
+      const pairs = answered();
+      act(() => {
+        root.render(
+          <StopFollowingProvider value={stopFollowing}>
+            <SignalRow item={questionItem()} pairs={pairs} />
+            <AssistantRow
+              item={step(call('t1', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: '先删 30 天前的' }, { text: 'Answer delivered' }))}
+              pairs={pairs}
+            />
+          </StopFollowingProvider>,
+        );
+      });
+      const target = byTestId('worker-question', container).closest<HTMLElement>('.wayang-paired-event')!;
+      target.getBoundingClientRect = () => ({ top: 0, bottom: 24 }) as DOMRect;
+      target.scrollIntoView = scrollIntoView;
+      click(byTestId('worker-answer', container));
+      click(byTestId('worker-answer-jump', container));
+      // Out of view: the row is scrolled to — but the chat area heard the intent first, so the
+      // streamed chunk right behind the jump does not drag the list back down.
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(stopFollowing).toHaveBeenCalledTimes(1);
+      expect(stopFollowing.mock.invocationCallOrder[0]).toBeLessThan(scrollIntoView.mock.invocationCallOrder[0]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      scrollerEl.remove();
+    }
+  });
+
+  it('the jump anchor is a no-op once its request row is gone (compacted context): following stays on, nothing scrolls', () => {
+    // happy-dom's Element#scrollIntoView is a no-op, so spy on the prototype: any element scrolling would count.
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const stopFollowing = vi.fn();
+    try {
+      // The response outlived the question it answers: no rendered row carries the data-pair anchor any more.
+      act(() => {
+        root.render(
+          <StopFollowingProvider value={stopFollowing}>
+            <AssistantRow
+              item={step(call('t1', 'respond_inquiry', { inquiryId: 'inq-7xvt', answer: '先删 30 天前的' }, { text: 'Answer delivered' }))}
+              pairs={answered()}
+            />
+          </StopFollowingProvider>,
+        );
+      });
+      expect(document.querySelector('[data-pair]')).toBeNull();
+      click(byTestId('worker-answer', container));
+      click(byTestId('worker-answer-jump', container));
+      // Neither half of the jump fires — the same guard as the turn-nav dots: the lock stays open
+      // (no back-to-bottom button lights up) and the list does not move.
+      expect(stopFollowing).not.toHaveBeenCalled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      scrollIntoView.mockRestore();
     }
   });
 

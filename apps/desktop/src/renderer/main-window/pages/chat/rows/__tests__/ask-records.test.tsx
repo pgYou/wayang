@@ -146,6 +146,34 @@ describe('AskRecordItem', () => {
     expect(head.getAttribute('data-state')).toBe('closed');
   });
 
+  it('the header keeps the shared line form: the chevron follows the text, not pushed to the line end', () => {
+    act(() => {
+      root.render(
+        <AskRecordItem
+          tool={tool({ callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]), resultText: JSON.stringify([{ question: '迁移方式？', answer: '灰度' }]) })}
+        />,
+      );
+    });
+    const head = byTestId('ask-record', container);
+    // 图标 → 「向用户提问」→「n 题已回答」→ 箭头：箭头是行头的最后一个子元素、紧跟文字。
+    const icons = [...head.querySelectorAll('svg')];
+    expect(icons.map((icon) => icon.getAttribute('class'))).toEqual([expect.stringContaining('lucide-circle-check'), expect.stringContaining('lucide-chevron-right')]);
+    expect(head.lastElementChild).toBe(icons[1]);
+    expect(icons[1].getAttribute('class')).not.toContain('ml-auto');
+    // 可截断的是状态文字，箭头不会被长状态挤掉。
+    expect(byTestId('ask-record-status', container).className).toContain('min-w-0');
+  });
+
+  it('without a question to show there is no chevron', () => {
+    act(() => {
+      root.render(<AskRecordItem tool={tool({ callArgs: 'not json', resultText: '' })} />);
+    });
+    const head = byTestId('ask-record', container);
+    // Only the status icon; nothing to fold, so the header does not turn.
+    expect(head.querySelectorAll('svg')).toHaveLength(1);
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('while the user is still answering it says so instead of showing empty answers', () => {
     act(() => {
       root.render(<AskRecordItem tool={tool({ status: 'loading', callArgs: askArgs([{ message: '迁移方式？', type: 'select' }]) })} />);
@@ -175,12 +203,12 @@ describe('assistant rows route questions and answers to their own rows', () => {
 
   const item = (sections: DisplayItem['sections']): DisplayItem => ({ id: 'a1', timestamp: 0, read: true, role: 'assistant', content: '', sections });
 
-  it('ask_user_question and respond_inquiry get dedicated rows; other tools stay generic', () => {
+  it('ask_user_question and respond_inquiry get dedicated rows; unregistered tools stay generic', () => {
     act(() => {
       root.render(
         <AssistantRow
           item={item([
-            { kind: 'tool_call', id: 't1', toolName: 'list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't1', toolName: 'some_other_tool', text: '{}' },
             { kind: 'tool_call', id: 't2', toolName: 'ask_user_question', text: askArgs([{ message: '迁移方式？', type: 'select' }]) },
             { kind: 'tool_result', id: 't2', text: JSON.stringify([{ question: '迁移方式？', answer: '灰度' }]) },
             { kind: 'tool_call', id: 't3', toolName: 'respond_inquiry', text: JSON.stringify({ inquiryId: 'inq-7xvt', answer: '先删 7 天前的' }) },
@@ -216,7 +244,7 @@ describe('assistant rows route questions and answers to their own rows', () => {
           item={item([
             { kind: 'content', id: 'content', text: '接下来会弹出一次 3 连问，请配合作答。' },
             { kind: 'tool_call', id: 't1', toolName: 'ask_user_question', text: askArgs([{ message: '继续？', type: 'confirm' }]) },
-            { kind: 'tool_call', id: 't2', toolName: 'list_tasks', text: '{}' },
+            { kind: 'tool_call', id: 't2', toolName: 'some_other_tool', text: '{}' },
           ])}
         />,
       );

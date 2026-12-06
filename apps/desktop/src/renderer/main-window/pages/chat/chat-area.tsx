@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationEntry, ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
   buildConversationItems,
   buildStreamingItems,
   buildUnreadSignalItems,
+  useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
@@ -17,6 +18,8 @@ import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
 import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
+import { useScrollLock } from './use-scroll-lock';
+import { StopFollowingProvider } from './use-stop-following';
 
 interface ChatAreaProps {
   busy: boolean;
@@ -27,25 +30,32 @@ interface ChatAreaProps {
  * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
  * Composer 悬浮卡内锚定的回底按钮。
  */
-const atBottomListeners = new Set<(atBottom: boolean) => void>();
+const atBottomListeners = new Set<() => void>();
 let atBottomState = true;
 let scrollBottomAction: (() => void) | null = null;
 
 function setAtBottomState(next: boolean): void {
   if (atBottomState === next) return;
   atBottomState = next;
-  for (const listener of atBottomListeners) listener(next);
+  for (const listener of atBottomListeners) listener();
 }
 
-/** 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。 */
+function subscribeAtBottom(listener: () => void): () => void {
+  atBottomListeners.add(listener);
+  return () => {
+    atBottomListeners.delete(listener);
+  };
+}
+
+/**
+ * 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。
+ * 走 useSyncExternalStore，不用 useState + useEffect 订阅：ChatArea 是消费者的子组件，它的挂载
+ * effect 先于消费者的订阅跑，吸底压底后同步重算的 atBottom 可能在没人订阅时就翻转了——useState 在
+ * 渲染时取的值停在旧状态上，之后同一个值不再通知，回底按钮就一直留着。useSyncExternalStore 在
+ * 订阅时重读快照，不存在这段空窗。
+ */
 export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void } {
-  const [atBottom, setAtBottom] = useState(atBottomState);
-  useEffect(() => {
-    atBottomListeners.add(setAtBottom);
-    return () => {
-      atBottomListeners.delete(setAtBottom);
-    };
-  }, []);
+  const atBottom = useSyncExternalStore(subscribeAtBottom, () => atBottomState);
   const scrollToBottom = useCallback((): void => {
     scrollBottomAction?.();
   }, []);
@@ -63,9 +73,22 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
 
+  // 跟随的「锁」：用户一有往上翻的意图（滚轮、触摸、拖滚动条、翻页键）就停掉吸底，
+  // 之后新内容来了不再把列表拽回底部。锁是同步 ref（吸底 effect 直接读），只由输入事件触发；
+  // scroll 事件只负责解锁，且必须是「往下走并落回距底 ≤ 64px」——细节都在 use-scroll-lock。
+  const { refreshAtBottom, stopFollowing } = useScrollLock(scrollRef, pinnedRef, setAtBottomState);
+
+  // 程序化跳转（轮次导航圆点、成对事件回跳）= 用户要去早先的轮次，与上滚同义：先停跟随，
+  // 经 StopFollowingProvider 交给时间线里的两处 scrollIntoView。回底按钮直接置为「离开底部」——
+  // scrollIntoView 还没发生，按当前位置重算仍是「在底部」；随后的 scroll 事件会按真实落点更正。
+  const onProgrammaticScroll = useCallback((): void => {
+    if (stopFollowing()) setAtBottomState(false);
+  }, [stopFollowing]);
+
   const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
   const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
+  const sessionId = useConnectionStatus().sessionId;
 
   const conversationItems = useMemo(
     () => buildConversationItems({ [SLICE.conversation]: conversation }),
@@ -118,33 +141,47 @@ export function ChatArea({ busy }: ChatAreaProps) {
     });
   }, []);
 
+  // 把内部滚动容器交给 TurnNav（跳转落点要在同一个容器里滚）。
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    setScrollEl(el);
-    const onScroll = (): void => {
-      const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-      pinnedRef.current = bottom;
-      setAtBottomState(bottom);
-    };
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    if (el) setScrollEl(el);
   }, []);
 
-  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底。
+  // 会话身份变化（切换会话、懒新会话的 server 会话在首条消息时建立）：跟随回到默认。ChatArea 不随
+  // 切换重挂载（切换走 IPC + store.rehydrate），上一场里往上翻锁住的 pinnedRef 会残留——不复位的话
+  // 新会话不自动滚底、回底按钮一直亮着。身份信号是 connection.sessionId：server ready 时报出，先于
+  // 新内容到达，此时列表还是旧内容——复位只动意图，回底按钮按旧内容的几何重算（读者还翻在旧内容上，
+  // 按钮该留）；新内容到达时下面的吸底 effect 按默认的跟随压到底，按钮随压底收起。
+  // 声明在吸底 effect 之前：同一提交里两者都触发时先复位再吸底，压底当次提交就生效，不会先按旧几何
+  // 判成「不在底部」把按钮留住、再等下一批内容才压底。
+  // 切换中 / 还没连上（sessionId 为空）不是身份，不复位。
+  useEffect(() => {
+    if (sessionId === undefined) return;
+    pinnedRef.current = true;
+    refreshAtBottom();
+  }, [sessionId, refreshAtBottom]);
+
+  // 吸底跟随（pinned 态）：新内容 commit 后把滚动容器直接压到底；用户往上翻了（锁着）就不碰列表，
+  // 只重算回底按钮的显隐。
   // 不用 scrollIntoView——commit 时刻浏览器尚未完成新行布局（markdown/
   // 代码块高度延迟确定），读到的是旧 scrollHeight，滚完后内容继续长高
   // 就停在半途。requestAnimationFrame 再压一次兜住异步布局。
   useEffect(() => {
-    if (!pinnedRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    // 锁着的时候内容照样长：读者脚下离底的距离变了却不会有 scroll 事件，回底按钮的显隐线在这里重算。
+    // 跟随时压完底也重算：压底落在距底 0，按钮随即收起，不等浏览器报 scroll——新会话的底恰好落在
+    // 读者原来的位置时根本没有 scroll 事件可等。
+    const settle = (): void => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+      refreshAtBottom();
+    };
+    settle();
     const raf = requestAnimationFrame((): void => {
-      if (pinnedRef.current && el.isConnected) el.scrollTop = el.scrollHeight;
+      if (el.isConnected) settle();
     });
     return () => cancelAnimationFrame(raf);
-  }, [conversationItems, streamingItems, unreadSignalItems, busy]);
+  }, [conversationItems, streamingItems, unreadSignalItems, busy, refreshAtBottom]);
 
   // 注册回底动作（useAtBottom 的 scrollToBottom 消费端）：直接把滚动
   // 容器压到底（scrollTop = scrollHeight），不依赖 bottomRef 锚点的
@@ -179,76 +216,79 @@ export function ChatArea({ busy }: ChatAreaProps) {
     !busy;
 
   return (
-    <div className="relative min-h-0 flex-1 ">
-      <div ref={scrollRef} className="h-full overflow-y-auto py-6">
-        {isEmpty ? (
-          <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
-            {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
-            <div className="flex flex-col items-center text-center">
-              {/* SVG 四周自带留白（墨迹约占盒子的 54%），盒子要比看起来需要的大一档。 */}
-              <WayangMark size={112} animated />
-              <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">Welcome play with Wayang</h2>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                <span className="block">你提出想法，我永远在线，任务同时进行</span>
-                <span className="block">与 Wayang 一起感受实时响应、思维不停的魅力 ~</span>
-              </p>
-            </div>
-          </div>
-        ) : (
-          // 底部留白（pb-36）：Composer 以悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡。
-          // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
-          <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-36 pl-(--chat-inset-left) pr-(--chat-inset-right)">
-            {blocks.map((block, index) => (
-              <TimelineBlock
-                key={blockKey(block)}
-                block={block}
-                open={block.kind === 'group' && openGroups.has(block.id)}
-                onOpenChange={setGroupOpen}
-                pairs={pairs}
-                followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
-                pinnedAssistantId={lastAssistantId}
-              />
-            ))}
-            {streamingItems.map((item, i, arr) =>
-              item.role === 'assistant' ? (
-                <AssistantRow
-                  key={`s-${item.id}`}
-                  item={item}
-                  streaming
-                  showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
-                  pinnedActions={item.id === lastAssistantId}
-                  pairs={pairs}
-                />
-              ) : null,
-            )}
-            {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
-                只跳动圆点，不带文案。 */}
-            {showBusy && (
-              <div data-testid="busy-indicator">
-                <LoadingDots />
+    <StopFollowingProvider value={onProgrammaticScroll}>
+      <div className="relative min-h-0 flex-1 ">
+        <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
+          {isEmpty ? (
+            <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
+              {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
+              <div className="flex flex-col items-center text-center">
+                {/* SVG 四周自带留白（墨迹约占盒子的 54%），盒子要比看起来需要的大一档。 */}
+                <WayangMark size={112} animated />
+                <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">Welcome play with Wayang</h2>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  <span className="block">你提出想法，我永远在线，任务同时进行</span>
+                  <span className="block">与 Wayang 一起感受实时响应、思维不停的魅力 ~</span>
+                </p>
               </div>
-            )}
-            {/* 待处理段：controller 还没消费的 signal——worker 的，也有它在忙时用户发出的
-                消息（Enter 照常可发）。分界线之下整体置灰，消费后移到线上恢复（同 TUI）。 */}
-            {unreadSignalItems.length > 0 && (
-              <>
-                <PendingDivider count={unreadSignalItems.length} />
-                {unreadSignalItems.map((item) => (
-                  <div key={item.id} data-testid="pending-item" className="opacity-60">
-                    {renderRow(item, false, { pairs })}
-                  </div>
-                ))}
-              </>
-            )}
-            <div ref={bottomRef} />
-          </div>
-        )}
+            </div>
+          ) : (
+            // 底部留白（--chat-bottom = 输入栏卡片实测高度 + 24px，chat-page.scss）：Composer 以
+            // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
+            // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
+            <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
+              {blocks.map((block, index) => (
+                <TimelineBlock
+                  key={blockKey(block)}
+                  block={block}
+                  open={block.kind === 'group' && openGroups.has(block.id)}
+                  onOpenChange={setGroupOpen}
+                  pairs={pairs}
+                  followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
+                  pinnedAssistantId={lastAssistantId}
+                />
+              ))}
+              {streamingItems.map((item, i, arr) =>
+                item.role === 'assistant' ? (
+                  <AssistantRow
+                    key={`s-${item.id}`}
+                    item={item}
+                    streaming
+                    showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
+                    pinnedActions={item.id === lastAssistantId}
+                    pairs={pairs}
+                  />
+                ) : null,
+              )}
+              {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
+                  只跳动圆点，不带文案。 */}
+              {showBusy && (
+                <div data-testid="busy-indicator">
+                  <LoadingDots />
+                </div>
+              )}
+              {/* 待处理段：controller 还没消费的 signal——worker 的，也有它在忙时用户发出的
+                  消息（Enter 照常可发）。分界线之下整体置灰，消费后移到线上恢复（同 TUI）。 */}
+              {unreadSignalItems.length > 0 && (
+                <>
+                  <PendingDivider count={unreadSignalItems.length} />
+                  {unreadSignalItems.map((item) => (
+                    <div key={item.id} data-testid="pending-item" className="opacity-60">
+                      {renderRow(item, false, { pairs })}
+                    </div>
+                  ))}
+                </>
+              )}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </div>
+
+        {/* 回底按钮已移入 Composer 悬浮卡（parts/composer.tsx）：CSS 相对
+            锚定（absolute bottom-full），浮层伸缩自动跟随，无需测量。 */}
+
+        <TurnNav items={turnDots} scrollContainer={scrollEl} />
       </div>
-
-      {/* 回底按钮已移入 Composer 悬浮卡（parts/composer.tsx）：CSS 相对
-          锚定（absolute bottom-full），浮层伸缩自动跟随，无需测量。 */}
-
-      <TurnNav items={turnDots} scrollContainer={scrollEl} />
-    </div>
+    </StopFollowingProvider>
   );
 }

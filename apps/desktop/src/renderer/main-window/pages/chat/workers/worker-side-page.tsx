@@ -143,13 +143,17 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
           {active && (
             <>
               {task ? (
-                <TaskDetailCard key={active.workerId} task={task} now={now} />
+                <TaskDetailCard key={active.workerId} task={task} now={now} testId="task-detail" />
               ) : (
                 <p className="wayang-worker-side__notice" data-testid="worker-task-missing">
                   找不到这个 worker 对应的任务
                 </p>
               )}
-              <WorkerConversation state={conversation} active={running} />
+              {/* 会话区的最小可见高度：详情卡展开后限高、可收缩，这里兜住底部，详情再长列表也不会被挤没。 */}
+              <div className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
+                {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。 */}
+                <WorkerConversation workerId={active.workerId} state={conversation} active={running} />
+              </div>
               {running ? (
                 <div className="wayang-worker-side__status" data-testid="worker-status">
                   <span className="wayang-worker-side__status-dot" />

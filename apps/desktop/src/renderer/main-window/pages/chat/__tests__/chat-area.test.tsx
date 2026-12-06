@@ -6,7 +6,13 @@ import type { ControllerSignal, ConversationEntry, UserEntry } from '@wayang-ai/
 import { EEntryType, ESignalSubtype, type AssistantEntry, type SignalEntry, type SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
-import { ChatArea } from '@/renderer/main-window/pages/chat/chat-area';
+import { ChatArea, useAtBottom } from '@/renderer/main-window/pages/chat/chat-area';
+
+/** 回底按钮的消费者（应用里是 ChatPage 经 useAtBottom 接线）：非底部才渲染。 */
+function BottomButton() {
+  const { atBottom, scrollToBottom } = useAtBottom();
+  return atBottom ? null : <button data-testid="to-bottom" onClick={scrollToBottom} />;
+}
 
 /**
  * TurnNav 的跳转落点由锚点自己声明：提问行（data-turn-uuid）带 scroll-margin-top，
@@ -410,5 +416,430 @@ describe('ChatArea tail activity dots', () => {
   it('never when the controller is not busy', () => {
     renderBusy(false);
     expect(dots()).toBeNull();
+  });
+});
+
+/**
+ * 吸底跟随 vs 往上翻的手势：滚轮上滚、拖滚动条、PageUp 这类「往上翻」的意图一出现就停掉
+ * 跟随，新内容来了不再把列表拽回底部；滚回距底 ≤ 64px 才恢复。scroll 事件只管解锁——
+ * 程序化压底也会触发 scroll，不能靠它判锁定。
+ * happy-dom 没有布局：滚动几何（scrollHeight / clientHeight / 带钳位的 scrollTop）在这里手工立起来。
+ */
+describe('ChatArea scroll lock', () => {
+  let root: Root;
+  let container: HTMLElement;
+  let scroller: HTMLElement;
+  const geometry = { scrollHeight: 1000, clientHeight: 400 };
+  let top = 0;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    geometry.scrollHeight = 1000;
+    geometry.clientHeight = 400;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    act(() => {
+      root.render(
+        <>
+          <ChatArea busy={false} />
+          <BottomButton />
+        </>
+      );
+    });
+    scroller = byTestId('chat-scroller', container);
+    top = 0;
+    const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => geometry.scrollHeight });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, bottom()));
+      },
+    });
+    // The mount pin ran before the geometry existed: feed the list again so the pin lands on the stubbed box.
+    act(() => {
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    });
+    // atBottom 是模块级状态（useAtBottom 的外部订阅），跨用例留着上一个用例的结尾：报一次 scroll
+    // 把每个用例的起点统一成「在底部、跟随中」。
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+    vi.unstubAllGlobals();
+  });
+
+  const bottom = (): number => geometry.scrollHeight - geometry.clientHeight;
+  /** The list moved (by the user or by the pin) and the browser reports it. */
+  const scrollTo = (value: number): void => {
+    act(() => {
+      scroller.scrollTop = value;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  const intent = (event: Event): void => {
+    act(() => {
+      scroller.dispatchEvent(event);
+    });
+  };
+  const wheelUp = (): void => intent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+  /**
+   * 触控板上滚一小步：wheel 事件 → 浏览器当场把列表挪动并排队 scroll 事件。整步在同一帧里完成，
+   * 手势与 scroll 事件之间没有渲染周期——流式片段只会紧跟在它后面到达。
+   */
+  const trackpadStepUp = (px: number): void => {
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -px, bubbles: true }));
+      scroller.scrollTop = scroller.scrollTop - px;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  /**
+   * 行内可滚动块（展开的详情行、代码块、思考框正文）的几何。Tailwind 类在 happy-dom 里不是样式表，
+   * overflow-y 和尺寸都手工立起来；组件读的是全局 getComputedStyle，stub 它而不是 window 上的那个。
+   */
+  const stubScrollable = (el: HTMLElement, scrollTop: number): void => {
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 300 });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 100 });
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => scrollTop, set: () => undefined });
+    const originalComputed = globalThis.getComputedStyle;
+    vi.stubGlobal('getComputedStyle', (node: Element) => (node === el ? { overflowY: 'auto' } : originalComputed(node)));
+  };
+  /** 流式中的思考行：思考框正文（thinking-content）是时间线里真实存在的行内可滚动块。 */
+  const thinkingLive = (): HTMLElement => {
+    act(() => {
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'dynamicState.streamingEntries',
+        data: [{ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant', reasoning: '先看源库大小' } } as AssistantEntry],
+      });
+    });
+    return byTestId('thinking-content', container);
+  };
+  /** More output arrives while the controller streams: the list grows and ChatArea re-renders. */
+  const grow = (n: number): void => {
+    const entry = {
+      type: EEntryType.Assistant,
+      uuid: `live-${n}`,
+      parentUuid: null,
+      sessionId: 's-1',
+      timestamp: '2026-01-01T00:00:02.000Z',
+      message: { role: 'assistant', content: `streamed ${n}` },
+    } as AssistantEntry;
+    act(() => {
+      geometry.scrollHeight += 300;
+      wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [entry] });
+    });
+  };
+
+  it('follows while pinned — new output keeps the list at the bottom, and the pin itself never counts as a gesture', () => {
+    expect(scroller.scrollTop).toBe(bottom());
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a wheel-up stops the following: streamed output no longer drags the list down; scrolling back within 64px resumes it', () => {
+    wheelUp();
+    scrollTo(200);
+    expect(scroller.scrollTop).toBe(200);
+    grow(1);
+    // Still where the user left it — not pinned to the (now larger) bottom.
+    expect(scroller.scrollTop).toBe(200);
+
+    // Back near the bottom (≤ 64px away): following resumes, and the next output pins again.
+    scrollTo(bottom() - 40);
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('PageUp and a drag on the scrollbar lock too; a click on the content does not', () => {
+    // A 6px scrollbar at the right edge of a 500px-wide box.
+    Object.defineProperty(scroller, 'offsetWidth', { configurable: true, get: () => 406 });
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => 400 });
+    scroller.getBoundingClientRect = () => ({ right: 500 }) as DOMRect;
+
+    intent(new PointerEvent('pointerdown', { clientX: 300, bubbles: true }));
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    intent(new PointerEvent('pointerdown', { clientX: 498, bubbles: true }));
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+
+    scrollTo(bottom());
+    intent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    scrollTo(100);
+    grow(3);
+    expect(scroller.scrollTop).toBe(100);
+  });
+
+  it('a wheel-up on a list shorter than the viewport locks nothing — there is nowhere to scroll up to', () => {
+    geometry.scrollHeight = 300;
+    wheelUp();
+    // Output makes the list outgrow the viewport: following was never switched off.
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 触控板的小步上滚：每一步都还在 64px 的「在底部」带里。手势置锁之后浏览器报出来的 scroll 事件
+   * 若只按「距底 ≤ 64px」解锁，第一下就把锁解开，紧跟的流式片段立刻压回底部——每一步都如此，
+   * 用户就被按在底部上滚不走。scroll 解锁必须同时看方向：往下走并落回带内才算回底。
+   */
+  it('a small trackpad step up holds the lock: the streamed chunk right behind it does not drag the list back down', () => {
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+    trackpadStepUp(12);
+    trackpadStepUp(12);
+    expect(scroller.scrollTop).toBe(bottom() - 24);
+    grow(2);
+    // Still where the user left it — 24px up from the old bottom, not pinned to the new one.
+    expect(scroller.scrollTop).toBe(bottom() - 324);
+  });
+
+  it('a step up and back down inside the 64px band is a return to the bottom: following resumes', () => {
+    grow(1);
+    trackpadStepUp(12);
+    scrollTo(bottom());
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 行内可滚动块（思考框正文、展开的详情行、代码块）上的滚轮会冒泡到列表容器。那块自己还能往上滚时
+   * 这一下归它——容器根本没动，锁了也不会有 scroll 事件来解：人明明在底部，跟随却停了、回底按钮也不出现。
+   */
+  it('a wheel-up over a sub-block that can still scroll up is not a gesture on the list: following goes on', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 100);
+    act(() => {
+      nested.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    });
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+  });
+
+  it('PageUp with the focus inside a scrollable sub-block scrolls that block, not the list', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 100);
+    act(() => {
+      nested.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a wheel-up over a sub-block already at its top edge chains to the list and locks like a direct wheel-up', () => {
+    const nested = thinkingLive();
+    stubScrollable(nested, 0);
+    act(() => {
+      nested.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    });
+    scrollTo(200);
+    grow(1);
+    expect(scroller.scrollTop).toBe(200);
+  });
+
+  /**
+   * 程序化跳转（轮次导航圆点、成对事件回跳）不是输入事件，锁认不出它：跳转之前要先停掉跟随
+   * （use-stop-following 经 ChatArea 下发），不然跳到早先轮次之后紧跟的流式片段把列表拽回底部；
+   * 回底按钮随意图亮出。happy-dom 没有布局：scrollIntoView 是 stub，跳转的位移由测试代浏览器报出来。
+   */
+  it('a turn-nav jump while streaming stops the following: the chunk right behind it does not drag the list back, and the back-to-bottom button shows', () => {
+    // The rail is virtualised against its own clientHeight: happy-dom lays nothing out, so give every
+    // element a 400px one for the duration of this case (the scroller's own box is an instance stub,
+    // which takes precedence, and nothing else here reads the height).
+    const heightProto = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight') ? HTMLElement.prototype : Element.prototype;
+    const box = vi.spyOn(heightProto, 'clientHeight', 'get').mockReturnValue(400);
+    try {
+      act(() => {
+        wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1), userEntry(2)] });
+      });
+      grow(1);
+      expect(scroller.scrollTop).toBe(bottom());
+      expect(queryByTestId('to-bottom', container)).toBeNull();
+
+      const dot = container.querySelector<HTMLElement>('[data-nav-index="0"]');
+      expect(dot).not.toBeNull();
+      act(() => {
+        dot!.click();
+      });
+      // The intent alone shows the button — before the browser has moved anything.
+      expect(byTestId('to-bottom', container)).toBeDefined();
+      // The browser performs the jump; the streamed chunk behind it leaves the list where the jump landed.
+      scrollTo(200);
+      grow(2);
+      expect(scroller.scrollTop).toBe(200);
+      expect(byTestId('to-bottom', container)).toBeDefined();
+    } finally {
+      box.mockRestore();
+    }
+  });
+
+  /**
+   * 翻页键的监听挂 window，不挂在容器上：容器自己不可聚焦，焦点在 body（没聚焦任何东西）时
+   * PageUp 照样滚它，锁得跟上。焦点在输入控件里是编辑操作、焦点在容器外的别的区域时滚的是那边——不锁。
+   * 「没锁」这样验：先做一次非手势的小位移（不置锁、仍在 64px 带内），再来新内容——还跟着就是没锁。
+   */
+  it('PageUp with no focused element (the key lands on body) locks too; from an input or another region it does not', () => {
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    scrollTo(100);
+    grow(1);
+    expect(scroller.scrollTop).toBe(100);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // Back at the bottom: following resumes.
+    scrollTo(bottom());
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    // An input inside the list: PageUp is an editing key there (the list is not what scrolls).
+    const input = document.createElement('input');
+    scroller.appendChild(input);
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    scrollTo(bottom() - 10);
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+
+    // Focus on an element outside the list (side panel, header): the key scrolls that region.
+    const outside = document.createElement('div');
+    document.body.appendChild(outside);
+    try {
+      act(() => {
+        outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      });
+      scrollTo(bottom() - 10);
+      grow(4);
+      expect(scroller.scrollTop).toBe(bottom());
+    } finally {
+      outside.remove();
+    }
+  });
+
+  it('the back-to-bottom button releases the lock and the list follows again', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+    const button = byTestId('to-bottom', container);
+    scroller.scrollTo = vi.fn();
+    act(() => {
+      button.click();
+    });
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('locked while the list keeps growing: the back-to-bottom button shows once the reader is more than 64px up', () => {
+    grow(1);
+    trackpadStepUp(12);
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+    // 300px of output land under a stationary reader: no scroll event reports the new distance.
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom() - 312);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+  });
+
+  it('the input card swapping (AskPanel ↔ Composer) only changes the box: nothing locks, the next output still follows', () => {
+    grow(1);
+    // AskPanel is taller: the list box shrinks and the bottom padding grows with it. No input, no scroll event.
+    geometry.clientHeight = 300;
+    geometry.scrollHeight += 100;
+    grow(2);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  /**
+   * 会话身份变化（切换会话、懒新会话的 server 会话在首条消息时建立）：跟随回到默认。ChatArea 不随切换
+   * 重挂载（切换走 IPC + store.rehydrate），上一场里往上翻锁住的 pinnedRef 会残留——不复位的话新会话
+   * 不自动滚底。身份信号是 connection.sessionId：server ready 时报出，先于新内容到达；此时列表还是
+   * 旧内容，复位只动意图、不动列表（按钮照旧内容的几何留着），新内容到达时吸底 effect 按默认的跟随压到底，
+   * 按钮随压底收起。
+   */
+  it('switching sessions while locked restores following: the new session pins to the bottom and the back-to-bottom button goes away', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // The switch in flight (no session id yet) is not an identity: nothing moves.
+    act(() => {
+      wayangStore.applyStatus({ phase: 'connecting', detail: 'switching session (resume:s-2)' });
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // server ready 报出新会话；rehydrate 还没回来，列表仍是旧内容、停在读者翻上去的位置。
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-2' });
+    });
+    expect(scroller.scrollTop).toBe(200);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // 新会话的内容到了（新会话的几何）：跟随已复位，压到底，按钮随即收起。
+    act(() => {
+      geometry.scrollHeight = 1200;
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'conversation',
+        data: [{ ...userEntry(1), sessionId: 's-2' }, { ...userEntry(2), sessionId: 's-2' }],
+      });
+    });
+    expect(scroller.scrollTop).toBe(bottom());
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+
+    // And the new session's output keeps being followed.
+    grow(3);
+    expect(scroller.scrollTop).toBe(bottom());
+  });
+
+  it('a lazy new session follows again: the cleared view is at the bottom, and the server session created by the first message resets the lock', () => {
+    grow(1);
+    wheelUp();
+    scrollTo(200);
+    grow(2);
+    expect(byTestId('to-bottom', container)).toBeDefined();
+
+    // 「新会话」只清本地视图：空态比视口短，按当前内容重算即在底部，按钮先收起（锁还在，但没内容可跟）。
+    act(() => {
+      geometry.scrollHeight = 400;
+      wayangStore.resetSlices();
+    });
+    expect(queryByTestId('to-bottom', container)).toBeNull();
+
+    // 首条消息才建立 server 会话（新 sessionId），内容随后到达：跟随是默认的，压到底并继续跟随。
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-9' });
+    });
+    act(() => {
+      geometry.scrollHeight = 1200;
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [{ ...userEntry(1), sessionId: 's-9' }] });
+    });
+    expect(scroller.scrollTop).toBe(bottom());
+    grow(1);
+    expect(scroller.scrollTop).toBe(bottom());
   });
 });

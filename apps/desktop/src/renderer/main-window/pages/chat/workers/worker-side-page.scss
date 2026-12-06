@@ -120,10 +120,22 @@
   opacity: 1;
 }
 
+/*
+ * 任务详情区：展开卡自身限高滚动（task-detail-card），这里让它可收缩——flex-shrink: 1 +
+ * min-height: 0，展开态再封顶 60%。不收缩的话一张超长的详情卡（第三方 worker 的结果可到
+ * 20000 字符）会把下面的会话区压没；会话区有 min-h-[160px] 兜底，详情再长它也留得住。
+ * 收缩到比内容矮时区域自己滚动，内容不会溢到会话区上。
+ */
 .wayang-worker-side__detail {
-  flex-shrink: 0;
+  min-height: 0;
+  flex-shrink: 1;
   border-bottom: 1px solid var(--border);
   padding: 4px 12px;
+}
+
+.wayang-worker-side__detail[data-state='open'] {
+  max-height: 60%;
+  overflow-y: auto;
 }
 
 .wayang-worker-side__notice {

@@ -18,6 +18,7 @@ import type { StateEvent } from '../../infra/state/base-state';
 import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
 import { resolveMaxTurns } from './max-turns';
 import { checkControllerMessagesTool } from '../tools/check-messages';
+import { ProgressFallbackTracker } from './progress-fallback';
 
 import { buildWorkerSystemPrompt } from './prompts/index';
 import { SystemContext } from '../../infra/system-context';
@@ -85,6 +86,15 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   private currentTaskDescription?: string;
   /** uuid of the current run's task-description entry (excluded from summaries). */
   private currentTaskEntryUuid?: string;
+  /**
+   * Idle progress fallback of the run in flight (progress-fallback.ts): every
+   * finished step's text is its candidate; 3 minutes without an explicit
+   * update_progress (or a fallback) reports the latest one once. Null outside
+   * a run or when the engine passed no onProgress sink.
+   */
+  private _progressFallback: ProgressFallbackTracker<number> | null = null;
+  /** Reply counter — the position of each sealed step text in the run's stream. */
+  private _replySeq = 0;
 
   constructor(
     model: ResolvedModel,
@@ -239,6 +249,20 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     // undefined so no never-matching step condition is armed at all.
     const maxTurns = resolveMaxTurns(this.ctx.config.worker?.maxTurns, this.logger, 'worker.maxTurns');
 
+    // Idle progress net for this run (shared semantics, progress-fallback.ts):
+    // no per-step forwarding any more — the latest step text is reported only
+    // when nothing was reported for PROGRESS_FALLBACK_MS.
+    this._replySeq = 0;
+    const progressFallback: ProgressFallbackTracker<number> | null = onProgress
+      ? new ProgressFallbackTracker<number>({
+          canFire: () => this._progressFallback === progressFallback && this.progressGuardsOpen(),
+          emit: (message) => onProgress(message),
+          isAfter: (a, b) => a > b,
+        })
+      : null;
+    this._progressFallback = progressFallback;
+    progressFallback?.start();
+
     // streamLoop handles abort internally — collectLoop returns cleanly
     const result = await this.collectLoop({
       system: this.contextManager.getSystemPrompt(),
@@ -279,10 +303,16 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
           textLength: event.text?.length ?? 0,
         }, 'Worker step finished');
 
-        if (event.text && onProgress) {
-          onProgress(event.text.slice(0, 200));
+        // Candidate for the idle fallback — never forwarded per step. Whitespace-
+        // only text is not progress.
+        if (event.text && event.text.trim()) {
+          this._progressFallback?.noteReplySealed(event.text, ++this._replySeq);
         }
       },
+    }).finally(() => {
+      // Run over (done/fail, abort, error): nothing may be reported after it.
+      progressFallback?.stop();
+      if (this._progressFallback === progressFallback) this._progressFallback = null;
     });
 
     // done/fail callback already set the result
@@ -316,6 +346,25 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
         ? `Reached step limit ${maxTurns} without done/fail (finishReason=${finish})`
         : `Worker loop ended without done/fail (steps=${stepCount}, finishReason=${finish})`,
     };
+  }
+
+  /**
+   * An explicit `update_progress` from the tool set (message already validated
+   * by the tool). Goes through the run's tracker — the same sink as the
+   * fallback — so the call restarts the 3-minute idle window and the step
+   * text produced before it is never replayed. Returns false when no run is in
+   * flight (the engine then emits the signal itself).
+   */
+  reportProgress(message: string): boolean {
+    const tracker = this._progressFallback;
+    if (!tracker || !this.progressGuardsOpen()) return false;
+    tracker.report(message);
+    return true;
+  }
+
+  /** Progress (fallback or explicit) is allowed only while the run is alive and undecided. */
+  private progressGuardsOpen(): boolean {
+    return this._terminalResult === null && !this.abortController.signal.aborted;
   }
 
   /**
