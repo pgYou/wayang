@@ -40,13 +40,19 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 - CHANGELOG 版本段落内的条目按「问题修复 / 体验优化 / 功能迭代」三类分小节组织，顺序固定为问题修复 → 体验优化 → 功能迭代，桌面与 CLI 同规则：修复错误行为的归「问题修复」，不改行为的显示 / 交互 / 手感改进归「体验优化」，新增能力归「功能迭代」；边界模糊的条目按主语义归类。
 - 段落内若还有产品 / 模块级小节（如桌面端的「桌面端」），三类小节置于其下；小节层级不影响发版取段——`scripts/changelog-section.mjs` 只认 `## vX.Y.Z` 版本级标题。
+- 版本规划定稿后，为每个纳入版本的 issue 立即建立 feat 分支与 PR，不等开发完成：
+  - feat 分支从对应产品的 release 线切出，PR 的 base 指向该 release 线；尚未开工的用 Draft PR 占位，开工后转正式 PR。
+  - PR 正文必须用 `Fixes #N` 关联对应 issue（多个 issue 逐行写），标题体现 issue 主题。
+  - GitHub 只在 PR 合入默认分支（main）时才自动关闭关联 issue，合入 release 线只建立关联、不关闭；因此版本收口 PR（`release/x.y.z` → `main`）正文必须汇总本版全部 `Fixes #N`，合入 main 时统一自动关闭本版 issue。
+  - 不得出现「修复已合入但无 PR 关联 issue」的状态；补历史关联时用 `gh issue comment` 或编辑对应 PR 正文回填 `Fixes` 引用。
+- 维护者直接下达、无需单独跟踪讨论的需求，可以不建 GitHub issue，直接进入版本规划：记入 CHANGELOG 规划段（条目不带 (#N) 引用），按「调研 → 方案 → 讨论 → 实施」推进；对应 PR 不写 `Fixes` 引用，正文注明对应 CHANGELOG 条目即可。已建 issue 的工作项仍按上一条约定关联。
 
 ### 需求开发与合流
 
 - feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
 - 跨产品变更（一个需求同时改桌面与 CLI / 核心）先落 main（`feat/xxx` → main 开 PR），合入后另一条线 `git rebase main` 同步；不要在一条产品线里夹带另一个产品的改动。
 - 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入对应产品的 release 线并推送，例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`。
-- 合入 release 线不需要开 PR（feat → release 走本地合并）；PR 只用于需要评审的场景、跨产品变更（feat → main），以及 release 线最终合回 main（release → main）。
+- 合入 release 线走本地合并，不另开 PR（feat → release 的 PR 在版本规划时已建好，用于关联 issue 与跟踪进度，见「版本规划」）；需要评审的场景、跨产品变更（feat → main）以及 release 线最终合回 main（release → main）才走 PR 合并。
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
 - release 收口：按「版本准备」对一次 diff，只给有变更的组保留 bump（最终没变更的组撤回）；版本号与对应 CHANGELOG 段落按实际交付校准、门槛全绿后，开 PR（`release/cli/x.y.z` → `main` 或 `release/desktop/x.y.z` → `main`）。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
@@ -91,7 +97,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 - 主仓常驻当前活跃产品的 release 线（`release/cli/x.y.z` 或 `release/desktop/x.y.z`），不用于直接开发需求；它承担合流与发布收口的角色（正式发布在 main 上打 tag）。两条线同时活跃时，另一条线用独立 worktree 检出，例如 `git worktree add ../wayang-release-desktop release/desktop/x.y.z`。
 - 需求一律在独立 worktree 的功能分支上开发，worktree 从对应产品的 release 线拉出，例如 `git worktree add -b feat/xxx ../wayang-xxx release/desktop/x.y.z`；并行需求各占一个 worktree。
 - 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂 `feat/xxx` 或 `docs/xxx`。
-- 需求完成后回到检出该 release 线的工作区合流：`git merge --no-ff feat/xxx && git push`，不需要 PR。
+- 需求完成后回到检出该 release 线的工作区合流：`git merge --no-ff feat/xxx && git push`；PR 在版本规划时已建好并关联 issue，不需要为合流额外开 PR。
 - 合流后清理：`git worktree remove ../wayang-xxx` 并删除已合入的功能分支，保持 `git worktree list` 只有主仓与在进行中的需求。
 
 ### 临时文件与中间产物
@@ -105,7 +111,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 ### 问题跟踪与 PR 关联
 
 - 开发过程中发现的问题（bug、体验缺陷、设计疑问、待验证的假设）先提交 issue 记录，写清现象、影响、期望行为与验收标准；不要用对话记录或 TODO 注释代替 issue。
-- 修复或实现时，PR 正文必须引用对应 issue：修复类用 `Fixes #N`（合并后自动关闭），关联类用 `Refs #N`；并在 PR 描述里说明改动范围与验收结果。
+- 修复或实现时，PR 正文必须引用对应 issue：修复类用 `Fixes #N`（合入默认分支 main 后自动关闭），关联类用 `Refs #N`；并在 PR 描述里说明改动范围与验收结果。
 - 一个 PR 可以关联多个 issue，但主 issue 只写一个（放在开头的 Fixes/Refs）。
 - 问题解决后回填 issue：结论、关联 PR 链接；确认无需再跟进时再关闭。
 - 需求范围与版本的关系：issue 纳入某个版本时，同步写进该版本 CHANGELOG 段落的规划里（见「版本规划」）。
