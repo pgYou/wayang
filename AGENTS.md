@@ -45,6 +45,7 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
   - PR 正文必须用 `Fixes #N` 关联对应 issue（多个 issue 逐行写），标题体现 issue 主题。
   - GitHub 只在 PR 合入默认分支（main）时才自动关闭关联 issue，合入 release 线只建立关联、不关闭；因此版本收口 PR（`release/x.y.z` → `main`）正文必须汇总本版全部 `Fixes #N`，合入 main 时统一自动关闭本版 issue。
   - 不得出现「修复已合入但无 PR 关联 issue」的状态；补历史关联时用 `gh issue comment` 或编辑对应 PR 正文回填 `Fixes` 引用。
+- 维护者直接下达、无需单独跟踪讨论的需求，可以不建 GitHub issue，直接进入版本规划：记入 CHANGELOG 规划段（条目不带 (#N) 引用），按「调研 → 方案 → 讨论 → 实施」推进；对应 PR 不写 `Fixes` 引用，正文注明对应 CHANGELOG 条目即可。已建 issue 的工作项仍按上一条约定关联。
 
 ### 需求开发与合流
 
