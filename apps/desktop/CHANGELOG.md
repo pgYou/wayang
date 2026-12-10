@@ -15,6 +15,8 @@
 - **文本与 skip_reply 混合输出**：修复文本与 skip_reply 混合输出导致消息闪没、重复作答的问题 (#96)
 - **会话恢复冷启动压缩阻塞 NOTIFY.READY**：修复会话恢复时冷启动压缩阻塞 NOTIFY.READY、客户端超时强杀的问题 (#101)
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
+- **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
+- **add_task 漏传 title**：title 漏传失败率 31%，修复为 repairToolCall 兜底自动补全并瘦身校验报错 (#133)
 
 #### 体验优化
 
@@ -26,6 +28,7 @@
 - **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
 - **桌面 composer 支持指令与 skill 引用**：桌面 composer 支持指令与 skill 引用 (#128)
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
+- **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
 
 ## v1.0.1 (2026-12-05)
 
