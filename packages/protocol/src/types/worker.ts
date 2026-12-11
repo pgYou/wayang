@@ -6,6 +6,20 @@ export interface WorkerResult {
   status: 'completed' | 'failed';
   summary?: string;
   error?: string;
+  /**
+   * How the completion was produced (issue #131): 'done' = the model called
+   * the done tool; 'natural' = the run ended without done/fail but the final
+   * step passed the natural-finish classification (worker-agent.ts C1-C5).
+   * Absent on failures and on explicit done results — pure metadata, never
+   * part of the delivered text.
+   */
+  completionSource?: 'done' | 'natural';
+  /** finishReason of the run's last step, when completionSource is set. */
+  finishReason?: string;
+  /** Length (JS .length) of the final-step text, natural finishes only. */
+  finalTextChars?: number;
+  /** Steps completed in the run, natural finishes only. */
+  steps?: number;
 }
 
 /** Runtime info for an active worker, stored in ControllerState. */
