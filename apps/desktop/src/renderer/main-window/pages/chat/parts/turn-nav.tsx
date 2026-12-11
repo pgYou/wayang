@@ -10,7 +10,9 @@ import './turn-nav.scss';
  * TurnNav：聊天时间线左侧的轮次导航 rail
  *
  * - 每条 user 提问 = 一根横条，全部轮次按序均匀纵向堆叠（不按消息
- *   高度映射）；rail 垂直居中、自身可纵向滚动（轮次多时不出界）；
+ *   高度映射）；rail 垂直居中、上下各留 48px（轮次多时封顶于这个高度、
+ *   自己滚动，不出界），滚动条不画；层级在输入卡片之上，下段与卡片
+ *   同高时不被盖住；
  * - 固定行高虚拟滚动（@tanstack/react-virtual，行高 10px、overscan 6）：
  *   目录可达上千条，只挂载 rail 视口与 overscan 内的按钮——每根横条各带
  *   一个 HoverCard，全量挂载会让每次流式更新重渲染上千个 radix Root；
@@ -137,15 +139,20 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
       data-item-count={items.length}
       data-rendered-item-count={virtualRows.length}
       className={cn(
-        'pointer-events-none absolute inset-y-0 left-3 z-10 w-6 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none',
+        'pointer-events-none absolute inset-y-0 left-3 z-30 w-6 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none',
         className,
       )}
     >
+      {/* rail 占满聊天区的高度、上下各留 48px（避开 header 的渐隐带），在输入卡片那一层
+          照常延伸，不为卡片让位。nav 取 z-30：高于 composer 浮层（chat-page 的 z-20）、
+          低于 popover / dialog（z-50）——rail 下段与卡片同高时不被盖住。滚动条不画
+          （wayang-turn-nav-rail）。 */}
       <div
         ref={railRef}
+        data-testid="turn-nav-rail"
         onPointerLeave={() => setFocusIndex(undefined)}
         onScroll={() => setFocusIndex(undefined)}
-        className="pointer-events-auto absolute left-0 top-1/2 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
+        className="wayang-turn-nav-rail pointer-events-auto absolute left-0 top-1/2 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
       >
         <RailSpacer totalSize={railVirtualizer.getTotalSize()}>
           {virtualRows.map((virtualRow) => {
