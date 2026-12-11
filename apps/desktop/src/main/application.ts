@@ -21,6 +21,7 @@ import { ConfigStore, type ConfigEnvelope } from './config-store';
 import { resolveOnboardState } from '../shared/onboard';
 import { IPC_SUBSCRIBE } from '../shared/ipc-contract';
 import { getLatestSessionForWorkspace } from '@wayang-ai/core/infra/session-helpers';
+import { normalizeWorkspacePath } from '@wayang-ai/core/infra/workspace-registry';
 import { getPaths, getPlatformConfig, getStoragePaths, getWorkspacePolicy, type PathSource } from '../shared/platform-config';
 import { resolveShellPath } from './shell-env';
 
@@ -185,6 +186,9 @@ export class Application {
     });
     this.windows = windows;
 
+    // Workspace anchors for the renderer (see appInfo below): resolved from
+    // the same envelope-driven path source as resolveSessionOptions above.
+    const anchorPaths = getPaths(electronPathSourceWithPrefs(envelope));
     const session = new SessionService({
       getWindow: (): BrowserWindow | null => windows.window,
       options,
@@ -197,8 +201,19 @@ export class Application {
         close: () => windows.close(),
       },
       // What the settings page's「关于」group shows; the same version the
-      // "app ready" log line reports.
-      appInfo: { version: app.getVersion() },
+      // "app ready" log line reports. The workspace anchors ride along (issue
+      // #130 §3.1): the renderer has no file system, so the roots its scope
+      // fields resolve against come from here. defaultWorkerWorkspace goes
+      // through core's normalizeWorkspacePath — the same canonicalization
+      // add-task applies when stamping tasks (issue #129 compares against it).
+      appInfo: {
+        version: app.getVersion(),
+        workspace: {
+          controllerWorkspace: anchorPaths.controllerWorkspace,
+          defaultWorkerWorkspace: normalizeWorkspacePath(anchorPaths.defaultWorkerWorkspace),
+          home: anchorPaths.home,
+        },
+      },
     });
     this.session = session;
 

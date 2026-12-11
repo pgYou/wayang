@@ -165,7 +165,10 @@ beforeEach(() => {
   hoisted.readConfig.mockReset().mockResolvedValue({ config, desktop: { defaultWorkerWorkspace: '/Users/me/work' } });
   hoisted.saveConfig.mockReset().mockResolvedValue({ applied: [], restartRequired: [], booted: false });
   hoisted.restartServer.mockReset().mockResolvedValue({ sessionId: 'preview' });
-  hoisted.getAppInfo.mockReset().mockResolvedValue({ version: '1.0.0' });
+  hoisted.getAppInfo.mockReset().mockResolvedValue({
+    version: '1.0.0',
+    workspace: { controllerWorkspace: '/home/me', defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace', home: '/home/me' },
+  });
   toast.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();

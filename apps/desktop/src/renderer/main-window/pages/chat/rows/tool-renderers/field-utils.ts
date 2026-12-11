@@ -33,9 +33,9 @@ export function parseResult(raw: string | undefined): unknown {
   }
 }
 
-/** 从 PairedTool 建渲染上下文：参数与结果各解析一次，字段函数只读现成的值。 */
-export function buildToolRenderContext(tool: PairedTool): ToolRenderContext {
-  return { tool, args: parseArgs(tool.callArgs), result: parseResult(tool.resultText) };
+/** 从 PairedTool 建渲染上下文：参数与结果各解析一次，字段函数只读现成的值。workspaceRoot 来自 WorkspaceRootContext（issue 130）。 */
+export function buildToolRenderContext(tool: PairedTool, workspaceRoot?: string): ToolRenderContext {
+  return { tool, args: parseArgs(tool.callArgs), result: parseResult(tool.resultText), workspaceRoot };
 }
 
 /** 标量转展示文本：string 原样（去首尾空白）、number / boolean / bigint 转字符串，其余 undefined。 */
@@ -68,6 +68,50 @@ export function firstArg(...paths: string[]): FieldValue {
     }
     return undefined;
   };
+}
+
+/**
+ * 检索范围字段的取值（issue 130）：与 firstArg 同口径读第一个读得出的标量，然后按会话的
+ * 工作区根补全成绝对路径——与 core 的解析基准一致（相对入参按 deps.cwd 归一）：
+ * - 入参缺省：有根 → 根本身；没根 → 「(工作区根目录)」占位。
+ * - `~` 开头：有根 → 按根展开成绝对路径（桌面端 controller 根即 home）；没根 → 原样。
+ * - `/` 开头：原样。
+ * - 相对路径：有根 → 拼到根下再做纯字符串规范化；没根 → 原样 +「（相对路径）」标注。
+ * 「没有根」只出现在测试里，或锚点还没取回来的时候。
+ */
+export function scopePath(...keys: string[]): FieldValue {
+  return ({ args, workspaceRoot }) => {
+    let raw: string | undefined;
+    for (const key of keys) {
+      raw = scalarText(readPath(args, key));
+      if (raw !== undefined) break;
+    }
+    if (raw === undefined) return workspaceRoot ?? '(工作区根目录)';
+    if (workspaceRoot === undefined) {
+      return raw.startsWith('/') || raw.startsWith('~') ? raw : `${raw}（相对路径）`;
+    }
+    if (raw.startsWith('/')) return raw;
+    // `~` 与相对路径同走「按根拼接」：尾段去掉 `~`（或直接是相对值），拼接后统一规范化。
+    const relative = raw.startsWith('~') ? raw.slice(1) : raw;
+    return normalizeLexicalPath(`${workspaceRoot}/${relative}`);
+  };
+}
+
+/** 纯字符串的路径规范化：处理 `.`、`..`、重复斜杠，不访问文件系统（renderer 没有文件系统）。 */
+export function normalizeLexicalPath(path: string): string {
+  const absolute = path.startsWith('/');
+  const segments: string[] = [];
+  for (const segment of path.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (segments.length > 0 && segments[segments.length - 1] !== '..') segments.pop();
+      else if (!absolute) segments.push('..');
+      continue;
+    }
+    segments.push(segment);
+  }
+  const joined = segments.join('/');
+  return absolute ? `/${joined}` : joined;
 }
 
 /** 字符串数组参数 → 逗号分隔的一行（inspect_json 的 pointers、WebSearch 的 allowed_domains）；不是字符串数组时 undefined。 */

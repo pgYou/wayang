@@ -108,3 +108,25 @@ export function LinePre({
     </pre>
   );
 }
+
+/**
+ * 卡内路径：单行、最具体的一段始终可见。以最后一个 `/` 为界拆头尾两段（尾段带斜杠），
+ * 头段 `min-w-0 truncate` 放不下时自己出省略号；尾段不收缩，连尾段都放不下时由容器截断。
+ * 省略交给 CSS，不量宽度（侧边页最小 320px，按固定字符数折叠仍会折行）。
+ * 完整路径放在 `title` 上（原生 title 是现有做法）。
+ */
+export function LinePath({ value, className, testId }: { value: string; className?: string; testId?: string }) {
+  const slash = value.lastIndexOf('/');
+  const head = slash > 0 ? value.slice(0, slash) : '';
+  const tail = slash > 0 ? value.slice(slash) : value;
+  return (
+    <div
+      data-testid={testId}
+      title={value}
+      className={cn('m-0 flex min-w-0 items-baseline overflow-hidden font-mono text-xs leading-relaxed text-foreground', className)}
+    >
+      {head !== '' && <span className="min-w-0 truncate">{head}</span>}
+      <span className="shrink-0">{tail}</span>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import { argText, countResultLines, firstArg, formatDuration, oneLine, readResult, scalarText, stringListArg } from '../field-utils';
+import { argText, countResultLines, firstArg, formatDuration, oneLine, readResult, scopePath, stringListArg } from '../field-utils';
 import type { ToolRenderContext, ToolRenderer } from '../registry';
 import { changeSummary } from './edit-file';
 import { readRange } from './read-file';
@@ -73,7 +73,7 @@ export const claudeCodeToolRenderers: ToolRenderer[] = [
     summary: argText('pattern'),
     fields: [
       { key: 'pattern', label: '搜索词', kind: 'code', value: argText('pattern') },
-      { key: 'path', label: '搜索范围', kind: 'code', value: ({ args }) => scalarText(args.path) ?? '(工作区根目录)' },
+      { key: 'path', label: '搜索范围', kind: 'path', value: scopePath('path') },
       { key: 'glob', label: '文件类型', kind: 'code', value: argText('glob') },
       {
         key: 'mode',

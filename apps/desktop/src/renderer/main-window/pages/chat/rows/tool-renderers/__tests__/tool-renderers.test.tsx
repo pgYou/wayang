@@ -6,7 +6,7 @@ import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { AssistantRow } from '../../assistant-row';
 import type { PairedTool } from '../../paired-tool';
-import { getToolRenderer, listToolRenderers, ToolRendererItem } from '../index';
+import { getToolRenderer, listToolRenderers, ToolRendererItem, WorkspaceRootContext } from '../index';
 
 /**
  * 每个已注册工具一条渲染断言：行头是「语义图标 + 中文标签 + 摘要」（没有原始 JSON、没有原始工具名），
@@ -150,6 +150,45 @@ describe('ToolRendererItem — registered tools render a structured panel', () =
     expect(fieldText('path')).toBe('搜索范围(工作区根目录)');
     expect(fieldText('hits')).toBe('命中0 个文件');
     expect(fieldKeys()).not.toContain('files');
+  });
+
+  it('scope fields (issue #130): with a workspace root the scope resolves to absolute paths; without it the raw value gets an annotation', () => {
+    const WS = '/Users/x/wayang-ai';
+    const renderWith = (paired: PairedTool, workspaceRoot?: string): void => {
+      act(() => {
+        root.render(
+          workspaceRoot === undefined ? (
+            <ToolRendererItem tool={paired} renderer={getToolRenderer(paired.toolName)!} />
+          ) : (
+            <WorkspaceRootContext.Provider value={workspaceRoot}>
+              <ToolRendererItem tool={paired} renderer={getToolRenderer(paired.toolName)!} />
+            </WorkspaceRootContext.Provider>
+          ),
+        );
+      });
+    };
+    // 有根：相对入参得到绝对路径；入参缺省得到根；`~` 按根展开；`..` 规范化掉。
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"**/*.ts","path":"packages/core"}' }), WS);
+    expect(fieldText('path')).toBe(`搜索范围${WS}/packages/core`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"src/../lib"}' }), WS);
+    expect(fieldText('path')).toBe(`搜索范围${WS}/lib`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"~/notes"}' }), WS);
+    expect(fieldText('path')).toBe(`搜索范围${WS}/notes`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz"}' }), WS);
+    expect(fieldText('path')).toBe(`搜索范围${WS}`);
+    // ACP 的「路径」字段同一条规则（两个键名里第一个读得出的）。
+    renderWith(tool({ toolName: 'read', callArgs: '{"file_path":"packages/core/src"}' }), WS);
+    expect(fieldText('path')).toBe(`路径${WS}/packages/core/src`);
+    // 长路径：kind 'path' 画成 LinePath，头尾拼起来是完整值，title 携带完整路径。
+    const long = `${WS}/packages/core/src/services/task-execute-engine/task-lifecycle`;
+    renderWith(tool({ toolName: 'search_files', callArgs: `{"pattern":"zzz","path":"${long.slice(WS.length + 1)}"}` }), WS);
+    expect(fieldText('path')).toBe(`搜索范围${long}`);
+    expect(byTestId('tool-field-path', container).querySelector('[title]')?.getAttribute('title')).toBe(long);
+    // 没有根（锚点未取回 / 测试环境）：相对入参原样加「（相对路径）」，缺省仍是占位。
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"packages/core"}' }), undefined);
+    expect(fieldText('path')).toBe('搜索范围packages/core（相对路径）');
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz"}' }), undefined);
+    expect(fieldText('path')).toBe('搜索范围(工作区根目录)');
   });
 
   it('update_notebook: first line on the header; 写入模式 / 内容摘要 / 结果 — the whole note is not in the panel', () => {

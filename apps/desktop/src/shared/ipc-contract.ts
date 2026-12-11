@@ -244,6 +244,8 @@ export interface ChooseDirectoryResult {
 export interface AppInfo {
   /** The app version (`app.getVersion()` in the main process). */
   version: string;
+  /** renderer 没有文件系统，工作区相关的路径由主进程给。 */
+  workspace: { controllerWorkspace: string; defaultWorkerWorkspace: string; home: string };
 }
 
 /**

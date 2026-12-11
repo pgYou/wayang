@@ -1,5 +1,5 @@
 import { FileSearchIcon } from 'lucide-react';
-import { argText, countResultLines, readResult, scalarText } from '../field-utils';
+import { argText, countResultLines, readResult, scopePath } from '../field-utils';
 import type { ToolRenderContext, ToolRenderer } from '../registry';
 
 /**
@@ -18,7 +18,7 @@ export const searchFilesRenderer: ToolRenderer = {
   summary: argText('pattern'),
   fields: [
     { key: 'pattern', label: '匹配模式', kind: 'code', value: argText('pattern') },
-    { key: 'path', label: '搜索范围', kind: 'code', value: ({ args }) => scalarText(args.path) ?? '(工作区根目录)' },
+    { key: 'path', label: '搜索范围', kind: 'path', value: scopePath('path') },
     { key: 'hits', label: '命中', value: hitCount },
     { key: 'files', label: '文件列表', kind: 'code', muted: true, output: true, maxLines: 20, value: fileList },
   ],

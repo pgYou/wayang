@@ -9,6 +9,7 @@ import {
   useSliceValue,
 } from '@/renderer/shared/lib/store';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
+import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
 import { AssistantRow } from './rows/assistant-row';
@@ -20,6 +21,7 @@ import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
 import { StopFollowingProvider } from './use-stop-following';
+import { WorkspaceRootContext } from './rows/tool-renderers';
 
 interface ChatAreaProps {
   busy: boolean;
@@ -89,6 +91,10 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
   const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
   const sessionId = useConnectionStatus().sessionId;
+
+  // controller 时间线的工作区根（issue #130）：桌面端 controllerWorkspace 即 home，工具行的
+  // 检索范围按它把相对入参补全成绝对路径。锚点未取回时是 undefined，范围字段退原样标注分支。
+  const anchors = useWorkspaceAnchors();
 
   const conversationItems = useMemo(
     () => buildConversationItems({ [SLICE.conversation]: conversation }),
@@ -216,8 +222,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
     !busy;
 
   return (
-    <StopFollowingProvider value={onProgrammaticScroll}>
-      <div className="relative min-h-0 flex-1 ">
+    <WorkspaceRootContext.Provider value={anchors?.controllerWorkspace}>
+      <StopFollowingProvider value={onProgrammaticScroll}>
+        <div className="relative min-h-0 flex-1 ">
         <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
           {isEmpty ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
@@ -289,6 +296,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
 
         <TurnNav items={turnDots} scrollContainer={scrollEl} />
       </div>
-    </StopFollowingProvider>
+      </StopFollowingProvider>
+    </WorkspaceRootContext.Provider>
   );
 }

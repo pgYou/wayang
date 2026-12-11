@@ -1,3 +1,4 @@
+import { createContext, type Context } from 'react';
 import { WrenchIcon, type LucideIcon } from 'lucide-react';
 import type { PairedTool } from '../paired-tool';
 
@@ -22,7 +23,19 @@ export interface ToolRenderContext {
   args: Record<string, unknown>;
   /** resultText 能解析成 JSON 时的值（run_process 的结果就是 JSON）；纯文本结果为 undefined。 */
   result: unknown;
+  /**
+   * 该行所属会话的工作区根（issue #130）：controller 时间线是 controllerWorkspace，
+   * worker 会话是任务 workspace（回退 controllerWorkspace）。锚点未取回 / 测试环境时
+   * undefined，范围字段退「原样标注」分支。经 WorkspaceRootContext 注入，不逐层传 prop。
+   */
+  workspaceRoot?: string;
 }
+
+/**
+ * 工作区根的注入通道：chat-area（controller 时间线）与 worker-conversation（worker 会话）
+ * 各自 Provider 一个值，中间的 timeline-block / render-row / AssistantRow 不用改签名。
+ */
+export const WorkspaceRootContext: Context<string | undefined> = createContext<string | undefined>(undefined);
 
 /** 一行字段的取值：返回 undefined / 空串即不渲染这一字段（参数缺失不是错误）。 */
 export type FieldValue = (ctx: ToolRenderContext) => string | undefined;
@@ -36,9 +49,9 @@ export interface FieldSpec {
   value: FieldValue;
   /**
    * 展示形态：'text' 正文（保留换行、自动折行）；'code' 等宽（命令、路径、文件内容、输出，
-   * 超长可滚动）。默认 'text'。
+   * 超长可滚动）；'path' 路径（LinePath：单行、尾段始终可见、title 携带完整值）。默认 'text'。
    */
-  kind?: 'text' | 'code';
+  kind?: 'text' | 'code' | 'path';
   /** 'code' 形态最多展示的行数；超出截掉并显式标注「还有 N 行」（原文仍在「原始数据」里）。 */
   maxLines?: number;
   /** 弱化为 muted（大段输出 / 内容用），默认 false。 */

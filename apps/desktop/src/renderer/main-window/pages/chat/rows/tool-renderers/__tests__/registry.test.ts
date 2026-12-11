@@ -12,6 +12,9 @@ import type { FieldSpec, ToolRenderContext } from '../registry';
 
 const tool = (overrides: Partial<PairedTool>): PairedTool => ({ id: 'c1', toolName: 'bash', status: 'completed', ...overrides });
 
+/** 会话工作区根（issue #130 范围字段补全的基准）。 */
+const WS = '/Users/x/wayang-ai';
+
 /**
  * 可枚举工具清单——与 packages/core/src/services/tools/index.ts 的 createControllerTools / createWorkerTools
  * 同步维护（desktop 不能 import core，这里手抄一份作为断言口径）。排除名单另列（见 EXCLUDED）。
@@ -198,8 +201,10 @@ describe('field extraction is defensive', () => {
     const files = renderer.fields.find((f) => f.key === 'files')!;
     expect(files.value(buildToolRenderContext(tool({ resultText: 'No files matched the pattern' })))).toBeUndefined();
     const path = renderer.fields.find((f) => f.key === 'path')!;
+    expect(path.kind).toBe('path');
     expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts"}' })))).toBe('(工作区根目录)');
-    expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' })))).toBe('src');
+    expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' })))).toBe('src（相对路径）');
+    expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' }), WS))).toBe(`${WS}/src`);
   });
 
   it('run_process: exit code, signal, duration and background start are read from the JSON result', () => {
@@ -439,9 +444,41 @@ describe('field mapping of the lightweight entries', () => {
     expect(getToolRenderer('execute')!.label).toBe('执行');
     expect(getToolRenderer('other')!.label).toBe('其他操作');
     expect(getToolRenderer('read')!.summary?.(ctx({ path: 'src/a.ts' }, 'content'))).toBe('src/a.ts');
-    expect(fieldsOf('read').path.value(ctx({ file_path: 'src/a.ts' }))).toBe('src/a.ts');
+    expect(fieldsOf('read').path.value(ctx({ file_path: 'src/a.ts' }))).toBe('src/a.ts（相对路径）');
     expect(getToolRenderer('execute')!.summary?.(ctx({ command: 'pnpm test' }, 'ok'))).toBe('pnpm test');
     expect(getToolRenderer('other')!.summary?.(ctx({}, '[diff: a.ts]'))).toBeUndefined();
     expect(fieldsOf('other').output.value(ctx({}, '[diff: a.ts]'))).toBe('[diff: a.ts]');
+  });
+
+  it('scope fields (issue #130): every search-scope field is kind path and resolves against the workspace root', () => {
+    // search_files / Glob（复用同一个 renderer）/ search_content / Grep / ACP 的「路径」字段。
+    const scopeFields: Array<[string, string]> = [
+      ['search_files', 'path'],
+      ['Glob', 'path'],
+      ['search_content', 'path'],
+      ['Grep', 'path'],
+      ['read', 'path'],
+    ];
+    for (const [name, key] of scopeFields) {
+      const field = getToolRenderer(name)!.fields.find((f) => f.key === key)!;
+      expect(field.kind, name).toBe('path');
+    }
+    // ACP 的路径字段读两个键名，第一个读得出的生效。
+    expect(fieldsOf('read').path.value(ctx({ path: '/abs/a.ts' }, 'ok'))).toBe('/abs/a.ts');
+    // 有根：缺省 → 根；`~` → 按根展开；`/` 开头原样；相对拼到根下并做纯字符串规范化。
+    const withRoot = (args: Record<string, unknown>): ToolRenderContext => buildToolRenderContext(tool({ callArgs: JSON.stringify(args) }), WS);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x' }))).toBe(WS);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~' }))).toBe(WS);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~/notes' }))).toBe(`${WS}/notes`);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '/abs/dir' }))).toBe('/abs/dir');
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: 'src/../lib' }))).toBe(`${WS}/lib`);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: './src//a' }))).toBe(`${WS}/src/a`);
+    // 没根：`~` / 绝对原样，相对加标注，缺省仍是占位。
+    expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: '~/notes' }))).toBe('~/notes');
+    expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: '/abs/dir' }))).toBe('/abs/dir');
+    expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: 'src' }))).toBe('src（相对路径）');
+    expect(fieldsOf('search_content').path.value(ctx({ query: 'x' }))).toBe('(工作区根目录)');
+    // 非字符串入参不作处理：畸形输入只影响自己这一个字段。
+    expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: {} }))).toBe('(工作区根目录)');
   });
 });

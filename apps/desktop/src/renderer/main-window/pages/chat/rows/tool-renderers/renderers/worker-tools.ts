@@ -1,4 +1,4 @@
-import { argText, countLines, countResultLines, firstLine, oneLine, readResult, scalarText, stringListArg, unwrapParams } from '../field-utils';
+import { argText, countLines, countResultLines, firstLine, oneLine, readResult, scopePath, scalarText, stringListArg, unwrapParams } from '../field-utils';
 import type { ToolRenderContext, ToolRenderer } from '../registry';
 
 /**
@@ -42,7 +42,7 @@ const searchContent = {
   summary: argText('query'),
   fields: [
     { key: 'query', label: '搜索词', kind: 'code', value: argText('query') },
-    { key: 'path', label: '搜索范围', kind: 'code', value: ({ args }) => scalarText(args.path) ?? '(工作区根目录)' },
+    { key: 'path', label: '搜索范围', kind: 'path', value: scopePath('path') },
     { key: 'include', label: '文件类型', kind: 'code', value: argText('include') },
     { key: 'hits', label: '命中', value: ({ tool }) => readResult(tool, (text) => `${countResultLines(text, ['No matches found'])} 处`) },
     {
