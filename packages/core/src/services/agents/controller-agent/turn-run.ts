@@ -11,6 +11,7 @@ import { nowISO } from '../../../utils/time';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import type { AssistantEntry, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
+import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import { signalToEntry } from '../utils/signal-to-entry';
 import { ensureUserTurn } from '../utils/conversation-to-sdk-messages';
 
@@ -93,7 +94,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
       messages: ensureUserTurn(this.contextManager.getMessages()),
       tools: this.tools,
       maxSteps: 50,
-      stopTools: ['skip_reply'],
+      stopTools: [SKIP_REPLY_TOOL_NAME],
       onStreamError: (err) => {
         // An aborted turn reports AbortError through onError — expected user
         // action, not a provider failure. Keep it out of the error log.

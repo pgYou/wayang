@@ -383,7 +383,7 @@ describe('conversationToSdkMessages', () => {
     );
   });
 
-  it('should strip content for skip_reply tool calls', () => {
+  it('should keep content alongside the skip_reply tool call', () => {
     const entries = [{
       type: EEntryType.Assistant,
       uuid: 'a1',
@@ -399,16 +399,37 @@ describe('conversationToSdkMessages', () => {
     }];
 
     const msgs = conversationToSdkMessages(entries as any);
-    // Content should be empty string (stripped), tool call kept
+    // issue #96: a mixed step (text + skip_reply) replays BOTH — the model
+    // must see what it already told the user, or the next signal re-answers.
     const assistant = msgs[0] as any;
     expect(assistant.content).toEqual(
-      expect.arrayContaining([expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' })]),
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'text', text: 'Acknowledged' }),
+        expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
+      ]),
     );
-    // No text part since content was stripped
-    const textParts = Array.isArray(assistant.content)
-      ? assistant.content.filter((p: any) => p.type === 'text')
-      : [];
-    expect(textParts).toHaveLength(0);
+  });
+
+  it('should still emit no text part for a pure skip_reply step (no content)', () => {
+    const entries = [{
+      type: EEntryType.Assistant,
+      uuid: 'a2',
+      parentUuid: null,
+      sessionId: 's1',
+      timestamp: new Date().toISOString(),
+      message: { role: 'assistant', content: '' },
+      toolCalls: [{
+        toolCallId: 'tc2',
+        toolName: 'skip_reply',
+        arguments: '{}',
+      }],
+    }];
+
+    const msgs = conversationToSdkMessages(entries as any);
+    const assistant = msgs[0] as any;
+    expect(assistant.content).toEqual([
+      expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
+    ]);
   });
 
   it('should emit reasoning part before text and tool calls', () => {

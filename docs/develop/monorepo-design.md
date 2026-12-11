@@ -30,7 +30,8 @@ wayang-ai/                      ← workspace 根
 │   └── desktop/                ← Electron 产品（在 feat/desktop-m3 分支推进，设计见 desktop-app-design.md）
 └── packages/                   ← 库包：编译一次、被 apps 消费产物
     ├── core/                   ← 逻辑内核（服务端 + 客户端 SDK）
-    └── protocol/               ← 类型 + RPC 契约 + transport
+    ├── protocol/               ← 类型 + RPC 契约 + transport
+    └── shared/                 ← 跨宿主共享：展示视图模型 + 工具名常量
 ```
 
 root `package.json` 的 `workspaces: ["apps/*", "packages/*"]`。
@@ -40,9 +41,10 @@ root `package.json` 的 `workspaces: ["apps/*", "packages/*"]`。
 | 包 | npm 名 | 职责 | 依赖 |
 |---|---|---|---|
 | `packages/protocol` | `@wayang-ai/protocol` | 共享类型（config / conversation / signal / task / worker / acp / inquiry / state）；RPC 契约（`METHOD` / `NOTIFY` / `RpcError`）；`RpcClient` / `RpcServer`；NDJSON `LineCodec` 与 stream / MessagePort transport；配置归一化与校验纯函数（`validateConfig` 等） | 无 |
-| `packages/core` | `@wayang-ai/core` | 逻辑内核：Supervisor 装配、controller / worker agents（puppet、claude-code、ACP）、任务引擎、信号、权限、会话与状态持久化、headless server（`serverMain` / `runWayangServer`）、客户端 SDK（`RemoteSupervisor`） | protocol |
-| `apps/cli` | `@wayang-ai/cli` | 终端产品：参数解析（`--config` / `--wayang-root` / `-w`）、onboard 与会话选择交互、TUI（React + Ink）、进程宿主（spawn `server-entry.js`）、发布产物载体 | core、protocol |
-| `apps/desktop` | `@wayang-ai/desktop` | 占位：仅 `package.json` + `README`；Electron 壳（UtilityProcess 宿主）在 `feat/desktop-m3` 分支开发，设计草稿另见 | （规划：core、protocol） |
+| `packages/shared` | `@wayang-ai/shared` | 跨宿主共享层：与宿主无关的展示视图模型（`DisplayItem` / `DisplaySection`、`entryToDisplayItem` / `signalToDisplayItem`）；core 与两个宿主共用的工具名常量（`SKIP_REPLY_TOOL_NAME`） | protocol |
+| `packages/core` | `@wayang-ai/core` | 逻辑内核：Supervisor 装配、controller / worker agents（puppet、claude-code、ACP）、任务引擎、信号、权限、会话与状态持久化、headless server（`serverMain` / `runWayangServer`）、客户端 SDK（`RemoteSupervisor`） | protocol、shared（仅 `tool-names`） |
+| `apps/cli` | `@wayang-ai/cli` | 终端产品：参数解析（`--config` / `--wayang-root` / `-w`）、onboard 与会话选择交互、TUI（React + Ink）、进程宿主（spawn `server-entry.js`）、发布产物载体 | core、protocol、shared |
+| `apps/desktop` | `@wayang-ai/desktop` | 占位：仅 `package.json` + `README`；Electron 壳（UtilityProcess 宿主）在 `feat/desktop-m3` 分支开发，设计草稿另见 | （规划：core、protocol、shared） |
 
 ### 2.3 构建模型要点
 
@@ -76,36 +78,42 @@ root `package.json` 的 `workspaces: ["apps/*", "packages/*"]`。
 - 内容：领域类型桶（`types/`）、RPC 信封 / 错误码 / 状态机（`rpc/protocol.ts`）、客户端（`RpcClient`、`RemoteStateStore`）、服务端（`RpcServer`）、传输（`LineCodec`、`createTransport`、`createStreamTransport`、MessagePort 适配）；
 - 纪律：零业务逻辑、零 Node 内建依赖、零文件系统访问——保证类型可安全进浏览器环境（desktop renderer 只允许 import protocol 的类型）。
 
-### 3.2 core —— 领域逻辑（无头内核）
+### 3.2 shared —— 跨宿主共享的展示逻辑与常量
+
+- 定位：两个 app 共用的、与宿主无关的展示视图模型，以及 core 与宿主共用的工具名常量。CLI 的 TUI 与桌面 renderer 经各自的 display 模块 re-export——展示规则只在 shared 维护一份，两端不再各改一份；
+- 内容：`DisplayItem` / `DisplaySection`、`entryToDisplayItem` / `signalToDisplayItem`（`src/display.ts`）；`SKIP_REPLY_TOOL_NAME` 等工具名常量（`src/tool-names.ts`）；
+- 纪律：同 protocol——只依赖 protocol、零 Node 内建依赖、零文件系统访问、不依赖 React / Ink / Electron；core 只从它取常量（仅允许 `@wayang-ai/shared/tool-names`），不取展示逻辑，由 check-boundaries 强制。
+
+### 3.3 core —— 领域逻辑（无头内核）
 
 - 定位：全部业务语义所在；不选择进程模型、不渲染 UI、不解析命令行参数、不决定 spawn 策略；
 - 服务端面：`serverMain` / `runWayangServer`（io 可注入）、Supervisor（装配根，无业务逻辑）、TaskExecuteEngine、ControllerLoop、SignalQueue、三种 worker 实现、controller / worker 工具面、PermissionTransport、会话与状态持久化（JsonFile / JsonlFile）；
 - 客户端面：`RemoteSupervisor` 等客户端 SDK（cli 与 desktop 共用，跑在宿主进程）；
 - 已知越界负债（第 4 节改造对象）：`onboard.ts` 混有 prompts 终端交互与配置文件读取；`dataDir` 与工作区策略耦合，存在路径反推假设。
 
-### 3.3 cli —— 宿主与 TUI
+### 3.4 cli —— 宿主与 TUI
 
 - 定位：终端产品 + 进程宿主；
 - 宿主职责：参数解析（`parseCliArgs` / `resolveWayangRoot`）、配置文件定位与 onboard 引导、会话选择、spawn 瘦 `server-entry.js`、stdio 上的 NDJSON-RPC、退出协议（SHUTDOWN RPC → 5s 宽限 → SIGKILL；server 意外死亡则终端报错退出）；
 - TUI 职责：React + Ink 的唯一渲染者，经 `RemoteSupervisor` / `RemoteStateStore` 消费 core，自身不含业务逻辑。
 
-### 3.4 desktop —— Electron 壳（占位 / 推进中）
+### 3.5 desktop —— Electron 壳（占位 / 推进中）
 
 - 双进程结构：main 进程当 RPC 客户端 + UtilityProcess 当 server 宿主（`messagePortToStreams` 接缝），renderer 只经 preload 白名单触达；
 - 详细设计（草稿）见 `feat/desktop-m3` 分支 `docs/develop/desktop-app-design.md`。
 
-### 3.5 依赖方向与边界规则（check-boundaries）
+### 3.6 依赖方向与边界规则（check-boundaries）
 
 ```
-protocol ◀── core ◀──┬── cli（apps）
-                     └── desktop（apps）      apps 之间零依赖
+protocol ◀── shared ◀── core ◀──┬── cli（apps）
+                                └── desktop（apps）      apps 之间零依赖
 ```
 
 `scripts/check-boundaries.mjs` 机械检查的规则：
 
 | 规则 | 内容 |
 |---|---|
-| 依赖方向 | protocol 不依赖任何兄弟包；core 只依赖 protocol；cli / desktop 依赖 core + protocol；cli 与 desktop 互不 import、互不引用对方产物 |
+| 依赖方向 | protocol 不依赖任何兄弟包；shared 只依赖 protocol；core 依赖 protocol + shared（仅 `@wayang-ai/shared/tool-names` 常量）；cli / desktop 依赖 core + protocol + shared；cli 与 desktop 互不 import、互不引用对方产物 |
 | 跨包命名 | 跨包引用必须走 `@wayang-ai/*` 包名；`@/` 是包内别名，必须解析到本包 `src/` 内的文件；相对导入不许爬出包根 |
 
 导入纪律与示例（现状约束）：
@@ -115,7 +123,7 @@ protocol ◀── core ◀──┬── cli（apps）
 - **跨包一律 `@wayang-ai/*` 子路径**：
   `import { getSession } from '@wayang-ai/core/infra/session-helpers';`（cli 引 core）
   `import type { TaskDetail } from '@wayang-ai/protocol';`
-- 渲染层纪律：desktop renderer 只 import protocol 的类型与自身 IPC 胶水，禁止 core（Node 内建依赖进浏览器环境必炸）。
+- 渲染层纪律：desktop renderer 只 import protocol 的类型、shared 的展示视图模型与自身 IPC 胶水，禁止 core（Node 内建依赖进浏览器环境必炸）。
 
 ## 4. core/cli 改造设计（定稿）
 

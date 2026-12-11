@@ -19,6 +19,11 @@
  *      a headless kernel and must never depend on the process startup
  *      directory. Test files (`__tests__/` trees, `*.test.ts`) are exempt:
  *      they legitimately anchor fixtures on the vitest working directory.
+ *
+ * Fifth rule (@wayang-ai/shared 的用途分工):
+ *   5. core may only import `@wayang-ai/shared/tool-names` — shared's display
+ *      view models are host-side (CLI TUI / desktop renderer); core is a
+ *      headless kernel and takes constants only.
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -30,6 +35,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** name -> workspace group: libraries live in packages/, apps in apps/. */
 const PACKAGES = [
   { name: 'protocol', group: 'packages' },
+  { name: 'shared', group: 'packages' },
   { name: 'core', group: 'packages' },
   { name: 'cli', group: 'apps' },
   { name: 'desktop', group: 'apps' },
@@ -38,6 +44,9 @@ const PACKAGES = [
 /** Namespaces each package may reference through its own `@/` alias. */
 const OWNED = {
   protocol: ['types', 'rpc'],
+  // Top-level modules of packages/shared (tool-names.ts, display.ts) and its
+  // test tree. Not to be confused with desktop's own `src/shared/` namespace.
+  shared: ['tool-names', 'display', '__tests__'],
   core: ['services', 'infra', 'server', 'utils', '__tests__', 'client'],
   cli: ['tui', 'client', 'cli', 'cli-args', 'bootstrap', 'config-loader', 'config-env', 'session-select', '__tests__', 'server-entry'],
   // `shared` is desktop's cross-context namespace (IPC contract §2.2, config
@@ -48,9 +57,10 @@ const OWNED = {
 /** Allowed `@wayang-ai/*` edges. Anything not listed is a violation. */
 const ALLOWED_EDGES = {
   protocol: [],
-  core: ['protocol'],
-  cli: ['protocol', 'core'],
-  desktop: ['protocol', 'core'],
+  shared: ['protocol'],
+  core: ['protocol', 'shared'],
+  cli: ['protocol', 'core', 'shared'],
+  desktop: ['protocol', 'core', 'shared'],
 };
 
 const SOURCE_FILE = /\.(ts|tsx)$/;
@@ -118,6 +128,15 @@ for (const pkg of PACKAGES) {
         if (target !== pkg.name && !ALLOWED_EDGES[pkg.name].includes(target)) {
           report(pkg, file, specifier, `forbidden edge ${pkg.name} -> ${target}`);
         }
+        // core's use of shared is constants only: shared's display view
+        // models are host-side (CLI TUI / desktop renderer); a headless
+        // kernel does not render.
+        if (pkg.name === 'core' && target === 'shared') {
+          const subpath = specifier.slice('@wayang-ai/shared/'.length);
+          if (subpath !== 'tool-names') {
+            report(pkg, file, specifier, 'core may only import @wayang-ai/shared/tool-names (constants, not display view models)');
+          }
+        }
         // Renderer/preload run in a browser context: core is full of Node
         // builtins and would break there. They may only touch protocol.
         const rel = relative(ROOT, file);
@@ -125,7 +144,7 @@ for (const pkg of PACKAGES) {
           rel.startsWith(join('apps', 'desktop', 'src', 'renderer') + sep) ||
           rel.startsWith(join('apps', 'desktop', 'src', 'preload') + sep);
         if (rendererLike && target === 'core') {
-          report(pkg, file, specifier, 'renderer/preload must not import @wayang-ai/core (protocol only)');
+          report(pkg, file, specifier, 'renderer/preload must not import @wayang-ai/core (protocol and shared only)');
         }
         continue;
       }
@@ -176,7 +195,7 @@ for (const file of walk(CORE_SRC)) {
 }
 
 if (violations.length === 0) {
-  console.log('boundaries: ok (packages: protocol <- core; apps: cli, desktop; cross-package imports use @wayang-ai/*; core src has no process.cwd)');
+  console.log('boundaries: ok (packages: protocol <- shared <- core; apps: cli, desktop; core imports @wayang-ai/shared/tool-names only; cross-package imports use @wayang-ai/*; core src has no process.cwd)');
   process.exit(0);
 }
 

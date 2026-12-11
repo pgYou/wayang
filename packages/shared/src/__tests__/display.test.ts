@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { entryToDisplayItem, signalToDisplayItem } from '@/tui/types/display-item';
+import { entryToDisplayItem, signalToDisplayItem } from '../display';
 import { EEntryType, ESignalSubtype, ESystemSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { UserEntry, AssistantEntry, SignalEntry, SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import type { ControllerSignal } from '@wayang-ai/protocol/types/signal';
@@ -87,8 +87,41 @@ describe('entryToDisplayItem', () => {
     expect(item.sections).toEqual([{ kind: 'reasoning', id: 'reasoning', text: 'weighing the options' }]);
   });
 
-  it('should return null for skip_reply entries', () => {
+  it('should return null for skip_reply entries with no text', () => {
     const entry = makeAssistantEntry('', {
+      toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
+    });
+    expect(entryToDisplayItem(entry)).toBeNull();
+  });
+
+  // issue #96: a mixed step (text + skip_reply) keeps its text; only the
+  // skip_reply tool sections are filtered out.
+  it('should render a mixed entry (text + skip_reply) with its text and no skip_reply sections', () => {
+    const entry = makeAssistantEntry('第 2 轮成功：PR 已建，正在回读校验。', {
+      toolCalls: [{ toolCallId: 'tc-skip', toolName: 'skip_reply', arguments: '{}' }],
+      toolResults: [{ toolCallId: 'tc-skip', toolName: 'skip_reply', output: { type: 'text', value: '(skipped)' } }],
+    });
+    const item = entryToDisplayItem(entry)!;
+    expect(item).not.toBeNull();
+    expect(item.role).toBe('assistant');
+    expect(item.content).toBe('第 2 轮成功：PR 已建，正在回读校验。');
+    const kinds = item.sections!.map(s => s.kind);
+    expect(kinds).toContain('content');
+    expect(kinds).not.toContain('tool_call');
+    expect(kinds).not.toContain('tool_result');
+    expect(item.sections!.every(s => s.toolName !== 'skip_reply')).toBe(true);
+  });
+
+  it('should return null for a reasoning-only skip_reply entry', () => {
+    const entry = makeAssistantEntry('', {
+      message: { role: 'assistant', content: '', reasoning: 'nothing to say' },
+      toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
+    });
+    expect(entryToDisplayItem(entry)).toBeNull();
+  });
+
+  it('should return null for a skip_reply entry with whitespace-only text', () => {
+    const entry = makeAssistantEntry('   \n ', {
       toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
     });
     expect(entryToDisplayItem(entry)).toBeNull();
@@ -207,8 +240,6 @@ describe('entryToDisplayItem', () => {
   });
 });
 
-// --- signalToDisplayItem ---
-
 describe('entryToDisplayItem: whitespace-only sections', () => {
   const base = {
     type: EEntryType.Assistant,
@@ -238,6 +269,8 @@ describe('entryToDisplayItem: whitespace-only sections', () => {
     expect(item!.sections!.find(s => s.kind === 'reasoning')?.text).toBe('Approve it.');
   });
 });
+
+// --- signalToDisplayItem ---
 
 describe('signalToDisplayItem', () => {
   it('should convert input signal to user display item', () => {
@@ -376,6 +409,40 @@ describe('signalToDisplayItem', () => {
         toolName: 'bash',
         toolArgs: { command: 'sudo reboot' },
         description: 'Execute shell command: sudo reboot',
+      },
+    });
+  });
+
+  it('should convert inquiry_timeout signal with the question as content and inquiryMeta', () => {
+    const signal: ControllerSignal = {
+      id: 'sig-it',
+      source: 'worker',
+      type: 'inquiry_timeout',
+      payload: {
+        inquiryId: 'inq-2-efgh',
+        workerId: 'w-11',
+        taskId: 't-11',
+        taskTitle: 'Fix bug',
+        workerType: 'puppet',
+        emoji: '\u{1F9F8}',
+        question: 'Should I keep the temporary file?',
+      },
+      timestamp: Date.now(),
+      status: 'unread',
+    };
+
+    const item = signalToDisplayItem(signal);
+    expect(item).toMatchObject({
+      role: 'signal',
+      subtype: 'inquiry_timeout',
+      content: 'Should I keep the temporary file?',
+      taskId: 't-11',
+      taskTitle: 'Fix bug',
+      workerId: 'w-11',
+      read: false,
+      inquiryMeta: {
+        inquiryId: 'inq-2-efgh',
+        question: 'Should I keep the temporary file?',
       },
     });
   });

@@ -38,6 +38,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "@wayang-ai/core": "workspace:*",
     "@wayang-ai/protocol": "workspace:*",
+    "@wayang-ai/shared": "workspace:*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "electron": "41.7.1",

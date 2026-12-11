@@ -10,7 +10,7 @@ export default defineConfig({
     // be inlined into utility-entry.js. It is deliberately NOT shipped in the
     // packaged app (product decision: the user installs Claude Code locally);
     // core loads it at runtime and reports a clear error when it is missing.
-    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol'], include: ['@anthropic-ai/claude-agent-sdk'] })],
+    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol', '@wayang-ai/shared'], include: ['@anthropic-ai/claude-agent-sdk'] })],
     build: {
       rollupOptions: {
         input: {

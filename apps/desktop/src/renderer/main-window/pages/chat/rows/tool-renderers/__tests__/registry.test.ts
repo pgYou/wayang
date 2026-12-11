@@ -35,7 +35,7 @@ const ACP_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think
 
 /** 有专属路由或被 display 层隐藏的工具：登记了也是死代码。 */
 const EXCLUDED = [
-  'skip_reply', // display.ts：含它的整条 entry 不渲染
+  'skip_reply', // 有正文的 entry 照常渲染，skip_reply 自身的工具段被 display 层过滤（issue #96）
   'ask_user_question', // ask-records 的 AskRecordItem 问答卡
   'respond_inquiry', // paired-events 的 WorkerReplyRow
   'respond_permission', // paired-events 的 PermissionDecisionRow

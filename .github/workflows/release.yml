@@ -27,9 +27,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 空变更防护（版本解耦，AGENTS.md「版本迭代流程」）：core / protocol 内联进 CLI 的
-      # bundle、不单独发 npm，所以 v* tag 的变更范围 = apps/cli + packages/core + packages/protocol。
-      # 相对上一个 v* tag 这三处没有任何 diff 就不该发版——只改了桌面端却推了 v* tag、或在
+      # 空变更防护（版本解耦，AGENTS.md「版本迭代流程」）：core / protocol / shared 内联进 CLI 的
+      # bundle、不单独发 npm，所以 v* tag 的变更范围 = apps/cli + packages/core + packages/protocol + packages/shared。
+      # 相对上一个 v* tag 这四处没有任何 diff 就不该发版——只改了桌面端却推了 v* tag、或在
       # 没动 CLI 侧的提交上重打 tag，都在这里停下，不走到 npm publish。
       - name: Empty-change guard (a v* tag must carry CLI-side changes)
         if: startsWith(github.ref, 'refs/tags/')
@@ -41,9 +41,9 @@ jobs:
             echo "no previous v* tag reachable from HEAD; nothing to compare — skipping the empty-change guard"
             exit 0
           fi
-          CHANGED="$(git diff --name-only "${PREV}" HEAD -- apps/cli packages/core packages/protocol)"
+          CHANGED="$(git diff --name-only "${PREV}" HEAD -- apps/cli packages/core packages/protocol packages/shared)"
           if [ -z "${CHANGED}" ]; then
-            echo "::error::${TAG} carries no changes under apps/cli, packages/core or packages/protocol since ${PREV} — nothing to publish to npm. Do not cut a v* tag for a release without CLI-side changes (AGENTS.md「版本迭代流程」)."
+            echo "::error::${TAG} carries no changes under apps/cli, packages/core, packages/protocol or packages/shared since ${PREV} — nothing to publish to npm. Do not cut a v* tag for a release without CLI-side changes (AGENTS.md「版本迭代流程」)."
             exit 1
           fi
           echo "current=${TAG} previous=${PREV}; CLI-side files changed since ${PREV}:"

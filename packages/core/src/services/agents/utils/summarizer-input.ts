@@ -13,6 +13,7 @@
  * only if that is not enough are the oldest entries dropped (with a note).
  */
 import { ESignalSubtype, ESystemSubtype } from '@wayang-ai/protocol';
+import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 
 /** Per-field character caps for one formatting pass. */
 export interface SummaryCaps {
@@ -35,7 +36,7 @@ export const SUMMARY_CAP_LEVELS: readonly SummaryCaps[] = [
  * Tool calls that carry no information for a summary: skip_reply is the
  * controller choosing not to answer, check_controller_messages just polls.
  */
-const NOISE_TOOLS = new Set(['skip_reply', 'check_controller_messages']);
+const NOISE_TOOLS = new Set([SKIP_REPLY_TOOL_NAME, 'check_controller_messages']);
 
 /** Collapse whitespace to single spaces and cut to `max` chars with an ellipsis. */
 function clip(value: unknown, max: number): string {

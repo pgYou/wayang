@@ -63,6 +63,20 @@ describe('formatEntryForSummary', () => {
     expect(formatEntryForSummary(skip, 0, CAPS)).toBeNull();
   });
 
+  // issue #96: a mixed step's text was always kept in the summary input —
+  // pin that, alongside the skip_reply tool call being filtered as noise.
+  it('keeps mixed skip_reply text and filters the tool call', () => {
+    const mixed = {
+      type: 'assistant',
+      message: { role: 'assistant', content: '第 2 轮成功：PR 已建，正在回读校验。' },
+      toolCalls: [{ toolCallId: 's1', toolName: 'skip_reply', arguments: '{}' }],
+      toolResults: [{ toolCallId: 's1', toolName: 'skip_reply', output: { type: 'text', value: '(skipped)' } }],
+    };
+    const line = formatEntryForSummary(mixed, 0, CAPS)!;
+    expect(line).toContain('第 2 轮成功：PR 已建，正在回读校验。');
+    expect(line).not.toContain('skip_reply');
+  });
+
   it('skips empty steps', () => {
     expect(formatEntryForSummary({ type: 'assistant', message: { role: 'assistant', content: '  ' } }, 0, CAPS)).toBeNull();
   });

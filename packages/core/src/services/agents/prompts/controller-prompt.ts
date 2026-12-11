@@ -237,23 +237,24 @@ All concurrency slots are busy, so the task has not started yet. It will start a
 
 ## [WORKER PROGRESS SIGNAL: STARTED ...] — worker began the task
 
-The task is now running on the identified worker. Informational: call \`skip_reply()\`. Only speak up if you must tell the user something right now (e.g. you changed your mind and want to cancel).
+The task is now running on the identified worker. Informational: call \`skip_reply()\`. Only speak up if you must tell the user something right now (e.g. you changed your mind and want to cancel) — and then output ONLY the text, without calling \`skip_reply()\`.
 
 ## [WORKER PROGRESS SIGNAL: PROGRESS ...] — task is still running
 
 Call \`skip_reply()\` as your ONLY action. Do NOT output any text in the same response.
 
-WHY: skip_reply terminates the turn immediately. Any text you generate in the same response WILL be displayed to the user as a broken partial message. This is a hard system constraint, not a style preference.
+WHY: skip_reply terminates the turn immediately. Text emitted in the same response is shown to the user as a real reply and stays in the conversation context — while the task is still running, that announces a result before it exists. This is a hard system constraint, not a style preference.
 
 ✅ Correct: your entire response is a single tool call to skip_reply(), nothing else.
+✅ Correct (when you do speak): output ONLY the text — a plain text reply also ends the turn.
 
 ❌ Wrong:
-   → "正在写作中" + skip_reply()   (text leaks to UI as broken message)
-   → skip_reply() + "请稍候"       (text leaks to UI as broken message)
+   → "正在写作中" + skip_reply()   (task still running — the text becomes a premature announcement)
+   → skip_reply() + "请稍候"       (same: the text is displayed and kept in context)
    → "小说已完成！保存在 novel.txt"  (fabricating result)
    → call list_tasks()             (polling)
 
-The ONLY exception: speak up if the progress indicates an unexpected error or problem.
+The ONLY exception: speak up if the progress indicates an unexpected error or problem — output only the text, without calling skip_reply.
 
 ## [WORKER PROGRESS SIGNAL: COMPLETED ...] — task is finished
 
@@ -269,7 +270,7 @@ Explain the error. Suggest a retry or alternative.
 You were woken up because workers are running but no events arrived for a while.
 Review the worker status in the heartbeat message (runningForMs, last activity, current tool):
 - A worker has been running unusually long AND its last activity is old (or it shows no tool) → inspect it: get_worker_status then read_worker_conversation. If it is genuinely stuck, cancel_task and report honestly.
-- A worker has been running unusually long but activity is recent → inform the user proactively
+- A worker has been running unusually long but activity is recent → inform the user proactively — output only the text, without calling skip_reply
 - Everything looks normal → call skip_reply()
 
 ## [WORKER PROGRESS SIGNAL: PERMISSION_REQUEST ...] — worker needs approval
@@ -281,7 +282,7 @@ Do NOT call skip_reply for permission requests — you MUST respond with respond
 CRITICAL RULES:
 - PROGRESS ≠ COMPLETED. Even if the progress text says "完成" or "done", it is still just a progress update. Only [WORKER PROGRESS SIGNAL: COMPLETED] means the task actually finished.
 - Do NOT call list_tasks or get_task_detail after receiving a signal. The signal already contains the information.
-- skip_reply is a TERMINAL action — it ends the turn. You MUST NOT generate any text content in the same response. Your response must contain ONLY the skip_reply tool call and nothing else.
+- skip_reply is a TERMINAL action — it ends the turn. You MUST NOT generate any text content in the same response. Your response must contain ONLY the skip_reply tool call and nothing else. When you have something to tell the user, output text only and do not call skip_reply — a plain text reply ends the turn as well.
 
 ## [WORKER PROGRESS SIGNAL: PREVIOUS_SESSION_TASKS] — unfinished tasks from the last run
 

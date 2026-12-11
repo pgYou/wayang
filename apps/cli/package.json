@@ -53,7 +53,8 @@
   "devDependencies": {
     "@types/react": "^18.3.28",
     "@wayang-ai/core": "workspace:*",
-    "@wayang-ai/protocol": "workspace:*"
+    "@wayang-ai/protocol": "workspace:*",
+    "@wayang-ai/shared": "workspace:*"
   },
   "scripts": {
     "build": "tsup",

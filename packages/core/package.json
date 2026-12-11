@@ -8,6 +8,7 @@
     "@ai-sdk/openai-compatible": "^2.0.87",
     "@anthropic-ai/claude-agent-sdk": "^0.2.98",
     "@wayang-ai/protocol": "workspace:*",
+    "@wayang-ai/shared": "workspace:*",
     "ai": "^6.0.218",
     "fast-glob": "^3.3.3",
     "lodash-es": "^4.18.1",

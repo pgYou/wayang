@@ -94,9 +94,10 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         break;
 
       case EEntryType.Assistant: {
-        // For skip_reply entries: strip fabricated content, keep tool call intact
-        const hasSkipReply = entry.toolCalls?.some(tc => tc.toolName === 'skip_reply');
-        const effectiveContent = hasSkipReply ? '' : entry.message.content;
+        // Mixed steps (text + skip_reply) keep their text: the model must see
+        // what it already told the user, or the next signal makes it re-answer
+        // (issue #96). skip_reply still terminates the turn (stopTools).
+        const effectiveContent = entry.message.content;
 
         // A step the user cut off is an incomplete attempt. Its reasoning is a
         // train of thought that never got anywhere: it is kept on the record

@@ -1,6 +1,7 @@
 import type { TaskDetail, ControllerSignal, InquireQuestion, ActiveWorkerInfo, WorkerLiveStatus } from '@wayang-ai/protocol';
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
 import { addTaskTool } from './add-task';
 import { listTasksTool } from './list-tasks';
@@ -220,7 +221,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
     }),
     update_task: updateTaskTool({ updateTask: deps.updateTask }),
     query_signals: querySignalsTool({ querySignals: deps.queryMessages }),
-    skip_reply: skipReplyTool(),
+    [SKIP_REPLY_TOOL_NAME]: skipReplyTool(),
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
     search_files: searchFilesTool({ cwd: deps.cwd, userHome: deps.userHome }),
