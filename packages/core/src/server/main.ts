@@ -12,6 +12,7 @@
 import type { Readable, Writable } from 'node:stream';
 import { runWayangServer } from './wayang-server';
 import { validateCanonicalConfig, type StoragePaths, type WayangConfig, type WorkspacePolicy } from '@wayang-ai/protocol';
+import { assertValidControllerReadLimit, type ControllerReadLimit } from '../services/agents/utils/turn-read-budget';
 
 /** The `--session` argv value parsed into its structured form. */
 export type SessionDecision = { mode: 'new' } | { mode: 'resume'; sessionId: string };
@@ -72,6 +73,15 @@ export interface ServerMainOptions {
    * `<dataDir>/workspace`).
    */
   workspacePolicy?: WorkspacePolicy;
+  /**
+   * Controller per-turn read budget (issue #122 §2.5): how many calls the
+   * three read tools (search_files / read_file / search_content) may share
+   * per controller turn. Host-injected, never a user-config value — the
+   * desktop pins 5, the CLI passes nothing and gets core's default (5).
+   * `perTurn: null` disables the budget. A non-null non-positive-integer
+   * value fails boot here at the entry.
+   */
+  controllerReadLimit?: ControllerReadLimit;
   /** `'new'` or `'resume:<sessionId>'`. */
   session: string;
   injectPreviousTasks: boolean;
@@ -109,12 +119,20 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
 
   const session = parseSessionArg(options.session);
 
+  // Read budget injection (issue #122 §2.5): fail fast at the entry on a
+  // malformed value — later layers (Supervisor, agent assembly) consume the
+  // contract as given.
+  if (options.controllerReadLimit !== undefined) {
+    assertValidControllerReadLimit(options.controllerReadLimit);
+  }
+
   await runWayangServer({
     config: options.config,
     dataDir: options.dataDir,
     workspaceDir: options.workspaceDir,
     storagePaths: options.storagePaths,
     workspacePolicy: options.workspacePolicy,
+    controllerReadLimit: options.controllerReadLimit,
     session,
     injectPreviousTasks: options.injectPreviousTasks,
     logLevel: options.logLevel,

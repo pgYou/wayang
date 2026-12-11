@@ -10,6 +10,7 @@ import { readSessionUnfinishedTasks } from '../infra/session-helpers';
 import { SessionLock } from '../infra/session-lock';
 import { join } from 'node:path';
 import type { ConversationIndex, TurnView, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ControllerReadLimit } from './agents/utils/turn-read-budget';
 
 /** Parameters for Supervisor initialization. */
 export interface SupervisorOptions {
@@ -51,6 +52,12 @@ export interface SupervisorOptions {
    * `defaultWorkerWorkspace` = `<dataDir>/workspace`.
    */
   workspacePolicy?: WorkspacePolicy;
+  /**
+   * Controller per-turn read budget (issue #122 §2.5), forwarded verbatim to
+   * `ControllerAgent.create` — unset means core's default applies at the
+   * assembly point. Host-injected (desktop pins 5), never user-config.
+   */
+  controllerReadLimit?: ControllerReadLimit;
 }
 
 /**
@@ -194,6 +201,9 @@ export class Supervisor {
       engine: this.engine,
       signalQueue: this.signalQueue,
       skills: this.skills,
+      // Read budget contract (issue #122 §2.5): verbatim pass-through; unset
+      // lets the agent assembly apply core's default.
+      controllerReadLimit: options.controllerReadLimit,
     });
 
     this.controllerLoop = new ControllerLoop(
