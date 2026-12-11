@@ -8,10 +8,10 @@ import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors
 import { WorkerSidePage } from '../worker-side-page';
 import type { WorkerPanelController } from '../use-worker-panel';
 
-const { readWorkerConversation, cancelTask } = vi.hoisted(() => ({ readWorkerConversation: vi.fn(), cancelTask: vi.fn() }));
+const { readWorkerConversation, cancelTask, getAppInfo } = vi.hoisted(() => ({ readWorkerConversation: vi.fn(), cancelTask: vi.fn(), getAppInfo: vi.fn() }));
 
 vi.mock('@/renderer/shared/lib/wayang-api', () => ({
-  wayang: { readWorkerConversation, cancelTask },
+  wayang: { readWorkerConversation, cancelTask, getAppInfo },
 }));
 
 /**
@@ -94,6 +94,11 @@ describe('WorkerSidePage', () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     readWorkerConversation.mockReset().mockResolvedValue(page([userEntry, stepEntry]));
     cancelTask.mockReset().mockResolvedValue(undefined);
+    // 工作区锚点（issue #129 / 130）：任务详情卡的 defaultWorkspace 与会话区的根都来自它。
+    getAppInfo.mockReset().mockResolvedValue({
+      version: '1.0.0',
+      workspace: { controllerWorkspace: '/home/me', defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace', home: '/home/me' },
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -165,6 +170,43 @@ describe('WorkerSidePage', () => {
     expect(byTestId('task-detail-toggle', container).getAttribute('aria-expanded')).toBe('true');
     expect(byTestId('task-detail', container).dataset.state).toBe('open');
     expect(byTestId('task-detail-body', container).textContent).toContain('重试归档慢查询日志');
+  });
+
+  it('the detail card receives the anchors\' defaultWorkspace (issue 129): a task on the default workspace gets the 默认 badge, one elsewhere does not', async () => {
+    rootRender(
+      { tabs: ['w2'], activeTab: 'w2' },
+      [
+        task('t2', {
+          title: '迁移订单库',
+          workerSessionId: 'w2',
+          workerType: 'claude-code',
+          status: 'running',
+          startedAt: START,
+          workspace: { path: '/home/me/.agents/wayang-workspace', slug: 'wayang-workspace' },
+        }),
+      ],
+    );
+    await flush();
+    click(byTestId('task-detail-toggle', container));
+    expect(byTestId('task-detail-workspace-path', container).textContent).toBe('/home/me/.agents/wayang-workspace');
+    expect(byTestId('task-detail-body', container).textContent).toContain('默认');
+    rootRender(
+      { tabs: ['w3'], activeTab: 'w3' },
+      [
+        task('t3', {
+          title: '归档慢查询日志',
+          workerSessionId: 'w3',
+          workerType: 'puppet',
+          status: 'running',
+          startedAt: START,
+          workspace: { path: '/home/me/work/ws-b', slug: 'ws-b' },
+        }),
+      ],
+    );
+    await flush();
+    click(byTestId('task-detail-toggle', container));
+    expect(byTestId('task-detail-workspace-path', container).textContent).toBe('/home/me/work/ws-b');
+    expect(byTestId('task-detail-body', container).textContent).not.toContain('默认');
   });
 
   it('an over-long task detail is capped and scrolls inside its card; the conversation keeps its place', async () => {

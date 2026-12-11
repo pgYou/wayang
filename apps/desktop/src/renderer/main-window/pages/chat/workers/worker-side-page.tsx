@@ -147,7 +147,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
           {active && (
             <>
               {task ? (
-                <TaskDetailCard key={active.workerId} task={task} now={now} testId="task-detail" />
+                <TaskDetailCard key={active.workerId} task={task} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
               ) : (
                 <p className="wayang-worker-side__notice" data-testid="worker-task-missing">
                   找不到这个 worker 对应的任务
