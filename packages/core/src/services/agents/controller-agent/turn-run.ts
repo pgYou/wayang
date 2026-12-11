@@ -68,6 +68,9 @@ export class ControllerTurnRun extends ControllerAgentBase {
     this.state.set('dynamicState.currentTurn', turnEnv);
     this.lastTurnId = turnId;
     this.recorder.beginTurn();
+    // One wake-up = one turn = one read budget (issue #122 §2.5): the count
+    // starts over each time the controller is woken, never by a time window.
+    this.readBudget?.beginTurn();
     this.turnInterruptRecorded = false;
 
     // Append incoming signals to conversation. Signal entries keep their own

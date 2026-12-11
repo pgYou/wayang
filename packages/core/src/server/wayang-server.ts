@@ -17,6 +17,7 @@ import { readWorkerTranscript } from '../services/worker-transcript';
 import { ConfigUpdateService, applyConfigUpdate } from '../services/config/config-update';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ControllerReadLimit } from '../services/agents/utils/turn-read-budget';
 
 export interface WayangServerOptions {
   /**
@@ -39,6 +40,12 @@ export interface WayangServerOptions {
    * omitted, the Supervisor applies the CLI defaults.
    */
   workspacePolicy?: WorkspacePolicy;
+  /**
+   * Controller per-turn read budget (issue #122 §2.5), validated at the
+   * `serverMain` entry and forwarded VERBATIM (unset stays unset — the
+   * controller assembly point applies core's default).
+   */
+  controllerReadLimit?: ControllerReadLimit;
   /** Session decision made by the client: new, or resume a specific id. */
   session: { mode: 'new' } | { mode: 'resume'; sessionId: string };
   /** Sessionless inherit: surface unfinished tasks as a signal on resume. */
@@ -67,6 +74,7 @@ export async function runWayangServer(
     dataDir: options.dataDir,
     storagePaths: options.storagePaths,
     workspacePolicy: options.workspacePolicy,
+    controllerReadLimit: options.controllerReadLimit,
     injectPreviousTasks: options.injectPreviousTasks,
   });
 

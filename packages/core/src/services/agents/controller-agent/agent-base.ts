@@ -13,6 +13,7 @@ import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { buildLlmCallStartPayload, debugLoggingEnabled } from '../utils/llm-call-logging';
 import { recordToolCalls, ToolCallRecorder } from '../utils/tool-call-recorder';
+import { wrapReadBudget, TurnReadBudget } from '../utils/turn-read-budget';
 import type { ResolvedModel } from '../../config/model-resolution';
 import { compactContext, truncateHistoryHalf, MAX_COMPACTIONS_PER_RUN } from '../context/compaction';
 
@@ -28,6 +29,12 @@ export class ControllerAgentBase extends BaseAgent {
   protected readonly ctx: SystemContext;
   /** Live tool execution records — merged into entries at step finish. */
   protected readonly recorder: ToolCallRecorder;
+  /**
+   * Per-turn read budget for the read tools (issue #122 §2.5); undefined when
+   * the limit is null (no budget layer). Reset at each turn boundary in
+   * turn-run.ts, next to recorder.beginTurn().
+   */
+  protected readonly readBudget?: TurnReadBudget;
   /** Turn id of the most recent run — used to stamp late error entries. */
   protected lastTurnId: string | null = null;
   /**
@@ -73,12 +80,23 @@ export class ControllerAgentBase extends BaseAgent {
      * changes mid-session.
      */
     controllerRules?: string,
+    /**
+     * Per-turn read budget (issue #122 §2.5): undefined → no budget layer.
+     * Applied INSIDE recordToolCalls, so an over-limit call is still recorded
+     * as a failed tool call in the transcript — visible on the timeline, but
+     * it never executes.
+     */
+    readBudget?: TurnReadBudget,
   ) {
     super(model);
     this.ctx = ctx;
     this.state = state;
     this.recorder = recorder;
-    this.tools = recordToolCalls(tools, recorder);
+    this.readBudget = readBudget;
+    this.tools = recordToolCalls(
+      readBudget !== undefined ? wrapReadBudget(tools, readBudget) : tools,
+      recorder,
+    );
     this.logger = ctx.logger;
     // The controller runs in the process workspace; resolve its registry slug
     // once (read-only once the session's startup workspace is registered) so

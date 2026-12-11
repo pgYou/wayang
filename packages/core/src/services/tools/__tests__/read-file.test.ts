@@ -5,7 +5,7 @@
 // BEFORE any cut, so a truncated slice can never leak a partial secret.
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { readFileTool } from '@/services/tools/read-file';
@@ -208,5 +208,125 @@ describe('read_file redact-then-truncate ordering', () => {
     expect(out).toContain('[line truncated: 200/');
     expect(out).toContain('[Truncated: maxChars=500;');
     expect(out).not.toContain('f'.repeat(201));
+  });
+});
+
+/**
+ * The controller form (issue #122 §2.2): same factory, same parameter face,
+ * stricter defaults — 200 lines / 6000 chars / 1000-char lines, redaction ON
+ * by default, a 16 MB volume cap, and the shared read gate (§2.1) in front of
+ * the read. Allowed reads must be byte-identical to the worker form.
+ */
+describe('read_file controller form (issue #122)', () => {
+  let home: string;
+  let workspace: string;
+  let sessionsDir: string;
+  let realHome: string | undefined;
+
+  beforeEach(() => {
+    // realpath: the gate canonicalizes through it, and the layout must not
+    // depend on macOS's /var -> /private/var symlink.
+    home = mkdtempSync(join(tmpdir(), 'wayang-read-home-'));
+    workspace = join(home, 'project');
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(join(home, '.ssh'), { recursive: true });
+    writeFileSync(join(home, '.ssh', 'id_rsa'), 'secret', 'utf-8');
+    sessionsDir = join(home, '.wayang', 'sessions');
+    mkdirSync(join(sessionsDir, 's-1'), { recursive: true });
+    writeFileSync(join(sessionsDir, 's-1', 'conversation.jsonl'), '{}', 'utf-8');
+    realHome = process.env.HOME;
+    process.env.HOME = home;
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    process.env.HOME = realHome;
+  });
+
+  /** The controller registration values (see services/tools/index.ts). */
+  const controllerTool = (overrides: { maxFileBytes?: number } = {}) =>
+    readFileTool({
+      cwd: workspace,
+      userHome: home,
+      sessionsDir,
+      defaultMaxLines: 200,
+      defaultMaxChars: 6000,
+      defaultMaxLineChars: 1000,
+      defaultRedact: true,
+      maxFileBytes: overrides.maxFileBytes ?? 16 * 1024 * 1024,
+    });
+
+  it('an allowed read matches the worker form output verbatim', async () => {
+    writeFileSync(join(workspace, 'note.md'), 'line one\nline two\nline three', 'utf-8');
+    const worker = await exec(readFileTool({ cwd: workspace }), { path: 'note.md' });
+    const controller = await exec(controllerTool(), { path: 'note.md' });
+    expect(controller).toBe(worker);
+    expect(controller).toContain('1\tline one');
+    expect(controller).not.toContain('[Truncated');
+  });
+
+  it('defaults to 200 lines with a truncation note', async () => {
+    const lines = Array.from({ length: 250 }, (_, i) => `line-${i}`);
+    writeFileSync(join(workspace, 'many.txt'), lines.join('\n'), 'utf-8');
+    const out = await exec(controllerTool(), { path: 'many.txt' });
+    expect(out).toContain('[Truncated: showing lines 1-200 of 250.');
+    expect(out.split('\n').filter((l) => /^200\tline-199$/.test(l) || /^\d+\tline-/.test(l))).toHaveLength(200);
+    expect(out).not.toContain('line-200\t');
+  });
+
+  it('defaults to a 6000-char body cap with a truncation note', async () => {
+    // 100 lines x 100 chars = ~10.4k chars numbered — over the 6000 cap but
+    // under the 200-line cap, so only the char cap engages.
+    const lines = Array.from({ length: 100 }, () => 'x'.repeat(100));
+    writeFileSync(join(workspace, 'wide.txt'), lines.join('\n'), 'utf-8');
+    const out = await exec(controllerTool(), { path: 'wide.txt' });
+    expect(out).toContain('[Truncated: maxChars=6000; showing 6000 of');
+    // Body before the note is exactly the cap (markers excluded).
+    expect(out.slice(0, out.indexOf('\n\n[Truncated')).length).toBe(6000);
+    // The note stays inside the transport layer's 8000-char cap.
+    expect(out.length).toBeLessThanOrEqual(8000);
+  });
+
+  it('defaults to a 1000-char per-line cap with a marker', async () => {
+    writeFileSync(join(workspace, 'long.txt'), `${'a'.repeat(2000)}\nshort`, 'utf-8');
+    const out = await exec(controllerTool(), { path: 'long.txt' });
+    expect(out).toContain(`1\t${'a'.repeat(1000)}[line truncated: 1000/2000 chars]`);
+    expect(out).not.toContain('a'.repeat(1001));
+    expect(out).toContain('2\tshort');
+  });
+
+  it('redacts by default; an explicit redact=false turns it off', async () => {
+    writeFileSync(join(workspace, 'creds.yaml'), 'apiKey: sk-live-111\nname: plain', 'utf-8');
+    const on = await exec(controllerTool(), { path: 'creds.yaml' });
+    expect(on).toContain('apiKey: ***');
+    expect(on).not.toContain('sk-live-111');
+    const off = await exec(controllerTool(), { path: 'creds.yaml', redact: false });
+    expect(off).toContain('sk-live-111');
+    expect(off).not.toContain('***');
+  });
+
+  it('refuses the three gate rejections: sensitive, outside home, sessions dir', async () => {
+    const tool = controllerTool();
+    const sensitive = await exec(tool, { path: join(home, '.ssh', 'id_rsa') });
+    expect(sensitive).toContain('sensitive list');
+    expect(sensitive).not.toContain('secret');
+    const outside = await exec(tool, { path: '/etc/hosts' });
+    expect(outside).toContain('outside the home boundary');
+    const sessions = await exec(tool, { path: join(sessionsDir, 's-1', 'conversation.jsonl') });
+    expect(sessions).toContain('sessions directory');
+    expect(sessions).not.toContain('{}');
+  });
+
+  it('refuses a read whose symlinked ancestor resolves into a sensitive location', async () => {
+    symlinkSync(join(home, '.ssh'), join(home, 'innocent'));
+    const out = await exec(controllerTool(), { path: join(home, 'innocent', 'nonexistent_key') });
+    expect(out).toContain('sensitive list');
+  });
+
+  it('refuses files above the volume cap before reading them', async () => {
+    writeFileSync(join(workspace, 'big.bin'), 'x'.repeat(2000), 'utf-8');
+    const out = await exec(controllerTool({ maxFileBytes: 1024 }), { path: 'big.bin' });
+    expect(out).toMatch(/^\[ERROR\] read_file: refusing to read "big\.bin"/);
+    expect(out).toContain('above the 1024-byte read limit');
   });
 });
