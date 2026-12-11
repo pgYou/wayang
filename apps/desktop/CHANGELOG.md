@@ -43,7 +43,7 @@
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
 - **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-131-natural-finish-fallback.md
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-131-natural-finish-fallback.md
 
 ## v1.0.1 (2026-12-05)
 
