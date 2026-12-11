@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
+import { observer } from 'mobx-react-lite';
 import type { ActiveWorkerInfo, ContextUsage, TaskDetail } from '@wayang-ai/protocol';
 import type { ConnectionStatus } from '@/shared/ipc-contract';
 import { Sender } from '@/renderer/shared/components/ui/sender';
+import { useComposerDraft, useUiStore } from '@/renderer/main-window/stores/ui-store';
 import { ContextRing } from './context-ring';
 import { useComposerHeight } from './use-composer-height';
 import { cn } from '@/renderer/shared/lib/cn';
@@ -19,6 +21,9 @@ import './composer.scss';
  *   未来的指令输入浮层等）。层由本组件锚定（bottom-full，卡片伸缩自动
  *   跟随，无需 JS 测量）；挂什么由 chat-page 决定，本组件不感知业务。
  *   层容器 pointer-events-none，悬浮元素自行声明 pointer-events-auto。
+ * - 草稿不放在本地 state：输入值读写主窗口 UI store（session-view 的 composerDraft）。本组件
+ *   会被卸载（切到设置页、pendingInquiry 时被 AskPanel 顶替），卸载后草稿仍在、重挂载即恢复；
+ *   提交即清空，换会话由 App 的身份订阅整组重置。
  */
 
 interface ComposerProps {
@@ -46,7 +51,7 @@ function phaseLabel(phase: string): string {
   }
 }
 
-export function Composer({
+export const Composer = observer(function Composer({
   busy,
   connection,
   activeWorkers,
@@ -56,6 +61,9 @@ export function Composer({
   onAbort,
   overlayTop,
 }: ComposerProps) {
+  // 取值的 accessor 只能在 observer 组件里调用：草稿一变，本组件重渲染，Sender 跟着拿到新值。
+  const { sessionView } = useUiStore();
+  const draft = useComposerDraft();
   const connectionTone =
     connection.phase === 'ready'
       ? 'bg-success'
@@ -93,6 +101,9 @@ export function Composer({
           </div>
         )}
         <Sender
+          // 受控：输入值在 UI store 里，Sender 自己不再持有输入值（sender.tsx 不改）。
+          value={draft}
+          onChange={(text) => sessionView.setComposerDraft(text)}
           loading={busy}
           // 忙碌时也能发：消息排进时间线的待处理段，等 controller 这轮结束再处理（同 TUI）。
           submitWhileLoading
@@ -101,10 +112,14 @@ export function Composer({
           }
           prefix={status}
           suffix={<ContextRing usage={contextUsage} />}
-          onSubmit={onSubmit}
+          onSubmit={(text) => {
+            // 提交即清空（与非受控时 Sender 自己清空一致，发送失败不保留草稿），再交给上层。
+            sessionView.clearComposerDraft();
+            onSubmit(text);
+          }}
           onCancel={onAbort}
         />
       </div>
     </div>
   );
-}
+});

@@ -28,6 +28,7 @@ src/
   renderer/
     main-window/   # 主窗口（多入口之一；未来窗口并列同层级）
       App.tsx / main.tsx / index.html
+      stores/             # 主窗口 UI store（MobX）：ui-store（根 + StoreProvider 注入）+ session-view-store（当前会话的视图状态，换会话整组重置）；约定见「UI store」
       pages/<page>/        # 页面：chat-page 编排 + rows/（消息行）+ parts/（部件）+ markdown/；chat 页另有 workers/（worker 卡片面板与会话侧边页：开关状态在 use-worker-panel）
       components/          # 窗口级共享组件（不属于任何单一页面，暂不为其他窗口所用）
         settings/          # 设置页与 onboard 向导共用的配置组件：原子表单 + 卡片容器
@@ -85,6 +86,18 @@ src/
 - 保存 / 取消只在有改动时出现；新增 / 编辑走弹窗（`FormDialog`），卡片本身只读。
 - 「关于」（标 / 版本 / 仓库地址）不读配置，渲染在配置就绪的门槛之外：配置读失败时它照常显示。版本经 IPC `getAppInfo` 问主进程。
 
+## UI store（MobX，`main-window/stores/`）
+
+主窗口的客户端 UI 状态库。主窗口的状态不放 `renderer/shared/`（跨窗口才放 shared），窗口内复用的放 `main-window/stores/`：
+
+- **进 store 的判定**：同时满足两条——状态由客户端产生（不是服务端数据的副本），且需要活过持有它的组件实例（跨页面、或持有者会被卸载）。其余留在组件里；服务端会话镜像与连接状态继续走 `lib/store.ts`（WayangStore），不往 UI store 抄。
+- **两个文件**：`ui-store.ts` 是根——`UiStore`（持有 `sessionView`）、`createUiStore()`、`StoreProvider`、`useUiStore()`、取值的 accessor（如 `useComposerDraft()`）；`session-view-store.ts` 是「当前正在看的会话」的视图状态：单槽，不按 sessionId 建 Map，换会话整组重置。窗口级、跨会话的偏好（侧边页宽度）之后落 `layout-store.ts`。
+- **会话身份是 `connection.sessionId`**：`undefined` 表示切换中或还没连上，不算身份；同一会话的重连 / 重启、懒新会话（`beginNewSession` 只清 slice、不动连接状态）id 不变，都不重置。身份订阅只挂在 `App.tsx` 一处（`wayangStore.subscribeStatus` → `sessionView.enterSession`），页面和组件不要再各写一份换会话重置的 effect。
+- **observable 与 action 只在 `stores/` 里定义**：组件里不出现 `makeObservable`、`runInAction`，改状态一律走 store 上的 action。
+- **订阅靠 `observer`**（`mobx-react-lite`），只包真正读写 store 的最小组件；靠 `memo` + 稳定引用跳过重渲染的行（时间线的行）不加。取值的 accessor hook 必须在 `observer` 组件内调用，否则变化不会触发重渲染。
+- **实例经 `StoreProvider` 注入**，不导出可变的模块级单例：`App.tsx` 用惰性初始化建一次，`page` 外包一层 Provider。测试自己 `createUiStore()` 再包一层 `StoreProvider`。
+- 依赖在 `devDependencies`（`dependencies` 被 `packaging.test.ts` 钉死）。只用已核实的 API：`mobx` 的 `makeObservable` / `observable` / `action`，`mobx-react-lite` 的 `observer`；要用别的先读安装包的 `.d.ts`，不凭记忆。
+
 ## import 规范
 
 - 跨目录引用一律 alias：`@/renderer/shared/...`、`@/renderer/main-window/...`、`@/shared/...`（`@` = desktop `src/`）。
@@ -96,7 +109,7 @@ src/
 
 - 跑桌面端测试在 `apps/desktop` 下 `pnpm exec vitest run`；全仓用 `pnpm run test`（turbo 逐包）。仓库根目录的 `pnpm exec vitest run` 只包含 `packages/*`，**不含 apps/**。
 
-- `ui-discipline` 扫描 `renderer/shared/components`、各 window 的 `pages` 与 `main-window/components`——新目录要加进扫描范围。
+- `ui-discipline` 扫描 `renderer/shared/components`、各 window 的 `pages`、`main-window/components` 与 `main-window/stores`——新目录要加进扫描范围。
 - **测试里找元素一律用 `data-testid`**，按「在哪、做什么」命名，不含文案（`wizard-next`、`provider-add`、`nav-agent`）；同一动作出现在多行上（provider / 模型 / worker 的编辑、删除）时配 `data-id` 标明是哪一行。辅助函数在 `renderer/shared/lib/__tests__/anchors.ts`（`byTestId` / `queryByTestId` / `allByTestId` / `rowAction`）。**不要按可见文案或 aria-label 找**：那些是给用户看的，改一次文案测试就得跟着改。`label[for]` → 控件的关联是无障碍契约，找输入框可以继续用它。要断言「用户看到了哪句提示」，先用锚点定位到那个元素再看它的文字。给组件加锚点时同样只加 `data-testid` / `data-id`，不加测试专用的类名。
 - `vi.mock` 的路径相对测试文件解析且必须与被测组件的 import 同源（alias 改动时同步改 mock 路径）。
 - 测试里 fixture 路径要 realpath 化（macOS `/var` symlink 会让字符串精确匹配的断言失败）。

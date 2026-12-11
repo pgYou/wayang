@@ -7,12 +7,14 @@ import { EEntryType, type UserEntry } from '@wayang-ai/protocol/types/conversati
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { ChatPage } from '../chat-page';
+import { StoreProvider, createUiStore } from '@/renderer/main-window/stores/ui-store';
 
 /**
  * worker 面板在 chat 页上的接线。整页左右两块：左块 = header + 对话区（对话列表 → 卡片面板，
  * 顺序固定），右块 = worker 侧边页，通到窗口顶（header 不延伸过去）。
  * header 的指示器恒展示，交互也一直在（没有 worker 时 hover 出空面板、点击固定空面板）；
  * 图钉内嵌在指示器右侧，只在悬浮面板出来时可见，平时隐形占位——宽度不变。
+ * 末尾一条是 composer 草稿在 UI store 里的接线（输入栏被 AskPanel 顶替再回来）。
  */
 
 const START = new Date(2026, 10, 30, 8, 10).getTime();
@@ -37,6 +39,8 @@ const TASKS: TaskDetail[] = WORKERS.map((w) => ({
 describe('ChatPage — worker panel', () => {
   let root: Root;
   let container: HTMLElement;
+  // composer 草稿所在的 UI store：整份文件共用一份（页面也只挂载一次）。
+  const uiStore = createUiStore();
 
   beforeAll(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,8 +57,13 @@ describe('ChatPage — worker panel', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    // 草稿在 UI store 里：页面必须包在 StoreProvider 里渲染（与 App.tsx 的接线一致）。
     act(() => {
-      root.render(<ChatPage />);
+      root.render(
+        <StoreProvider store={uiStore}>
+          <ChatPage />
+        </StoreProvider>,
+      );
     });
   });
 
@@ -242,5 +251,40 @@ describe('ChatPage — worker panel', () => {
     expect(byTestId('worker-panel-pinned-empty', container)).not.toBeNull();
     fire('worker-indicator', 'click');
     expect(byTestId('worker-panel-pinned', container).dataset.open).toBe('closed');
+  });
+
+  it('the draft outlives the composer: text typed before a pending inquiry is still there once it is gone', () => {
+    const composerTextarea = (): HTMLTextAreaElement =>
+      container.querySelector('.wayang-composer-float .wayang-sender-textarea') as HTMLTextAreaElement;
+    const type = (text: string): void => {
+      const el = composerTextarea();
+      // React 的 onChange 监听 input 事件；值要先经原生 setter 写进去（绕开 React 的值跟踪），
+      // React 才认得出「值变了」。
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    act(() => type('等它问完我接着写'));
+    expect(composerTextarea().value).toBe('等它问完我接着写');
+
+    // ask_user_question 到来：回答面板顶替输入栏，Composer 被卸载。
+    act(() => {
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'runtimeState.pendingInquiry',
+        data: { questions: [{ message: '清理几天以前的日志？', type: 'text' }], index: 0 },
+      });
+    });
+    expect(queryByTestId('ask-panel', container)).not.toBeNull();
+    expect(container.querySelector('.wayang-composer-float')).toBeNull();
+
+    // 问完（或跳过）：输入栏回来，Composer 重挂载，草稿还在。
+    act(() => {
+      wayangStore.applyState({ target: 'controllerAgent', path: 'runtimeState.pendingInquiry', data: null });
+    });
+    expect(queryByTestId('ask-panel', container)).toBeNull();
+    expect(composerTextarea().value).toBe('等它问完我接着写');
+
+    // 收尾：草稿不留给后面的测试。
+    act(() => uiStore.sessionView.clearComposerDraft());
   });
 });

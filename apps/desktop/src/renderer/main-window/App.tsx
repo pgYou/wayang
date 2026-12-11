@@ -7,17 +7,33 @@ import { ChatPage } from './pages/chat/chat-page';
 import { Toaster } from '@/renderer/shared/components/ui/sonner';
 import { OnboardFlow } from './pages/onboard/onboard-flow';
 import { SettingsPage } from './pages/settings/settings-page';
+import { createUiStore, StoreProvider } from './stores/ui-store';
 
 /**
  * App root — 全局初始化与路由表（不承载页面内部逻辑）：
  * - boot：onboard state 决定初始路由（首启 → /onboard，否则留在 /chat）；
  * - store boot 序列在进入主界面路由后启动一次；
- * - 路由表是全局唯一页面分发点，页面跳转经 lib/router 单例。
+ * - 路由表是全局唯一页面分发点，页面跳转经 lib/router 单例；
+ * - 主窗口 UI store（stores/）在这里建一次并经 StoreProvider 注入，换会话的身份订阅也挂在这里。
  */
 export function App() {
   const route = useRoute();
   // 初始化门控：onboard state 拉取完成前显示启动态（属于全局初始化，不属于任何页面）。
   const [booted, setBooted] = useState(false);
+  // 主窗口 UI store：惰性初始化建一次。App 是根、不卸载，实例全程只有这一份
+  // （StrictMode 下 initializer 可能跑两遍，React 只保留其中一份结果）。
+  const [uiStore] = useState(() => createUiStore());
+
+  // 换会话的身份订阅——UI store 与 wayangStore 之间唯一的一处接线：连接状态的 sessionId
+  // 交给 sessionView.enterSession，身份与上次不同才整组重置（undefined 表示切换中，不算身份）。
+  // 订阅挂在 App 而不是 ChatPage：ChatPage 自己会被卸载，而这里全程在。
+  useEffect(
+    () =>
+      wayangStore.subscribeStatus(() => {
+        uiStore.sessionView.enterSession(wayangStore.getStatus().sessionId);
+      }),
+    [uiStore],
+  );
 
   useEffect(() => {
     void wayang
@@ -88,7 +104,8 @@ export function App() {
 
   return (
     <>
-      {page}
+      {/* UI store 注入整棵页面树：页面里的组件经 useUiStore / 取值 accessor 拿到同一份。 */}
+      <StoreProvider store={uiStore}>{page}</StoreProvider>
       {/* 全应用的 toast 宿主：挂在根上一次，各页面只管调 toast()。 */}
       <Toaster />
     </>
