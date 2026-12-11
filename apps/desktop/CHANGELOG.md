@@ -12,7 +12,7 @@
 
 - **会话查看改走独立全量通路**：会话查看改走独立全量通路、分页拉取渲染，修复 compaction 截断页面历史的问题 (#124)
 - **并行 worker 时 core 卡顿**：并行 worker 时 core 卡顿、消息完成后不立刻出现在列表——先定位瓶颈，再定方案 (#121)
-- **文本与 skip_reply 混合输出**：修复文本与 skip_reply 混合输出导致消息闪没、重复作答的问题 (#96)
+- **文本与 skip_reply 混合输出**：混合条目正文照常展示并进入回放上下文，不再闪没、不再重复作答；skip_reply 仍是终止工具，纯 skip_reply 条目维持隐藏与剥离不变 (#96)
 - **会话恢复冷启动压缩阻塞 NOTIFY.READY**：修复会话恢复时冷启动压缩阻塞 NOTIFY.READY、客户端超时强杀的问题 (#101)
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
@@ -20,7 +20,7 @@
 
 #### 体验优化
 
-- **composer 输入草稿跨页面保留**：composer 输入状态提升至全局 store，切换设置页后返回不丢失
+- **composer 输入草稿跨页面保留**：主窗口状态层重构为 MobX store（UiStore / SessionViewStore，实例经 StoreProvider 注入），composer 改为受控组件、草稿存入 store，切换设置页后返回不丢失；sender.tsx 未动
 
 #### 功能迭代
 
