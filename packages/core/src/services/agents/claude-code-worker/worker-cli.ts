@@ -112,9 +112,11 @@ export type SdkImporter = () => Promise<ClaudeAgentSdk>;
 const SDK_NOT_AVAILABLE_MESSAGE = 'claude-agent-sdk is not available in this build; claude worker cannot start';
 
 /**
- * Runtime import of the SDK. The package is externalized from the desktop
- * build and deliberately not shipped in the packaged app, so the import can
- * fail there — reported as our own message instead of a module-load crash.
+ * Runtime import of the SDK. It ships WITH the app now — inlined into the
+ * desktop bundle (out/main/chunks/) and declared as a dependency of the CLI
+ * npm package — so a failure here signals a broken build/install rather than
+ * an expected packaging shape; either way it is reported as our own message
+ * instead of a module-load crash.
  * `importer` is injectable so the failure path is testable without module-cache games.
  */
 export async function loadClaudeAgentSdk(importer: SdkImporter = () => import('@anthropic-ai/claude-agent-sdk')): Promise<ClaudeAgentSdk> {

@@ -5,12 +5,15 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   main: {
-    // `include`: @anthropic-ai/claude-agent-sdk is a dependency of core (not
-    // of desktop), so without it the SDK — and its bundled CLI lookup — would
-    // be inlined into utility-entry.js. It is deliberately NOT shipped in the
-    // packaged app (product decision: the user installs Claude Code locally);
-    // core loads it at runtime and reports a clear error when it is missing.
-    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol', '@wayang-ai/shared'], include: ['@anthropic-ai/claude-agent-sdk'] })],
+    // claude-agent-sdk is a dependency of core (not of desktop) and must NOT
+    // be externalized: core is inlined here, so rollup follows its dynamic
+    // import of the SDK and emits the driver (sdk.mjs) as its own chunk under
+    // out/main/chunks/ — the packaged app resolves it without a node_modules
+    // tree. Only the driver ships; cli.js / vendor/ stay out (product
+    // decision: the user installs Claude Code locally). A build-time self
+    // check (scripts/check-external-imports.mjs) fails dist if out/main ever
+    // regresses to bare imports that nothing in the package can resolve.
+    plugins: [externalizeDepsPlugin({ exclude: ['@wayang-ai/core', '@wayang-ai/protocol', '@wayang-ai/shared'] })],
     build: {
       rollupOptions: {
         input: {

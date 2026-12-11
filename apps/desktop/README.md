@@ -70,6 +70,10 @@ vendor `dmgbuild` 是 macOS 二进制）。
   因此 `dependencies` 仅声明 ajv / ajv-formats，`scripts/stage-runtime-deps.mjs`
   按解析闭包把它们复制到 `.runtime-node-modules/` 并经 `files` 显式入包
   （electron-builder 对 workspace 提升布局的自动收集不稳定，勿依赖）。
+  claude-agent-sdk 驱动随 core 一起内联成 `out/main/chunks/` 下的独立 chunk，
+  claude-code worker 在打包版开箱可用（本机仍需装 Claude Code CLI，`cliPath` 指
+  向它）；`scripts/check-external-imports.mjs` 在每次 dist 后自检 `out/main`
+  不残留任何包内无法解析的裸 import。
 - **图标**：`assets/logo/wayang-app-icon.icns`（打包，由 1024 母版
   `wayang-app-icon-1024.png` 而来）与 dev 用的 `wayang-app-icon-dev-1024.png`（同一
   张图加左上角 DEV 缎带）都由 `scripts/gen-app-icon.mjs` 从品牌标
