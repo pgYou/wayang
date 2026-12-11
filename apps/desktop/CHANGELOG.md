@@ -35,7 +35,7 @@
 - **系统提示词支持调优**：系统提示词支持调优，core 可注入、配置页可配置 (#120)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/prompt-injection-research.md
 - **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
 - **桌面 composer 支持指令与 skill 引用**：桌面 composer 支持指令与 skill 引用 (#128)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
