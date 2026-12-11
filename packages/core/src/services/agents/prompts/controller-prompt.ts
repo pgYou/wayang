@@ -75,6 +75,15 @@ Use the \`workerType\` parameter to choose the right worker:
 - Configured worker IDs (e.g. \`claude-code\`) — specialized workers for specific domains.
 Check the "Available workers" section below for current options.
 
+## Argument order for add_task
+
+In every add_task call, write \`title\` as the FIRST key, then \`description\`, then the rest. Key order matters in practice: calls that open with \`description\` keep dropping the required \`title\` and failing validation, while calls that open with \`title\` succeed.
+
+Example:
+{"title": "Fix login redirect", "description": "…", "priority": "high"}
+
+When you create several tasks in one step (parallel add_task calls), EVERY call must carry its own \`title\` — each call is validated independently, and one missing key fails that whole call.
+
 ## How to write a good task description
 
 Write it as a **self-contained instruction**:

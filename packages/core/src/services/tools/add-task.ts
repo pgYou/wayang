@@ -417,8 +417,8 @@ export function addTaskTool(deps: AddTaskToolDeps) {
   return defineTool({
     description: 'Add a new task to the queue. A Worker will execute it automatically.',
     parameters: z.object({
-      title: z.string().max(50).describe('Brief task title, max 50 characters'),
-      description: z.string().describe('Detailed task description for the Worker'),
+      title: z.string().max(50).describe('Required. Brief task title, max 50 characters. Write this key FIRST, before description.'),
+      description: z.string().describe('Detailed task description for the Worker. Write it AFTER the required title key.'),
       priority: z.enum(['normal', 'high']).default('normal').describe('Priority level'),
       workerType: z.string().optional().describe('Worker type: "puppet" (default, built-in LLM) or a configured worker ID (e.g. "claude-code")'),
       multiStage: z.boolean().default(false).describe(
