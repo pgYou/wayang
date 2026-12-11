@@ -21,6 +21,7 @@ import { checkControllerMessagesTool } from '../tools/check-messages';
 import { ProgressFallbackTracker } from './progress-fallback';
 
 import { buildWorkerSystemPrompt } from './prompts/index';
+import { MIN_RESIDUE_TURN_TEXT_CHARS } from './acp/turn-attribution';
 import { SystemContext } from '../../infra/system-context';
 import type { SkillRegistry } from '../skills/registry';
 import { resolveWorkspaceRef } from '../../infra/workspace-registry';
@@ -41,6 +42,13 @@ const COMPACTION_CONTINUATION =
   '[Conversation compacted] The context has just been compacted: the summary of completed work is the user message that begins with [Conversation Summary]. '
   + 'If that summary is not enough to continue safely, re-inspect the necessary state first — '
   + 'do not re-run an operation that already succeeded just because you do not remember its result.';
+
+/** Facts of one completed LLM step, as recorded by WorkerAgent's onStep (issue #131). */
+interface StepFacts {
+  finishReason: string | undefined;
+  text: string;
+  toolCallCount: number;
+}
 
 export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   private readonly state: WorkerState;
@@ -95,6 +103,15 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   private _progressFallback: ProgressFallbackTracker<number> | null = null;
   /** Reply counter — the position of each sealed step text in the run's stream. */
   private _replySeq = 0;
+  /**
+   * Facts of the last COMPLETED step of the current run (issue #131): the
+   * loop-level StreamLoopResult only has whole-run aggregates (text is every
+   * step's text concatenated, toolResults span the run), so onStep records
+   * the final step's finishReason / text / tool-call count here for the
+   * natural-finish classification. Null before the first step completes and
+   * outside a run; reset together with _terminalResult.
+   */
+  private _lastStep: StepFacts | null = null;
 
   constructor(
     model: ResolvedModel,
@@ -169,6 +186,9 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
 
     // Reset terminal result for this run
     this._terminalResult = null;
+    // Fresh last-step facts for this run (issue #131) — same lifetime as
+    // _terminalResult: a multi-stage worker runs several tasks.
+    this._lastStep = null;
     // Per-run compaction bookkeeping: a new run starts with a fresh budget and
     // no step override (a compaction from an earlier stage already lives in
     // this run's initial messages).
@@ -287,6 +307,16 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
         syncStepTimestamps(entry);
         this.state.append('conversation', entry);
 
+        // Final-step facts for the natural-finish classification (issue #131):
+        // recorded from the sealed entry so C3 counts exactly the tool calls
+        // that landed in the conversation (a filtered/rewritten toolCalls
+        // array would be counted, an absent one reads as zero).
+        this._lastStep = {
+          finishReason: event.finishReason,
+          text: event.text ?? '',
+          toolCallCount: entry.toolCalls?.length ?? 0,
+        };
+
         // Feed this step's real prompt size to the context manager and refresh
         // the usage snapshot. The next prepareStep reads it and compacts when
         // the context is full (issue #90).
@@ -325,19 +355,63 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       return { status: 'failed', error: 'Aborted' };
     }
 
-    // Loop ended without done/fail — the worker never declared success, so
-    // this is a failure, never a completion. A finite cap that was hit is a
-    // hard stop; otherwise the model simply stopped calling tools.
+    // Loop ended without done/fail — classify the ending (issue #131). A
+    // natural finish counts as completed only when ALL of:
+    //   C1 done/fail were never called (reaching this branch implies it — the
+    //      explicit-result and abort branches sit above),
+    //   C2 the last step's finishReason is 'stop',
+    //   C3 the last step made no tool calls,
+    //   C4 the step cap was not hit (capped ends stay failures),
+    //   C5 the last step's text survives trim at MIN_RESIDUE_TURN_TEXT_CHARS
+    //      — the same effective-body bar as the ACP turn classification.
+    // Anything else is still a failure — the worker never declared success.
     const stepCount = result.steps ?? '?';
     const finish = result.finishReason ?? 'unknown';
     const lastTools = result.toolResults?.map(tr => tr.toolCallId).filter(Boolean) ?? [];
     const capped = maxTurns !== Infinity && result.steps !== undefined && result.steps >= maxTurns;
+    const last = this.lastStepFacts();
+    const lastText = last?.text ?? '';
+    const naturalFinish =
+      last !== null &&
+      last.finishReason === 'stop' &&
+      last.toolCallCount === 0 &&
+      !capped &&
+      lastText.trim().length >= MIN_RESIDUE_TURN_TEXT_CHARS;
+    if (naturalFinish) {
+      this.logger.warn({
+        workerId: this.id,
+        steps: stepCount,
+        finishReason: finish,
+        lastToolCount: lastTools.length,
+        capped,
+        text: lastText.slice(0, 200) || '(empty)',
+      }, 'Worker finished without done — classified completed');
+      return {
+        status: 'completed',
+        // The final step's text verbatim — no trim, no prefix, no earlier
+        // steps or tool output mixed in (issue #131: task.result equals the
+        // last step's text; the bar is the trim length, not the raw value).
+        summary: lastText,
+        completionSource: 'natural',
+        finishReason: last.finishReason,
+        finalTextChars: lastText.length,
+        ...(result.steps !== undefined && { steps: result.steps }),
+      };
+    }
     this.logger.warn({
       workerId: this.id,
       steps: stepCount,
       finishReason: finish,
       lastToolCount: lastTools.length,
       capped,
+      // Which C-conditions the ending missed (issue #131) — log-only, the
+      // failed message text itself stays unchanged.
+      unmet: {
+        noLastStep: last === null,
+        lastFinishReason: last?.finishReason ?? null,
+        lastToolCount: last?.toolCallCount ?? null,
+        lastTextTrimmedChars: lastText.trim().length,
+      },
       text: result.text?.slice(0, 200) || '(empty)',
     }, capped ? 'Worker reached its step limit without done/fail' : 'Worker finished without done/fail');
     return {
@@ -365,6 +439,17 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   /** Progress (fallback or explicit) is allowed only while the run is alive and undecided. */
   private progressGuardsOpen(): boolean {
     return this._terminalResult === null && !this.abortController.signal.aborted;
+  }
+
+  /**
+   * Read the current run's last-step facts. A dedicated method instead of a
+   * direct `this._lastStep` read inside run(): run()'s own reset assignment
+   * narrows the property to null along run()'s control flow (TS does not
+   * track that the onStep closure overwrites it later), so the classifier
+   * must cross a method boundary to see the declared type.
+   */
+  private lastStepFacts(): StepFacts | null {
+    return this._lastStep;
   }
 
   /**

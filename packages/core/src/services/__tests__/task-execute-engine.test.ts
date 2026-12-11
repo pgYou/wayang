@@ -85,7 +85,7 @@ function lastWorker(): any {
  * fake timers interfere with microtask flushing. The TTL/reaper scenarios
  * switch to fake timers only after the worker has settled into idle.
  */
-async function resolveAndSettle(worker: any, result: { status: string; summary?: string; error?: string }): Promise<void> {
+async function resolveAndSettle(worker: any, result: { status: 'completed' | 'failed'; summary?: string; error?: string; completionSource?: 'done' | 'natural'; finishReason?: string }): Promise<void> {
   worker.resolveRun(result);
   // Yield a few macrotask ticks so the full async chain (.then(handleDone) →
   // scheduleNext → any deferred setTimeout(0) cleanup) runs to completion.
@@ -118,6 +118,52 @@ describe('TaskExecuteEngine — multi-stage worker lifecycle', () => {
 
     expect(engine.getActiveWorkers()).toHaveLength(0);
     expect(engine.list('completed')).toHaveLength(1);
+  });
+
+  // issue #131: a completion classified from a natural finish (no done call)
+  // flows through handleDone exactly like an explicit done — task.result gets
+  // the summary, and the worker_completed signal carries the annotation so
+  // the controller/UI can tell the two apart.
+  it('T9 (issue #131): a natural-finish completion lands in task.result and the worker_completed signal carries the annotation', async () => {
+    const { engine, signalQueue } = makeEngine();
+    await engine.restore();
+
+    engine.add(makeTask('t-nf'));
+    const worker = lastWorker();
+    await resolveAndSettle(worker, {
+      status: 'completed',
+      summary: 'finished without calling done',
+      completionSource: 'natural',
+      finishReason: 'stop',
+    });
+
+    const done = engine.list('completed').find((t) => t.id === 't-nf');
+    expect(done?.status).toBe('completed');
+    expect(done?.result).toBe('finished without calling done');
+
+    const completedSignals = signalQueue
+      .getUnreadSignals()
+      .filter((s): s is Extract<ControllerSignal, { type: 'completed' }> => s.type === 'completed');
+    expect(completedSignals).toHaveLength(1);
+    expect(completedSignals[0].payload.completionSource).toBe('natural');
+    expect(completedSignals[0].payload.finishReason).toBe('stop');
+    expect(completedSignals[0].payload.summary).toBe('finished without calling done');
+  });
+
+  it('T9 (issue #131): an explicit done completion emits worker_completed WITHOUT the annotation', async () => {
+    const { engine, signalQueue } = makeEngine();
+    await engine.restore();
+
+    engine.add(makeTask('t-nf-done'));
+    const worker = lastWorker();
+    await resolveAndSettle(worker, { status: 'completed', summary: 'explicit done summary' });
+
+    const completedSignals = signalQueue
+      .getUnreadSignals()
+      .filter((s): s is Extract<ControllerSignal, { type: 'completed' }> => s.type === 'completed');
+    expect(completedSignals).toHaveLength(1);
+    expect(completedSignals[0].payload.completionSource).toBeUndefined();
+    expect(completedSignals[0].payload.finishReason).toBeUndefined();
   });
 
   it('multiStage task: completes and parks worker in idle (not disposed)', async () => {
