@@ -10,6 +10,7 @@ import { applyTurnEnvelope, type TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder } from './utils/tool-call-recorder';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
+import { join } from 'node:path';
 import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
@@ -125,6 +126,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       // against the built-in sensitive list plus these configured
       // sensitiveDirs.
       permissionConfig: opts.config.permission,
+      // The sessions dir (<dataDir>/sessions): the read tools refuse paths
+      // under it (issue #122 §2.1) — transcripts go through their own tools.
+      sessionsDir: join(ctx.storagePaths.dataDir, 'sessions'),
       // Session logger: add_task audits every workspace admitted through
       // permission.extraWorkspaceRoots (issue #77).
       logger: ctx.logger,

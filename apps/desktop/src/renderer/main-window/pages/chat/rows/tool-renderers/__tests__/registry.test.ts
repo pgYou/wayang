@@ -21,7 +21,8 @@ const WS = '/Users/x/wayang-ai';
  */
 const CONTROLLER_TOOLS = [
   'add_task', 'list_tasks', 'cancel_task', 'get_task_detail', 'read_worker_conversation', 'get_worker_status',
-  'update_task', 'query_signals', 'read_notebook', 'update_notebook', 'search_files', 'chat_worker', 'use_skill', 'dispose_worker',
+  'update_task', 'query_signals', 'read_notebook', 'update_notebook', 'search_files', 'read_file', 'search_content',
+  'chat_worker', 'use_skill', 'dispose_worker',
 ] as const;
 /** createWorkerTools + 引擎逐次运行注入的 ask_question + worker-agent 补的 check_controller_messages。 */
 const WORKER_TOOLS = [
