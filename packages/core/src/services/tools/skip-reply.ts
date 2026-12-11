@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import { defineTool, safeExecute } from './common';
 
 /**
@@ -9,7 +10,7 @@ export function skipReplyTool() {
   return defineTool({
     description: 'Acknowledge a signal without responding to the user. IMPORTANT: this tool terminates the turn immediately. You MUST NOT output any text in the same response — your response must contain ONLY this tool call. Any co-emitted text will leak to the user as a broken message.',
     parameters: z.object({}),
-    execute: safeExecute('skip_reply', async () => {
+    execute: safeExecute(SKIP_REPLY_TOOL_NAME, async () => {
       return '(skipped)';
     }),
   });

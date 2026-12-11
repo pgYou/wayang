@@ -1,0 +1,33 @@
+{
+  "name": "@wayang-ai/shared",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Wayang shared layer — host-agnostic display view models and tool-name constants shared by CLI and desktop",
+  "type": "module",
+  "dependencies": {
+    "@wayang-ai/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "fast-glob": "^3.3.3",
+    "tsup": "^8.5.1",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.58.0",
+    "vitest": "^4.1.2"
+  },
+  "exports": {
+    "./*": {
+      "types": "./dist/*.d.ts",
+      "default": "./dist/*.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit && eslint src/",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  }
+}

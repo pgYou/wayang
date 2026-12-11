@@ -10,13 +10,13 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 本节描述人（维护者）参与的发版流程，分三步：版本准备、版本规划、需求开发与合流。发版按产品拆线、版本按组解耦：
 
-- 两条 release 线各自从 main 切、各自收口（PR → main）、各自打 tag：`release/cli/x.y.z` 管 CLI（`apps/cli` + `packages/core` + `packages/protocol`），`release/desktop/x.y.z` 管桌面端（`apps/desktop`）。
-- 三组版本序列各自独立：`apps/desktop`、`apps/cli`、`packages/core` + `packages/protocol`（core 与 protocol 同组、同步升降）。发版只看实际 diff：相对上一个对应 tag 没有变更的组不 bump、不占版本号、不发。
+- 两条 release 线各自从 main 切、各自收口（PR → main）、各自打 tag：`release/cli/x.y.z` 管 CLI（`apps/cli` + `packages/core` + `packages/protocol` + `packages/shared`），`release/desktop/x.y.z` 管桌面端（`apps/desktop`）。
+- 三组版本序列各自独立：`apps/desktop`、`apps/cli`、`packages/core` + `packages/protocol` + `packages/shared`（core、protocol 与 shared 同组、同步升降）。发版只看实际 diff：相对上一个对应 tag 没有变更的组不 bump、不占版本号、不发。
 - CHANGELOG 放各自子包内：桌面端记在 `apps/desktop/CHANGELOG.md`（自 1.0.1 起），CLI 记在 `apps/cli/CHANGELOG.md`（含 ≤1.0.0 的合并历史）；根目录 `CHANGELOG.md` 只是拆分指引。
 
 | 产品 | release 线              | 版本组                                           | tag              | 发布物                                                              | CHANGELOG                    |
 | ---- | ----------------------- | ------------------------------------------------ | ---------------- | ------------------------------------------------------------------- | ---------------------------- |
-| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol` | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol 内联进 bundle，不单独发） | `apps/cli/CHANGELOG.md`      |
+| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol`、`packages/shared` | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol / shared 内联进 bundle，不单独发） | `apps/cli/CHANGELOG.md`      |
 | 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                   | `desktop-vX.Y.Z` | dmg → GitHub Release                                                | `apps/desktop/CHANGELOG.md`  |
 
 ### 版本准备
@@ -24,11 +24,11 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 版本准备从实际 diff 出发，先定这一轮谁发版、bump 谁，再动分支与元信息：
 
 1. 以 main 为基线找上一个对应 tag（CLI 看最新的 `v*`，桌面看最新的 `desktop-v*`），按组看 diff：
-   - `git diff --name-only <上一个 v* tag> origin/main -- apps/cli packages/core packages/protocol`
+   - `git diff --name-only <上一个 v* tag> origin/main -- apps/cli packages/core packages/protocol packages/shared`
    - `git diff --name-only <上一个 desktop-v* tag> origin/main -- apps/desktop`
 2. 按组决定：有变更的组 bump 对应 `package.json` 的 `version`；无变更的组不动——不占版本号、不发。三组都没变就不发版。典型形态：
    - 只改了桌面端：只 bump `apps/desktop`，走桌面线，只打 `desktop-v*`。
-   - 改了 `apps/cli`、`packages/core` 或 `packages/protocol`：bump `apps/cli` 与有变更的 core / protocol（二者同步），走 CLI 线，只打 `v*`；桌面端不动。
+   - 改了 `apps/cli`、`packages/core`、`packages/protocol` 或 `packages/shared`：bump `apps/cli` 与有变更的 core / protocol / shared（三者同步），走 CLI 线，只打 `v*`；桌面端不动。
    - 两个产品都有变更：两条线各走各的，版本号互不绑定（可以相同也可以不同）。
 3. 从 main 拉对应产品的 release 线并推送远端，例如 `git branch release/cli/1.0.1 main && git push -u origin release/cli/1.0.1`。
 4. 在该产品子包的 CHANGELOG 顶部（桌面 `apps/desktop/CHANGELOG.md`，CLI `apps/cli/CHANGELOG.md`）新增该版本的段落，写清版本号与日期。
@@ -86,7 +86,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 发布前置条件：
 
 - tag 名与对应包的 `version` 一致：npm 是 `v` + `apps/cli` 的版本（不一致会在 `Verify tag matches apps/cli package version` 步骤失败），桌面端是 `desktop-v` + `apps/desktop` 的版本（tag 所在的提交还必须在 main 上，workflow 会校验）。
-- 空变更防护：`v*` tag 相对上一个 `v*` tag 在 `apps/cli`、`packages/core`、`packages/protocol` 下没有任何 diff，`release.yml` 失败；`desktop-v*` tag 相对上一个 `desktop-v*` tag 在 `apps/desktop` 下没有任何 diff，`desktop-release.yml` 失败。没变更就别打 tag（见「版本准备」）。
+- 空变更防护：`v*` tag 相对上一个 `v*` tag 在 `apps/cli`、`packages/core`、`packages/protocol`、`packages/shared` 下没有任何 diff，`release.yml` 失败；`desktop-v*` tag 相对上一个 `desktop-v*` tag 在 `apps/desktop` 下没有任何 diff，`desktop-release.yml` 失败。没变更就别打 tag（见「版本准备」）。
 - CHANGELOG 已按实际交付校准：`release.yml` 要求 `apps/cli/CHANGELOG.md` 有该版本的段落；桌面端的 Release 说明直接取自 `apps/desktop/CHANGELOG.md` 的该版本段落，找不到就中止。
 - `pnpm run lint`、`pnpm exec vitest run`、`pnpm run build` 全绿。
 

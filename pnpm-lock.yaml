@@ -270,6 +270,9 @@ importers:
       '@wayang-ai/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@wayang-ai/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
 
   apps/desktop:
     dependencies:
@@ -325,6 +328,9 @@ importers:
       '@wayang-ai/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@wayang-ai/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -379,6 +385,9 @@ importers:
       '@wayang-ai/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@wayang-ai/shared':
+        specifier: workspace:*
+        version: link:../shared
       ai:
         specifier: ^6.0.218
         version: 6.0.218(zod@4.3.6)
@@ -438,6 +447,34 @@ importers:
       '@types/lodash-es':
         specifier: ^4.17.12
         version: 4.17.12
+      eslint:
+        specifier: ^9.0.0
+        version: 9.39.4(jiti@2.7.0)(supports-color@7.2.0)
+      fast-glob:
+        specifier: ^3.3.3
+        version: 3.3.3
+      tsup:
+        specifier: ^8.5.1
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.8)(supports-color@7.2.0)(typescript@5.9.3)(yaml@2.9.0)
+      typescript:
+        specifier: ^5.8.0
+        version: 5.9.3
+      typescript-eslint:
+        specifier: ^8.58.0
+        version: 8.58.0(eslint@9.39.4(jiti@2.7.0)(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+      vitest:
+        specifier: ^4.1.2
+        version: 4.1.3(@opentelemetry/api@1.9.0)(@types/node@22.19.17)(happy-dom@21.0.4)(vite@8.0.6(@types/node@22.19.17)(esbuild@0.27.7)(jiti@2.7.0)(sass@1.108.2)(yaml@2.9.0))
+
+  packages/shared:
+    dependencies:
+      '@wayang-ai/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@eslint/js':
+        specifier: ^9.0.0
+        version: 9.39.4
       eslint:
         specifier: ^9.0.0
         version: 9.39.4(jiti@2.7.0)(supports-color@7.2.0)

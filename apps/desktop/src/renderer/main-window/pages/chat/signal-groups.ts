@@ -1,4 +1,5 @@
 import { ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
+import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { isAskUserTool } from './rows/ask-records';
 import { parsePermissionDecision, parseWorkerAnswer } from './rows/paired-events-model';
@@ -140,7 +141,7 @@ function countGroup(items: DisplayItem[]): GroupCounts {
         case 'respond_inquiry':
           if (!inquiryIds.has(parseWorkerAnswer(section.text).inquiryId ?? '')) c.inquiries += 1;
           break;
-        case 'skip_reply':
+        case SKIP_REPLY_TOOL_NAME:
           break;
         default:
           if (INSPECT_TOOLS.has(section.toolName ?? '')) c.inspections += 1;
