@@ -27,10 +27,11 @@ const LEAD_COLOR: Record<PairedTool['status'], string> = {
 
 export function ToolRendererItem({ tool, renderer }: { tool: PairedTool; renderer: ToolRenderer }) {
   const [open, setOpen] = useState(false);
-  // 会话的工作区根经 context 注入（chat-area / worker-conversation 各 Provider 一个值），
-  // 范围字段据此把相对入参补全成绝对路径；锚点未取回时是 undefined，字段退「原样标注」分支。
-  const workspaceRoot = useContext(WorkspaceRootContext);
-  const ctx = buildToolRenderContext(tool, workspaceRoot);
+  // 会话锚点（工作区根 + 用户 home）经 context 注入（chat-area / worker-conversation 各
+  // Provider 一个值）：范围字段按根补全相对入参与缺省、按 home 展开 `~` 入参；锚点未取回时
+  // 是 undefined，字段退「原样标注」分支。
+  const anchor = useContext(WorkspaceRootContext);
+  const ctx = buildToolRenderContext(tool, anchor);
   // 轻量条目不声明图标：统一走注册表的缺省图标（颜色同样只说状态）。
   const Icon = renderer.icon ?? DEFAULT_TOOL_ICON;
   const failed = tool.status === 'error';

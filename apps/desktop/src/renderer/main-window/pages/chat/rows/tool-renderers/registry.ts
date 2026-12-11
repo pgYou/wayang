@@ -27,15 +27,32 @@ export interface ToolRenderContext {
    * 该行所属会话的工作区根（issue #130）：controller 时间线是 controllerWorkspace，
    * worker 会话是任务 workspace（回退 controllerWorkspace）。锚点未取回 / 测试环境时
    * undefined，范围字段退「原样标注」分支。经 WorkspaceRootContext 注入，不逐层传 prop。
+   * 只承担相对入参的拼接与缺省补全——`~` 入参的展开基准是 home，不走它。
    */
   workspaceRoot?: string;
+  /**
+   * `~` 入参的展开基准（issue #130）：用户 home，对齐执行语义——core 的结构化工具执行时
+   * 经 expandHome 把 `~` / `~/…` 展开到进程 home（read_file / search_files 等都调它），
+   * bash 里的 `~` 则由 shell 按 $HOME 展开，两条路径都从不按会话根。经 WorkspaceRootContext
+   * 注入；未取回时 `~` 入参原样展示（绝不退回按根展开）。
+   */
+  home?: string;
+}
+
+/** 会话锚点：root 与 home 两个语义不同的基准（issue #130 修正后拆开）。 */
+export interface WorkspaceAnchor {
+  /** 会话的工作区根：相对入参拼接与缺省补全的基准。 */
+  root?: string;
+  /** 用户 home：`~` 入参的展开基准。 */
+  home?: string;
 }
 
 /**
- * 工作区根的注入通道：chat-area（controller 时间线）与 worker-conversation（worker 会话）
+ * 会话锚点的注入通道：chat-area（controller 时间线）与 worker-conversation（worker 会话）
  * 各自 Provider 一个值，中间的 timeline-block / render-row / AssistantRow 不用改签名。
+ * root 管相对路径与缺省；home 管 `~`——worker 会话里两者不相等（任务 workspace ≠ 用户 home）。
  */
-export const WorkspaceRootContext: Context<string | undefined> = createContext<string | undefined>(undefined);
+export const WorkspaceRootContext: Context<WorkspaceAnchor | undefined> = createContext<WorkspaceAnchor | undefined>(undefined);
 
 /** 一行字段的取值：返回 undefined / 空串即不渲染这一字段（参数缺失不是错误）。 */
 export type FieldValue = (ctx: ToolRenderContext) => string | undefined;

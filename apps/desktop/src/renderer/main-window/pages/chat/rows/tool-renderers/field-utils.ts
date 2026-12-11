@@ -1,5 +1,5 @@
 import type { PairedTool } from '../paired-tool';
-import type { FieldValue, ToolRenderContext } from './registry';
+import type { FieldValue, ToolRenderContext, WorkspaceAnchor } from './registry';
 
 /**
  * 字段取值的小工具：所有读取都是防御式的——transcript 里的参数来自三个通道、形态不一
@@ -33,9 +33,9 @@ export function parseResult(raw: string | undefined): unknown {
   }
 }
 
-/** 从 PairedTool 建渲染上下文：参数与结果各解析一次，字段函数只读现成的值。workspaceRoot 来自 WorkspaceRootContext（issue 130）。 */
-export function buildToolRenderContext(tool: PairedTool, workspaceRoot?: string): ToolRenderContext {
-  return { tool, args: parseArgs(tool.callArgs), result: parseResult(tool.resultText), workspaceRoot };
+/** 从 PairedTool 建渲染上下文：参数与结果各解析一次，字段函数只读现成的值。会话锚点（根与 home）来自 WorkspaceRootContext（issue 130）。 */
+export function buildToolRenderContext(tool: PairedTool, anchor?: WorkspaceAnchor): ToolRenderContext {
+  return { tool, args: parseArgs(tool.callArgs), result: parseResult(tool.resultText), workspaceRoot: anchor?.root, home: anchor?.home };
 }
 
 /** 标量转展示文本：string 原样（去首尾空白）、number / boolean / bigint 转字符串，其余 undefined。 */
@@ -71,29 +71,35 @@ export function firstArg(...paths: string[]): FieldValue {
 }
 
 /**
- * 检索范围字段的取值（issue 130）：与 firstArg 同口径读第一个读得出的标量，然后按会话的
- * 工作区根补全成绝对路径——与 core 的解析基准一致（相对入参按 deps.cwd 归一）：
+ * 检索范围字段的取值（issue 130）：与 firstArg 同口径读第一个读得出的标量，再按会话锚点补全
+ * 成绝对路径——对齐执行语义（不是显示约定）：相对入参按会话根归一（core 里 deps.cwd 的基准），
+ * `~` 入参按用户 home 展开——core 的结构化工具（read-file / search-files / search-content /
+ * edit-file 等）执行前都先经 expandHome 把 `~` / `~/…` 展开到进程 home，bash 里的 `~` 由
+ * shell 按 $HOME 展开，两条执行路径都不按会话根（home-expansion.ts 明说该锚点 "never a
+ * Wayang flag or the session layout"）：
  * - 入参缺省：有根 → 根本身；没根 → 「(工作区根目录)」占位。
- * - `~` 开头：有根 → 按根展开成绝对路径（桌面端 controller 根即 home）；没根 → 原样。
+ * - `~` / `~/…`：有 home → 展开成 home 下的绝对路径；没 home → 原样，不加根。
+ *   `~<name>`（别的用户的 home）core 视为不可解析（expandHome 报 unresolvable），同样原样。
  * - `/` 开头：原样。
  * - 相对路径：有根 → 拼到根下再做纯字符串规范化；没根 → 原样 +「（相对路径）」标注。
- * 「没有根」只出现在测试里，或锚点还没取回来的时候。
+ * 「没有根 / home」只出现在测试里，或锚点还没取回来的时候。
  */
 export function scopePath(...keys: string[]): FieldValue {
-  return ({ args, workspaceRoot }) => {
+  return ({ args, workspaceRoot, home }) => {
     let raw: string | undefined;
     for (const key of keys) {
       raw = scalarText(readPath(args, key));
       if (raw !== undefined) break;
     }
     if (raw === undefined) return workspaceRoot ?? '(工作区根目录)';
-    if (workspaceRoot === undefined) {
-      return raw.startsWith('/') || raw.startsWith('~') ? raw : `${raw}（相对路径）`;
+    // `~` 固定按用户 home 展开，与有没有会话根无关；`~<name>` core 不可解析，原样。
+    if (raw.startsWith('~')) {
+      if (home === undefined || (raw !== '~' && !raw.startsWith('~/'))) return raw;
+      return normalizeLexicalPath(raw === '~' ? home : `${home}/${raw.slice(2)}`);
     }
     if (raw.startsWith('/')) return raw;
-    // `~` 与相对路径同走「按根拼接」：尾段去掉 `~`（或直接是相对值），拼接后统一规范化。
-    const relative = raw.startsWith('~') ? raw.slice(1) : raw;
-    return normalizeLexicalPath(`${workspaceRoot}/${relative}`);
+    if (workspaceRoot === undefined) return `${raw}（相对路径）`;
+    return normalizeLexicalPath(`${workspaceRoot}/${raw}`);
   };
 }
 

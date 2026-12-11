@@ -92,8 +92,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
   const sessionId = useConnectionStatus().sessionId;
 
-  // controller 时间线的工作区根（issue #130）：桌面端 controllerWorkspace 即 home，工具行的
-  // 检索范围按它把相对入参补全成绝对路径。锚点未取回时是 undefined，范围字段退原样标注分支。
+  // controller 时间线的会话锚点（issue #130）：根 = controllerWorkspace，home = 锚点里的
+  // home（桌面端 controllerWorkspace 恰好就是 home，但 `~` 的展开仍按 home 走，不借根）。
+  // 锚点未取回时是 undefined，范围字段退原样标注分支。
   const anchors = useWorkspaceAnchors();
 
   const conversationItems = useMemo(
@@ -222,7 +223,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
     !busy;
 
   return (
-    <WorkspaceRootContext.Provider value={anchors?.controllerWorkspace}>
+    <WorkspaceRootContext.Provider value={anchors ? { root: anchors.controllerWorkspace, home: anchors.home } : undefined}>
       <StopFollowingProvider value={onProgrammaticScroll}>
         <div className="relative min-h-0 flex-1 ">
         <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">

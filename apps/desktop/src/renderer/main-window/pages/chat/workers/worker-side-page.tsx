@@ -156,12 +156,14 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
               {/* 会话区的最小可见高度：详情卡展开后限高、可收缩，这里兜住底部，详情再长列表也不会被挤没。 */}
               <div className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
                 {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。
-                    会话根取任务 workspace，早于 workspace 机制的任务回退 controller 会话根。 */}
+                    会话根取任务 workspace，早于 workspace 机制的任务回退 controller 会话根；
+                    home 另按锚点传入——`~` 入参的展开基准是用户 home，与根无关（issue #130）。 */}
                 <WorkerConversation
                   workerId={active.workerId}
                   state={conversation}
                   active={running}
                   workspaceRoot={task?.workspace?.path ?? anchors?.controllerWorkspace}
+                  workspaceHome={anchors?.home}
                 />
               </div>
               {running ? (

@@ -204,7 +204,7 @@ describe('field extraction is defensive', () => {
     expect(path.kind).toBe('path');
     expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts"}' })))).toBe('(工作区根目录)');
     expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' })))).toBe('src（相对路径）');
-    expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' }), WS))).toBe(`${WS}/src`);
+    expect(path.value(buildToolRenderContext(tool({ callArgs: '{"pattern":"**/*.ts","path":"src"}' }), { root: WS }))).toBe(`${WS}/src`);
   });
 
   it('run_process: exit code, signal, duration and background start are read from the JSON result', () => {
@@ -450,7 +450,7 @@ describe('field mapping of the lightweight entries', () => {
     expect(fieldsOf('other').output.value(ctx({}, '[diff: a.ts]'))).toBe('[diff: a.ts]');
   });
 
-  it('scope fields (issue #130): every search-scope field is kind path and resolves against the workspace root', () => {
+  it('scope fields (issue #130): every search-scope field is kind path and resolves against the session anchors (root for relative, home for ~)', () => {
     // search_files / Glob（复用同一个 renderer）/ search_content / Grep / ACP 的「路径」字段。
     const scopeFields: Array<[string, string]> = [
       ['search_files', 'path'],
@@ -465,15 +465,21 @@ describe('field mapping of the lightweight entries', () => {
     }
     // ACP 的路径字段读两个键名，第一个读得出的生效。
     expect(fieldsOf('read').path.value(ctx({ path: '/abs/a.ts' }, 'ok'))).toBe('/abs/a.ts');
-    // 有根：缺省 → 根；`~` → 按根展开；`/` 开头原样；相对拼到根下并做纯字符串规范化。
-    const withRoot = (args: Record<string, unknown>): ToolRenderContext => buildToolRenderContext(tool({ callArgs: JSON.stringify(args) }), WS);
+    // 有根有 home（双基准，issue #130 修正）：缺省 → 根；`~` → 按 home 展开（执行语义，见
+    // core 的 expandHome——read_file / search_files 等执行时都把 `~` 展开到进程 home）；
+    // `/` 开头原样；相对拼到根下并做纯字符串规范化。
+    const HOME = '/Users/x';
+    const withRoot = (args: Record<string, unknown>): ToolRenderContext => buildToolRenderContext(tool({ callArgs: JSON.stringify(args) }), { root: WS, home: HOME });
     expect(fieldsOf('search_content').path.value(withRoot({ query: 'x' }))).toBe(WS);
-    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~' }))).toBe(WS);
-    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~/notes' }))).toBe(`${WS}/notes`);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~' }))).toBe(HOME);
+    expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '~/notes' }))).toBe(`${HOME}/notes`);
     expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: '/abs/dir' }))).toBe('/abs/dir');
     expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: 'src/../lib' }))).toBe(`${WS}/lib`);
     expect(fieldsOf('search_content').path.value(withRoot({ query: 'x', path: './src//a' }))).toBe(`${WS}/src/a`);
-    // 没根：`~` / 绝对原样，相对加标注，缺省仍是占位。
+    // 只有根没有 home（锚点残缺）：`~` 原样——绝不退回按根展开（#130 修掉的错误行为）。
+    const rootOnly = (args: Record<string, unknown>): ToolRenderContext => buildToolRenderContext(tool({ callArgs: JSON.stringify(args) }), { root: WS });
+    expect(fieldsOf('search_content').path.value(rootOnly({ query: 'x', path: '~/notes' }))).toBe('~/notes');
+    // 没根没 home：`~` / 绝对原样，相对加标注，缺省仍是占位。
     expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: '~/notes' }))).toBe('~/notes');
     expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: '/abs/dir' }))).toBe('/abs/dir');
     expect(fieldsOf('search_content').path.value(ctx({ query: 'x', path: 'src' }))).toBe('src（相对路径）');
