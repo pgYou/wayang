@@ -1,203 +1,190 @@
-# Issue #122 调研与方案：controller 支持读文件 / 查文件
+# issue #122 方案：controller 支持读文件与查内容
 
-基线：main @ 7b4ae8a（2026-12-10）。只读调研，未改任何文件。行号均指该基线。
+> 状态：正式方案，待实施（未改代码）。行号基线 release/desktop/1.1.0 @ c3d64ec。
+> 路径约定：core 的路径省略 `packages/core/src/` 前缀，`services/tools/` 下的文件只写文件名；desktop 的路径省略 `apps/desktop/src/` 前缀。
 
-标注约定：【已核实】= 本次读过对应代码或 issue 原文；【推断】= 由已核实证据推出、未直接读码确认；【待核实】= 受调研步数预算限制未读到，实施前需补看。
+## 0. 方案
 
-## 0. 结论
+- 问题：controller 的 18 个工具里只有 `search_files` 能碰文件系统，而且只返回文件名。worker 做完了，它只能看 worker 的汇报，要核实就得再派一个 worker 去查。
+- 做法：给 `read_file`、`search_content` 两个工厂各加一个 controller 形态，与 `search_files` 的双形态同一做法：传入 `userHome` 就在工具内走策略门。工具名、参数面都不变。
+- 提示词写的是什么时候验证、怎么把验证做小做快，不是鼓励多用这些工具。每轮读取预算在工具层硬拦：一轮之内三个读类工具合计超过上限，之后的调用直接返回错误，不执行，并提示把剩下的检查交给 worker（2.5）。上限不写在 core 里：core 暴露参数并给默认值 5，desktop 显式传 5，CLI 不传。
+- 可读范围沿用 `search_files` 的口径：home 之内、敏感列表之外（`services/tools/permission-rules/file-access.ts:23-24` 写明 controller 的读范围就是 home）。controller 的工具没有审批通道，策略判为 `ask` 的一律拒绝，并返回明确的错误。
+- controller 形态的默认值比 worker 形态严：输出按传输硬上限 8000 字符收紧，`read_file` 默认脱敏，`search_content` 必须显式给目录。
+- 改动面：core（三个工具工厂、注册表、一个共用的读门、每轮读取预算及其参数、提示词）；desktop 在入口传读取上限，另改一行测试清单；CLI 不用改。
+- 合流方式：core 改动，随 `release/desktop/1.1.0` 合流，合入 main 后不发 CLI 版本。合入 commit 引 `Fixes #122`。
 
-1. 缺口确认：`createControllerTools` 共 18 个工具，面向文件系统的只读工具只有 `search_files`（按文件名 glob）；缺 `read_file`（内容读取）与 `search_content`（内容检索）。`inspect_json` 也没有，但不在 #122 的期望行为与验收内。【已核实 index.ts:169-240】
-2. worker 版 `read_file` / `search_content` 工厂只依赖 `cwd`，没有 worker 会话上下文耦合，可直接复用同一工厂；controller 版只需加「策略门 + 更紧的默认上限」，做法沿用 `searchFilesTool` 已有的双形态先例（传 `userHome` 即走 controller 门禁）。【已核实】
-3. 权限口径：controller 自己的工具没有交互审批通道，现有先例是工具内策略门（home 边界 + 敏感列表，`ask` 视为拒绝）。`permission-bridge` 的 `SAFE_WAYANG_MCP_TOOLS` 只管 ACP worker 经 MCP 桥调用的工具，与 controller 自身工具无关，本次不动。建议：只读能力免交互审批，按策略硬约束放行 / 拒绝。【已核实 + 建议】
-4. 命名建议复用 `read_file` / `search_content`（与 controller 现有 `search_files` 同名复用先例一致）；桌面端大概率零新增注册即可复用现有渲染。【推断，见 6.2】
-5. 提示词指引写进 `controller-prompt.ts`（内置默认，属 #120 的第一层），先硬编码，不依赖 #120 注入机制；`controller-rules.ts` 是启动期 AGENTS.md 加载器，不适合放这段。
-6. 主要风险是上下文成本（#97）与 `search_content` 的同步 grep 阻塞 controller 事件循环。
+## 1. 现状
 
-## 1. 现状调研
+### 1.1 controller 的文件类工具
 
-### 1.1 controller 工具注册表全貌（`packages/core/src/services/tools/index.ts:169-240`）
+- `createControllerTools`（`services/tools/index.ts:170-241`）里只有 `search_files`（`:227`）读文件系统。它按文件名 glob，结果没有条数上限（`search-files.ts:69-70`），默认根是 controller 的 cwd。
+- 桌面端 controller 的 cwd 是 home（`shared/platform-config.ts:169`）。所以不带 `path` 的 `search_files` 搜的是整个 home。
+- 一轮 controller 运行最多 50 个工具步（`services/agents/controller-agent/turn-run.ts:96`），读类调用没有任何次数限制。工具集在 `services/agents/controller-agent/agent-base.ts:81` 统一包了一层执行记录，这层包装每轮开始时随 `recorder.beginTurn()` 复位（`turn-run.ts:70`）。
 
-| 工具 | 注册行 | 注入依赖 | 用途（按命名与依赖归纳） |
-| --- | --- | --- | --- |
-| add_task | 171-186 | addTask、工作区校验、getTurnContext、permissionConfig 等 | 建任务并派发 worker |
-| list_tasks | 187 | listTasks | 列任务 |
-| cancel_task | 188-191 | cancelTask、abortWorker | 取消任务并中止 worker |
-| get_task_detail | 192-196 | getTask、getWorkerConversation、readTranscriptWindow | 查任务详情 |
-| read_worker_conversation | 197-208 | sessionDir、会话 / transcript 读取函数 | 读 worker 会话窗口 |
-| get_worker_status | 209-220 | listWorkers、readTranscript 等 | 查 worker 状态 |
-| update_task | 221 | updateTask | 改任务 |
-| query_signals | 222 | queryMessages | 查信号 |
-| skip_reply | 223 | 无 | 本轮静默 |
-| read_notebook | 224 | getNotebook | 读笔记 |
-| update_notebook | 225 | setNotebook | 写笔记 |
-| search_files | 226 | cwd、userHome | 按文件名 glob 搜文件 |
-| ask_user_question | 227 | inquire | 问用户 |
-| chat_worker | 228-230 | sendMessageToWorker | 给 worker 发消息 |
-| respond_permission | 231-233 | resolvePermission | 回应 worker 的权限请求 |
-| respond_inquiry | 234-236 | resolveInquiry | 回应 worker 的询问 |
-| use_skill | 237 | registry | 加载技能 |
-| dispose_worker | 238 | disposeWorker | 释放 worker |
+### 1.2 worker 版的两个工厂
 
-与 issue #122 正文列出的 18 个工具完全一致。worker 侧对照（index.ts:242-259）：`read_file: readFileTool({ cwd })`（246）、`search_files: searchFilesTool({ cwd })`（250）、`search_content: searchContentTool({ cwd })`（251）。
-
-### 1.2 worker 版实现与复用评估
-
-| 维度 | read_file（read-file.ts） | search_content（search-content.ts） | search_files（search-files.ts，已有 controller 形态） |
-| --- | --- | --- | --- |
-| 工厂签名 | `readFileTool({ cwd })`（41） | `searchContentTool({ cwd })`（13） | `searchFilesTool({ cwd, userHome? })`（7） |
-| 会话上下文耦合 | 无（无 sessionDir / 权限中间件 / transcript 依赖） | 无 | 无 |
-| 访问门禁 | 无，靠工厂外的 permission middleware | 无 | 传 `userHome` 即走 `decideAccess`（41-61） |
-| 输出上限 | 默认 500 行（8）；`maxChars` ≤ `MAX_RESULT_CHARS`、`maxLineChars`，均带显式截断标记（79-89） | 无；仅 execSync `maxBuffer` 1MB（38-42） | 无条数上限（69-70） |
-| 其他 | 先脱敏后截断（63-65）；整文件读入后再切片（62） | 同步 `execSync` 跑 grep，超时 15s（38）；路径只 `resolve`、未经策略规范化（34） | fg 忽略 node_modules / .git（63-67） |
-
-复用评估：不需要抽新的公共 util。两个工厂本身就是纯 `(path, 参数) → 文本` 函数，直接在同一工厂上加可选参数即可；`searchFilesTool` 已经是「同一工厂、`userHome` 有无决定是否门禁」的先例（search-files.ts:9-14 的注释明确说明 worker 形态留给中间件、controller 形态走共享策略）。
-
-### 1.3 权限与审批口径
-
-三条彼此独立的路径：
-
-- worker（puppet）工具：由 permission middleware 按 worker 自己的范围（task workspace / task allowedDirs / config）套同一套策略。【已核实 search-files.ts:9-13 注释；中间件本体待核实】
-- controller 自身工具：没有交互审批通道，`ask` 一律按拒绝处理；`search_files` 的做法是在工具内调用 `decideAccess({ access: 'read', userHome, cwd, path })`，敏感路径与「home 之外」分别返回两种措辞的 `[ERROR]`，并回显调用方给的路径而非规范化后的真实路径（search-files.ts:41-61）。`respond_permission` 是用来回应 worker 请求的，不是 controller 给自己申请审批的通道。
-- ACP 桥（第三方 worker 经 MCP 调 wayang 工具）：`SAFE_WAYANG_MCP_TOOLS = { update_progress, ask_question }` 是显式枚举，注释写明「不做前缀匹配、注册表里新增的工具默认仍在审批门后」，且这些工具「不做文件系统 IO」；其余一律 ask。（permission-bridge.ts:141-153、193-203）
-
-结论：给 controller 加读文件 / 查内容，不需要也不应该改 `SAFE_WAYANG_MCP_TOOLS`（往里加一个做文件 IO 的工具会破坏该集合的不变量）。验收第 5 条「ACP 桥不受影响」靠「不动这个枚举」来满足。
-
-### 1.4 上下文成本约束（#97）
-
-#97 正文给出的放大因子与本设计直接相关的有两条：工具结果原样落库、随每次唤醒全量重发；单次唤醒内 maxSteps 50，每个 tool-call 步都重发完整上下文。controller 是会话级长生命周期代理，所以读进来的内容是「永久占位」的成本，每次读还要额外付一次全上下文请求。设计上必须同时约束单次输出的体积和读取次数。
-
-### 1.5 提示词现状
-
-- `controller-rules.ts` 是启动期规则加载器：只读 `<userHome>/AGENTS.md` 与 `<cwd>/AGENTS.md` 各一次，渲染成 `# Project rules` 段落，字节上限 32KB，prompt「static per process」（controller-rules.ts:1-22、41、67）。它是用户项目规则的通道，不是内建行为指引的载体。
-- `controller-prompt.ts` 共 458 行，内部分节与现有工具相关段落的位置、行文风格本次未读。【待核实】现有测试 `__tests__/controller-prompt-workers.test.ts`、`controller-rules.test.ts` 存在。
-
-### 1.6 桌面渲染注册表
-
-`ToolRenderer { name, icon?, label, summary?, fields }`，按裸工具名查找，未命中走 DefaultToolItem 兜底；两种登记形态：首批 7 个工具各占一个文件（含 `renderers/read-file.ts`），其余是按通道汇成的轻量数据表（`renderers/controller-tools.ts` 等）。（registry.ts:4-15、56-73）
-
-## 2. 方案设计
-
-### 2.1 工具：复用命名 + 同一工厂加 controller 形态
-
-```ts
-// read-file.ts —— 工厂扩展（worker 调用点不传新参数，行为不变）
-export function readFileTool(deps: {
-  cwd: string;
-  userHome?: string;         // controller 形态：按共享策略门禁
-  defaultMaxLines?: number;  // controller 形态收紧默认值
-  defaultMaxChars?: number;
-  defaultMaxLineChars?: number;
-}) { /* ... */ }
-
-// index.ts —— createControllerTools 内新增两行
-read_file: readFileTool({ cwd: deps.cwd, userHome: deps.userHome,
-  defaultMaxLines: 200, defaultMaxChars: 12000, defaultMaxLineChars: 1000 }),
-search_content: searchContentTool({ cwd: deps.cwd, userHome: deps.userHome, maxResultLines: 200 }),
-```
-
-- 参数面保持与 worker 版一致：`path` / `offset` / `limit` / `maxChars` / `maxLineChars` / `redact`。任务里提到的 `maxBytes` 建议落成 worker 同名的 `maxChars`（字符口径），不新造参数名，便于结果格式一致和桌面字段复用。
-- 默认值收紧（建议值，实施时可调）：行数 500 → 200；未显式传 `maxChars` 时套默认总上限 12000 字符；默认单行上限 1000 字符，防止单条超长行（如 JSONL 记录）吃光整个预算。显式传入的上限仍受 `MAX_RESULT_CHARS` 约束。工具 description 需按生效的默认值生成。
-- 门禁顺序：`expandHome` → `normalizePath(expanded, { base: workspace })` → `decideAccess({ access: 'read', ... })` → 通过后读规范化路径；拒绝时返回 `[ERROR] read_file: refusing to read "<调用方路径>" — ...`，措辞结构照搬 search-files.ts:55-60。`read_file` 必须逐文件门禁（敏感列表是文件级的），不能只门禁所在目录。
-- `search_content` 的 controller 形态要补两点 worker 版没有的东西：
-  1. 目录门禁同 `search_files`，并对命中的每个文件再过一次 `decideAccess` 做结果后过滤。原因：只门禁搜索目录挡不住「允许目录里的敏感文件」，对 `search_files` 只泄露文件名，对 `search_content` 会泄露内容行。
-  2. 结果条数上限（如 200 行）并加截断提示。
-- `search_content` 当前用 `execSync`，最长同步阻塞 15 秒。若 puppet worker 与 controller 同进程，这 15 秒会卡住 controller 的信号处理与心跳。【推断，同进程与否待核实】建议 controller 形态走异步 `execFile`（参数数组，不拼 shell 字符串），worker 路径保持不动。
-
-### 2.2 注册与口径同步
-
-只改 `createControllerTools`（index.ts:169-240）加两个条目；`createWorkerTools` 的 246、251 两行不动。是否还有别处枚举 controller 工具名（policy 的工具名枚举、测试断言、CLI 展示映射）需要同步，本次未查。【待核实】
-
-### 2.3 提示词指引（写进 controller-prompt.ts）
-
-新增一节「工作方式：自行做简单验证与信息收集」。以下是草案，实施时按该文件现有分节与行文风格改写：
-
-```
-## Verify and gather context yourself (within limits)
-
-Use `search_files`, `search_content` and `read_file` for lightweight checks instead of forwarding everything:
-
-- Spot-check worker deliverables: read the changed file around the reported lines (`offset` / `limit`),
-  or `search_content` for a key symbol or config key the worker claims to have added or changed.
-  Compare against the task's acceptance criteria; do not rely on the worker's self-report alone.
-- Gather context before planning: read the relevant config, type definitions or AGENTS.md sections
-  so task descriptions are precise.
-
-Boundaries — these tools are for verification and information gathering, NOT for doing the work:
-
-- Never edit files or run commands: anything that produces changes, needs many reads, or needs a
-  build / test run is a worker task (dispatch it, or chat with the worker).
-- Keep reads targeted and small: locate first, then read only the lines you need. Every result stays
-  in your context for the rest of the session and is re-sent on every wake-up, so a large read is a
-  lasting cost. If a check needs more than a handful of reads, delegate it.
-- Reads are limited to the user's home directory; sensitive locations are refused. A refusal is
-  final: do not retry with alternate paths.
-```
-
-硬边界其实由工具集保证（controller 没有 `write_file` / `edit_file` / `bash`，物理上改不了东西），提示词管的是软边界：步数、读取量、别替 worker 干活。
-
-### 2.4 与 #120 的关系：先硬编码
-
-建议直接写进 `controller-prompt.ts`，不等注入机制。理由：#120 第一层明确「内置提示词继续随版本调优，prompts/ 仍是默认值唯一来源」，本段就属于这一层；#120 未落地，等它会阻塞 #122。两者的衔接点只有快照测试：#120 验收要求「未配置覆盖时与现状逐字一致」，所以后落地的一方要基于先落地的一方拍基线。若同版交付，建议 #122 先合，#120 在其上做快照；若 #120 先合，#122 改 prompt 时同步更新快照断言（这是预期的默认值变更，不是回归）。#120 落地后选择「整段替换」的用户会丢掉这段指引，属其设计内的行为。
-
-### 2.5 权限范围
-
-- 现状：controller 没有独立的 allowedDirs 配置。`ControllerToolDeps.permissionConfig` 只注入给 `add_task` 用来校验任务 `allowedDirs` 的边界（index.ts:73-84，仅 grep 命中行）；controller 现有读范围就是 `search_files` 的 home 边界 + 敏感列表（index.ts:226、search-files.ts:41-61）。
-- 建议：两个新工具沿用同一范围与同一门禁，不新造配置。理由是 controller 要抽查的交付物可能位于主仓之外（AGENTS.md 的 worktree 布局），按任务工作区收窄会挡住正常验证；且与现有先例一致。
-- 审批口径：免交互审批、按策略放行 / 拒绝。这和 issue 字面的「默认需审批」有出入，见 6.1 D2。
-- 可选的后续加固（不进 #122）：给 controller 单独配读根集合；controller 形态默认 `redact: true`。
-
-## 3. 验收映射（issue #122 共 5 条，任务里点名的前 4 条对应前四项）
-
-| 验收条目 | 落地点 | 验证方式 |
+| | `read_file`（`read-file.ts:41`） | `search_content`（`search-content.ts:13`） |
 | --- | --- | --- |
-| 1. 可读指定文件（支持行范围）并按 pattern 检索内容，结果格式与 worker 版一致 | 同一工厂（2.1） | 单测断言同输入下 controller 形态与 worker 形态输出逐字一致（放行场景），含三种截断标记 |
-| 2. permission 有效，拒绝时返回明确错误 | 工具内策略门（1.3、2.1） | 单测覆盖：home 内放行、敏感路径拒绝、home 外拒绝、符号链接祖先指向 home 外拒绝；拒绝文案回显调用方路径 |
-| 3. 提示词含「简单验证 / 信息收集」指引 | controller-prompt.ts 新节（2.3） | prompt 段落断言 / 快照测试 |
-| 4. worker 会话与 transcript 不受影响；工具枚举与 permission 口径同步 | createWorkerTools 调用点不动（index.ts:246、251） | 既有 `read-file.test.ts`、`search-files.test.ts` 保持全绿；controller 工具枚举测试同步更新 |
-| 5. ACP 桥不受影响 | 不动 `SAFE_WAYANG_MCP_TOOLS`（permission-bridge.ts:150-153） | 既有 `permission-bridge.test.ts` 不改且全绿 |
+| 门禁 | 没有，靠 worker 的 permission middleware：读 home 内、工作区外的路径要审批（`permission-rules/file-access.ts:23-29`） | 同左 |
+| 输出 | 默认 500 行（`:8`）；先脱敏后截断（`:63-65`）；`maxChars` 的上限是 8000 | 没有上限 |
+| 其他 | 整文件读入再切片（`:62`），没有体积保护 | 默认目录是 cwd；路径只做 `resolve`（`:34`）；同步 `execSync`，15 秒超时、1 MB 缓冲（`:38-42`）；超时和缓冲超限都落进同一个 catch（`:44-50`），报成 `Exit code 1` |
 
-桌面渲染影响：
+- 传输层对任何工具结果在 8000 字符处硬截断，只补一句 `...(truncated)`（`common.ts:9`、`:17-20`、`:45`）。
+- worker 与 controller 在同一个进程里（`services/task-execute-engine/worker-dispatch.ts:127-150`）。worker 的 `search_content` 现在就会让整个进程停住，最长 15 秒。
 
-- 复用命名方案：`read_file` 已有专用渲染器（renderers/read-file.ts），controller 的工具行按名字命中即可，预计零新增条目。前提是查找按工具名跨通道生效。【推断，待核实 getToolRenderer】`search_content` 目前是否有专用条目也未核实，没有则走 DefaultToolItem 兜底。
-- 若改用新名（`read_controller_file` / `search_controller_content`）：需在 `renderers/controller-tools.ts` 加两条轻量条目——`{ name, label: '读取文件', summary: args.path, fields: path / offset / limit / maxChars + 结果（code，限行） }` 与 `{ name, label: '检索内容', summary: args.query, fields: query / path / include + 结果 }`，并同步 `tool-renderers-coverage` 测试。
+### 1.3 controller 的门禁先例
 
-## 4. 风险
+- `search_files` 的 controller 形态在工具内调 `decideAccess`（`search-files.ts:41-61`）：敏感位置、home 之外各返回一种 `[ERROR]`，回显的是调用方给的路径。它不传配置里的 `sensitiveDirs`，只认内置列表。
+- wayang 自己的路径自 0.8.3 起不在敏感列表里（`infra/permission/policy.ts:41-48`、`:203-208`），`~/.wayang` 和 `~/.wayang.config.json` 都按普通路径处理。worker 读它们会落到「读 home 内要审批」；controller 没有这一层，home 之内直接放行。桌面端的配置文件是 `<dataDir>/config.json`（`shared/platform-config.ts:166-167`），里面是各个 provider 的密钥。
+- `SAFE_WAYANG_MCP_TOOLS`（`services/agents/acp/permission-bridge.ts:150-153`）只管 ACP worker 经 MCP 桥调用的工具，和 controller 自己的工具无关。
 
-| 风险 | 说明 | 对策 |
+### 1.4 提示词与渲染
+
+- `controller-prompt.ts` 的 Planning tools 一节按工具分小节（`:114-226`）。`## Exploring the codebase (search_files)` 在 `:132-143`，末条是「用结果写任务描述，不是替 worker 干活」。Hard constraints 已经写了不执行命令、不写文件（`:352-357`）。文件现在 459 行，硬上限 500。
+- desktop 的工具行注册表按工具名查找，不分通道（`renderer/main-window/pages/chat/rows/tool-renderers/index.ts`）。`read_file`（`renderers/read-file.ts`）和 `search_content`（`renderers/worker-tools.ts`）都已有条目。工具清单在测试里手抄：`__tests__/registry.test.ts:22-25`。
+- CLI 的工具行对没有单独处理的工具名走通用的 `ToolCallRow`（`apps/cli/src/tui/components/chat-area/assistant-step-row.tsx:81-82`）。
+
+## 2. 规格
+
+### 2.1 共用的读门
+
+三个 controller 读工具走同一个门。它从 `search-files.ts:41-61` 抽出来，依次判定：
+
+1. `expandHome`，再 `normalizePath(…, { base: cwd })`，符号链接在这一步解析。
+2. `decideAccess({ access: 'read', userHome, cwd, path, extraSensitiveDirs })`。`extraSensitiveDirs` 取配置的 `permission.sensitiveDirs`，所以 `search_files` 从只认内置列表变为同时认配置里的目录。
+3. 路径落在会话落盘目录 `<dataDir>/sessions` 之下：拒绝。controller 有专门的 transcript 工具，不需要直接读这些文件。
+4. 其余放行，读规范化之后的路径。
+
+- 拒绝返回 `[ERROR] <工具名>: refusing to … "<调用方给的路径>" — <原因>`。三种原因三种措辞：敏感位置、home 之外、wayang 的会话目录。不回显规范化后的真实路径。
+- `search_content` 的门分两层：搜索目录先过门；命中的每个文件再过一次门，被拒的文件不出现在结果里。只挡目录挡不住允许目录里的敏感文件，而内容检索会把文件内容带出来。
+
+### 2.2 `read_file` 的 controller 形态
+
+| 项 | worker 形态 | controller 形态 |
 | --- | --- | --- |
-| 上下文膨胀 | 结果永久进 controller 上下文并每次唤醒重发（#97）；每个读操作本身又是一次全上下文请求 | 默认上限收紧（2.1）+ 提示词约束读取次数（2.3）；上线后按 #97 的用量口径观察 |
-| 同步 grep 阻塞 | `execSync` 最长 15 秒（search-content.ts:38），可能卡住同进程的 controller | controller 形态改异步 `execFile` |
-| 敏感内容经内容检索泄露 | 只门禁目录挡不住允许目录内的敏感文件 | 命中文件逐个过策略后过滤（2.1） |
-| controller 越界干活 | 把步数花在自己读而不是派发 | 结构上无写 / 执行工具；提示词写明边界 |
-| 与 #120 的落地顺序 | 快照基线互相影响 | 见 2.4 |
-| 正则方言 | query 直接交给 grep（BRE），LLM 易写 JS 风格正则 | 低风险，description 里点明；worker 版同样存在 |
-| 路径规范化差异 | worker 版 `search_content` 只 `resolve`、未规范化；本次只给 controller 形态补规范化，worker 行为不动 | 明确不改 worker 路径，满足验收第 4 条 |
+| 默认行数 | 500 | 200 |
+| 默认总长 | 不设，由传输层截断 | 正文 6000 字符，超出带 `[Truncated]` 说明 |
+| 默认单行上限 | 不设 | 1000 字符 |
+| 默认脱敏 | 关 | 开 |
+| 文件体积 | 整文件读入 | 超过 16 MB 拒绝读取 |
+| 参数 | `path`、`offset`、`limit`、`maxChars`、`maxLineChars`、`redact` | 相同 |
 
-顺带发现（不在 #122 范围）：controller 现有的 `search_files` 结果没有条数上限（search-files.ts:69-70），大范围 glob 同样会撑爆上下文。
+- 6000 是正文上限：正文加上末尾的截断说明要留在 8000 以内，说明才不会被传输层切掉。
+- 默认脱敏针对的是 1.3 的第二条：home 之内、敏感列表之外，有 wayang 自己的配置文件和其他工具放在 home 里的凭据文件。显式传 `redact: false` 可以关掉。
+- 工具描述按 controller 形态生效的默认值生成。
 
-## 5. 测试与门槛
+### 2.3 `search_content` 的 controller 形态
 
-新增单测：controller 形态 `read_file`（放行、三类拒绝、默认上限生效、与 worker 输出一致）；controller 形态 `search_content`（门禁、敏感文件后过滤、条数截断、grep 退出码 1 返回 No matches found）；prompt 指引段落；controller 工具枚举。门槛：`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`。
+- `path` 必填。桌面端 controller 的 cwd 是 home，缺省等于对整个 home 做内容检索。
+- 改成异步：`execFile('grep', [参数数组])`，不拼 shell 字符串。两个形态一起改，因为它们在同一个进程里跑，worker 形态的同步 grep 同样会停住 controller。输出格式不变。
+- controller 形态默认排除 `node_modules` 和 `.git`（`--exclude-dir`），与 `search_files` 一致。
+- 结果上限：200 行或 6000 字符，先到为准，超出附一句说明。
+- 超时（15 秒）和输出超过缓冲各返回一句明确的 `[ERROR]`；退出码 1 仍是 `No matches found`。两个形态都改。
+- `query` 仍按 grep 默认的正则方言解释，描述里写明。
 
-## 6. 需确认的决策点与待核实项
+### 2.4 `search_files` 的 controller 形态
 
-决策点：
+- 结果上限 200 条，超出附一句说明。它的默认根在桌面端是整个 home，不设上限的结果会直接占满传输上限。
+- 默认根不动。
 
-- D1 命名：复用 `read_file` / `search_content`（推荐，贴合 `search_files` 先例、桌面零改动）还是新名。
-- D2 审批：免交互审批 + 策略门（推荐）还是 issue 字面的「默认需审批」。现有架构下 controller 自身工具没有审批通道，做真审批要新开机制，且会与 #97 的成本目标冲突。
-- D3 `redact` 默认值：建议与 worker 一致默认 false。改成默认 true 的收益有限（敏感文件本就被列表挡住），代价是源码里 `token: user.token,` 这类行会被整段打码，影响验证。
-- D4 提示词：先硬编码（推荐）。
-- D5 上限参数名：`maxChars`（推荐）还是 `maxBytes`。
+### 2.5 每轮读取预算
 
-待核实（实施前补看）：
+- `search_files`、`read_file`、`search_content` 三个工具共用一个计数。一轮 controller 运行之内最多调用 N 次，超出的调用直接返回：
 
-1. `controller-prompt.ts` 的内部分节、现有工具段落的写法与插入位置。
-2. controller 代理装配处是否给 `createControllerTools` 的返回值再包一层 permission middleware（间接证据指向没有）。
-3. `common.ts` 里 `MAX_RESULT_CHARS` 的取值与 `safeExecute` 的错误返回格式。
-4. 桌面 `getToolRenderer` 是否按工具名跨通道查找；`search_content` 现在有无渲染条目；coverage 测试的断言口径。
-5. 是否已有断言 controller 工具枚举的测试需要同步。
-6. `decideAccess` 的完整规则（`sensitiveMode` 取值、`extraWorkspaceRoots` 语义）。
-7. puppet worker 是否与 controller 同进程。
-8. `ControllerToolDeps` 中 `workspaceDir` / `generalWorkspaceDir` / `undeclaredWorkspace` 的语义。
+  ```
+  [ERROR] <工具名>: file-read limit for this turn reached (<N>). This limit is per turn: one turn lasts from the moment you are woken until this reply ends, and the count starts over the next time you are woken. Stop reading files yourself: hand the remaining checks to a worker (add_task), or report what you have verified so far.
+  ```
 
-建议实施顺序：read-file.ts 工厂扩展 → search-content.ts 门禁 + 后过滤 + 上限 → index.ts 注册 → controller-prompt.ts 指引 → 单测 → 桌面确认 → 三道门槛。
+- 被拦的调用不执行，不碰文件系统。它照常作为一次失败的工具调用进 transcript，时间线上看得到。
+- 计数在调用时扣，被读门拒绝的调用也算，换路径试探同样消耗次数。
+- 一轮是 `ControllerLoop` 的一次唤醒（`services/controller-loop.ts:88-107`）：取走当时全部未读信号，跑一次 `run()`。`run()` 在模型不再调工具、调了 `skip_reply`、到 50 步或被用户中断时返回，然后循环回到等待，不轮询。worker 运行期间空闲满 60 秒会有一次心跳唤醒（`:137-147`），同样算一轮。
+- 按轮计数，不按时间窗：连续调用只发生在一轮之内；跨轮的读取要有信号把 controller 叫醒，每轮最多 N 次。
+- 上限由 core 暴露参数、app 定值。`controllerReadLimit?: { perTurn: number | null }` 加在 `serverMain` 的入参上，一路传到 controller 的装配处。不传用 core 的默认值 5；`perTurn` 为 `null` 不限；给数字就是每轮上限，不是正整数在 `serverMain` 入口报错。不进用户配置。
+- CLI 不传这个参数，用默认值。desktop 显式传 `{ perTurn: 5 }`：在 utility 入口传值（`utility/server-host.ts:57-73`），常量放 `utility/server-options.ts`。
+- 实现是包在工具执行外面的一层，写法与执行记录那层相同：在 `agent-base.ts:81` 先包读取预算，再包 `recordToolCalls`，所以被拦的调用也有执行记录。计数器每轮开始时在 `turn-run.ts:70` 复位。三个工具的工厂不感知预算；上限为 `null` 时不包这一层。
+
+### 2.6 提示词
+
+在 `## Exploring the codebase (search_files)` 之后加一小节，写法与相邻小节一致：
+
+```
+## Verifying worker output (read_file, search_content)
+
+A worker's report is its own account. When a task delivers files, check the key change yourself instead of judging by the report alone — small and fast: one search to locate, one short read to confirm.
+
+When to verify:
+- A worker reports a file change as done, and the change matters to what the user asked for.
+- The report is vague or contradicts an earlier result.
+
+When not to verify:
+- Routine or low-risk steps, and results the user can see directly.
+
+Guidelines:
+- Locate first (search_content with a narrow path, or search_files), then read only the lines you need (offset / limit). Every result stays in your context for the rest of the session.
+- A few reads per deliverable. A check that needs many reads, a build or a test run is a worker task — dispatch it.
+- Refusals are final: a read refused by policy or by the per-turn read limit is not retried with another path.
+```
+
+- 不执行命令、不写文件由工具集保证，controller 没有这两类工具。读取次数由 2.5 保证。这一节管的是什么时候该验证。
+- 写进内置默认提示词。#120 的注入机制落地时以它为基线。
+
+## 3. 改动清单
+
+### 3.1 core
+
+- 新增 `services/tools/controller-read-gate.ts`：2.1 的门。`search-files.ts:41-61` 改为调用它。
+- 新增 `services/agents/utils/turn-read-budget.ts`：2.5 的参数类型 `ControllerReadLimit`、默认值、计数器与包装函数。
+- `services/server/main.ts:54-79`、`:112-121`：`ServerMainOptions` 加 `controllerReadLimit`，校验后转给 `runWayangServer`。
+- `server/wayang-server.ts:21-47`、`:62-71`：`WayangServerOptions` 加 `controllerReadLimit`，转给 Supervisor。
+- `services/supervisor.ts:15-54`、`:190-197`：`SupervisorOptions` 加 `controllerReadLimit`，转给 `ControllerAgent.create`。
+- `services/agents/controller-agent.ts:36-43`：`create` 的入参加读取上限，没传时取 core 的默认值。
+- `services/agents/controller-agent/agent-base.ts:81`：`recordToolCalls` 里面先包一层读取预算。
+- `services/agents/controller-agent/turn-run.ts:70`：每轮开始时复位计数器。
+- `read-file.ts`：工厂加 `userHome`、`defaultMaxLines`、`defaultMaxChars`、`defaultMaxLineChars`、`defaultRedact`、`maxFileBytes`。门和体积检查都在读取之前。
+- `search-content.ts`：工厂加 `userHome`、`requirePath`、`excludeDirs`、`maxResultLines`、`maxResultChars`；`execSync` 改 `execFile`；超时和缓冲超限的报错分开。
+- `search-files.ts`：controller 形态加结果上限。
+- `services/tools/index.ts`：`ControllerToolDeps` 加 `sessionsDir`（会话落盘目录）；`createControllerTools` 在 `:227` 之后加 `read_file`、`search_content` 两行。`createWorkerTools` 的两处调用（`:247`、`:252`）不传新参数，行为不变。
+- `services/agents/controller-agent.ts:86-113`：装配时传 `sessionsDir`，取自 `ctx.storagePaths.dataDir`。
+- `services/agents/prompts/controller-prompt.ts`：`:143` 之后加 2.6 的小节。
+- 不动：`permission-bridge.ts`、`infra/permission/policy.ts`。
+
+### 3.2 desktop 与 CLI
+
+- 读取上限：desktop 在 utility 入口传值（`utility/server-host.ts:57-73`），常量放 `utility/server-options.ts`。CLI 不传，用 core 的默认值，不用改。
+- desktop：`renderer/main-window/pages/chat/rows/tool-renderers/__tests__/registry.test.ts:22-25` 的 `CONTROLLER_TOOLS` 加 `read_file`、`search_content`。渲染条目已经有了，不用新增。
+
+### 3.3 测试
+
+| 测试 | 内容 |
+| --- | --- |
+| `services/agents/utils/__tests__/turn-read-budget.test.ts`（新建） | 默认 5：前 5 次放行，第 6 次起拦截，原工具不执行，结果以 `[ERROR]` 开头、写明是本轮的上限并含 `add_task`；三个工具共用计数；复位后恢复；不在名单里的工具不计数；`null` 时不拦；不是正整数被拒 |
+| `server/__tests__/storage-forwarding.test.ts` | `controllerReadLimit` 从 `serverMain` 原样传到 Supervisor；不传时 Supervisor 收到的也是未传，由装配处取默认值 |
+| desktop `utility/__tests__/server-host.test.ts` | `server-options.ts` 导出的上限是 `{ perTurn: 5 }` |
+| `services/tools/__tests__/search-files.test.ts` | 门抽出后原有的拒绝用例不变；配置的 `sensitiveDirs` 被拒；会话目录被拒；controller 形态超过 200 条时带截断说明 |
+| `services/tools/__tests__/read-file.test.ts` | controller 形态放行时与 worker 形态输出逐字一致；默认 200 行、6000 字符、单行 1000 各自生效并带说明；默认脱敏，显式关闭后不脱敏；三类拒绝；符号链接祖先指向敏感位置时被拒；超过体积上限被拒 |
+| `services/tools/__tests__/search-content.test.ts` | controller 形态不给 `path` 时被参数校验拦下；目录门禁与命中文件的后过滤；排除目录；两种上限；超时和缓冲超限各自的报错；worker 形态原有用例不变 |
+| `services/agents/__tests__/` 新增一个提示词测试 | 提示词含这一节：两个工具名、「何时验证」「何时不验证」两组要点、读取上限那句 |
+| desktop `registry.test.ts` | 清单同步后全绿 |
+
+门槛：core 与 desktop 各自跑 `pnpm exec vitest run`、`pnpm run lint`、`pnpm run build`。
+
+### 3.4 提交拆分
+
+1. 读门与 `search_files` 的结果上限：门的代码是纯搬移，再加两条拒绝规则。
+2. 每轮读取预算：core 的参数、默认值与包装层，desktop 传值。先于新工具落地，`search_files` 从一开始就受限。
+3. `read_file`、`search_content` 的 controller 形态与注册。
+4. 提示词。
+
+## 4. 验收
+
+issue #122 的五条：
+
+| 验收点 | 对应 |
+| --- | --- |
+| 可读取指定文件（支持行范围）并按 pattern 检索内容，结果格式与 worker 版一致 | 2.2、2.3：同一个工厂，放行场景的输出一致 |
+| permission 有效，拒绝时返回明确的错误 | 2.1；3.3 的拒绝用例。验收里的「默认需审批或按配置放行」落为：没有审批通道，策略判 `ask` 即拒绝；配置的 `sensitiveDirs` 生效 |
+| 提示词含「简单验证 / 信息收集」的指引 | 2.6 |
+| worker 会话与 transcript 不受影响，工具枚举同步 | worker 的调用点不传新参数；枚举清单在 desktop `registry.test.ts:22-25` |
+| ACP 桥不受影响 | `SAFE_WAYANG_MCP_TOOLS` 不动 |
+
+每轮读取预算（2.5）不在 issue 的五条验收里，它把「简单验证」从提示词约束变成硬约束，由 3.3 的预算用例覆盖。
