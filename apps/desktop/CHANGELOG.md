@@ -19,7 +19,7 @@
 - **会话恢复冷启动压缩阻塞 NOTIFY.READY**：修复会话恢复时冷启动压缩阻塞 NOTIFY.READY、客户端超时强杀的问题 (#101)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-101-cold-start-compaction-blocks-ready.md
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-130-tool-scope-full-path.md
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-130-tool-scope-full-path.md
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-132-claude-sdk-bundle.md
 - **add_task 漏传 title**：title 漏传失败率 31%，修复为 repairToolCall 兜底自动补全并瘦身校验报错 (#133)
@@ -39,7 +39,7 @@
 - **桌面 composer 支持指令与 skill 引用**：桌面 composer 支持指令与 skill 引用 (#128)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
 - **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-131-natural-finish-fallback.md
 
