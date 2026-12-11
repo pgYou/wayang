@@ -147,6 +147,13 @@ export interface ControllerToolDeps {
    */
   undeclaredWorkspace?: string;
   /**
+   * Query-and-consume marker for add_task calls whose title was auto-completed
+   * by the controller's tool-call repair hook (issue #133): true exactly once
+   * per repaired call, so the tool can append the "write the title key
+   * yourself next time" note.
+   */
+  isTitleAutoCompleted?: (toolCallId: string) => boolean;
+  /**
    * The session-persisted directory (`<dataDir>/sessions` — issue #122). The
    * controller read tools refuse paths under it: worker transcripts have
    * their own dedicated tools, never direct file reads.
@@ -184,6 +191,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
       validateWorkerWorkspace: deps.validateWorkerWorkspace,
       getTurnContext: deps.getTurnContext,
       onTaskDispatched: deps.onTaskDispatched,
+      isTitleAutoCompleted: deps.isTitleAutoCompleted,
       workspaceDir: deps.workspaceDir,
       wayangDir: deps.wayangDir,
       generalWorkspaceDir: deps.generalWorkspaceDir,

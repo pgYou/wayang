@@ -28,6 +28,7 @@ import { SystemContext } from '../../infra/system-context';
 import type { TaskExecuteEngine } from '../task-execute-engine';
 import type { SignalQueue } from '../signal/signal-queue';
 import { ControllerTurnRun } from './controller-agent/turn-run';
+import { TitleRepairTracker } from './controller-agent/tool-call-repair';
 
 export class ControllerAgent extends ControllerTurnRun implements Subscribable {
   /**
@@ -57,6 +58,11 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
     // Recorder gets the logger so attachTask misses (no live tool-call
     // record) surface as debug logs instead of silent no-ops.
     const recorder = new ToolCallRecorder(ctx.logger);
+    // Issue #133: markers for add_task calls whose title was auto-completed
+    // by the repair hook. Created BEFORE the tools (they get the
+    // query-and-delete callback) and passed to the agent constructor too —
+    // the recorder's shared-dependency pattern.
+    const titleRepairTracker = new TitleRepairTracker();
 
     // The read scope for controller file access: the user's home the policy
     // anchors on. ALWAYS the process home — never derived from the session
@@ -150,6 +156,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       onTaskDispatched: ({ toolCallId, taskId }) => {
         if (toolCallId) recorder.attachTask(toolCallId, taskId);
       },
+      // Issue #133: lets add_task append the "write the title key yourself"
+      // note to results whose title was auto-filled by the repair hook.
+      isTitleAutoCompleted: (toolCallId) => titleRepairTracker.isTitleAutoCompleted(toolCallId),
       // Default workspace for tasks created by add_task; a declared workspace
       // is stamped instead and the engine executes the task there.
       workspaceDir: ctx.workspaceDir,
@@ -160,7 +169,7 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       undeclaredWorkspace: ctx.workspacePolicy?.undeclaredTaskWorkspace,
     });
 
-    return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules, readBudget);
+    return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules, readBudget, titleRepairTracker);
   }
 
   /** Initialize session metadata. Called by Supervisor at start. */

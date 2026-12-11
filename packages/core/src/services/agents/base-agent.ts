@@ -7,6 +7,7 @@ import {
   type ModelMessage,
   type ToolSet,
   type PrepareStepFunction,
+  type ToolCallRepairFunction,
 } from 'ai';
 import { createModel } from './model-factory';
 import type { ResolvedModel } from '../config/model-resolution';
@@ -85,6 +86,17 @@ export interface StreamLoopOptions {
    * inject controller messages mid-task.
    */
   prepareStep?: PrepareStepFunction<ToolSet>;
+  /**
+   * Tool-call repair hook forwarded to streamText's
+   * experimental_repairToolCall. Runs when a tool call fails input validation
+   * (or names an unknown tool), BEFORE the invalid call is reported back to
+   * the model. Return a repaired tool call to execute it as a normal call;
+   * return null to keep the SDK's default invalid / tool-error / retry path.
+   * Must never throw — the SDK replaces the original error with
+   * ToolCallRepairError when it does. Used by the controller to auto-fill
+   * add_task's omitted title (issue #133).
+   */
+  repairToolCall?: ToolCallRepairFunction<ToolSet>;
   onStep?: (event: OnStepFinishEvent, meta: StepMeta) => void;
   /** Called when the LLM stream errors (e.g. HTTP 400/403 from the provider).
    *  Without this, textStream silently drops error parts. */
@@ -264,6 +276,7 @@ export abstract class BaseAgent {
         stopWhen: stopConditions.length > 0 ? stopConditions : undefined,
         abortSignal: callAbort.signal,
         ...(opts.prepareStep && { prepareStep: opts.prepareStep }),
+        ...(opts.repairToolCall && { experimental_repairToolCall: opts.repairToolCall }),
         // issue #88: per-model request settings. Only an explicitly configured
         // value is sent — omitted keys keep the provider/SDK default, so
         // pre-#88 configs behave exactly as before.

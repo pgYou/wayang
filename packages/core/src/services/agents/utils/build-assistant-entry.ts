@@ -5,6 +5,7 @@ import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
 import type { RecordedToolCall } from './tool-call-recorder';
 import { clampToolOutput } from './tool-output-clamp';
+import { formatToolInputValidation } from './format-tool-input-error';
 
 /** Optional inputs the entry builder cannot derive from the SDK event alone. */
 export interface BuildAssistantEntryExtras {
@@ -133,12 +134,21 @@ export function buildAssistantEntry(
     for (const part of content) {
       if (part.type === 'tool-error' && part.toolCallId) {
         const errorText = part.error?.message ?? part.error ?? 'Tool input validation failed';
+        // Input-validation errors get the slim structured text (issue #133:
+        // the raw message embeds the entire argument JSON). Anything else —
+        // e.g. an error thrown from execute — keeps the raw message. The
+        // clamp / isError / status / errorType handling is unchanged.
+        const slim = formatToolInputValidation({
+          toolName: part.toolName ?? 'unknown',
+          error: part.error,
+          input: part.input,
+        });
         results.push(withRecordMeta({
           toolCallId: part.toolCallId,
           toolName: part.toolName ?? 'unknown',
           output: {
             type: 'text' as const,
-            value: clampToolOutput(typeof errorText === 'string' ? errorText : String(errorText)),
+            value: clampToolOutput(slim ?? (typeof errorText === 'string' ? errorText : String(errorText))),
           },
           isError: true,
           status: 'failed',
