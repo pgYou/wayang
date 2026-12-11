@@ -4,31 +4,44 @@
 
 ## v1.1.0 (规划中)
 
-1.1.0 是桌面端的一次功能版本，当前为规划稿：范围共十二项——系统提示词调优与 controller 读文件能力，加上会话查看、并行 worker、消息渲染等问题的修复；发版前按实际交付校准。
+1.1.0 是桌面端的一次功能版本，当前为规划稿：范围共十二项——系统提示词调优与 controller 读文件能力，加上会话查看、并行 worker、消息渲染等问题的修复；发版前按实际交付校准。本段兼作进度记录，各条目以「状态 / 方案」标注完成情况与方案文档地址，随开发推进更新。
 
 ### 桌面端
 
 #### 问题修复
 
 - **会话查看改走独立全量通路**：会话查看改走独立全量通路、分页拉取渲染，修复 compaction 截断页面历史的问题 (#124)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-124-session-view-paginated-disk-path.md
 - **并行 worker 时 core 卡顿**：并行 worker 时 core 卡顿、消息完成后不立刻出现在列表——先定位瓶颈，再定方案 (#121)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-121-parallel-worker-lag-investigation.md
 - **文本与 skip_reply 混合输出**：混合条目正文照常展示并进入回放上下文，不再闪没、不再重复作答；skip_reply 仍是终止工具，纯 skip_reply 条目维持隐藏与剥离不变 (#96)
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-96-mixed-text-skip-reply.md
 - **会话恢复冷启动压缩阻塞 NOTIFY.READY**：修复会话恢复时冷启动压缩阻塞 NOTIFY.READY、客户端超时强杀的问题 (#101)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-101-cold-start-compaction-blocks-ready.md
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-130-tool-scope-full-path.md
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-132-claude-sdk-bundle.md
 - **add_task 漏传 title**：title 漏传失败率 31%，修复为 repairToolCall 兜底自动补全并瘦身校验报错 (#133)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/add-task-title-missing-research.md、docs/develop/desktop-v1.1.0/add-task-title-repair-plan.md
 
 #### 体验优化
 
 - **composer 输入草稿跨页面保留**：主窗口状态层重构为 MobX store（UiStore / SessionViewStore，实例经 StoreProvider 注入），composer 改为受控组件、草稿存入 store，切换设置页后返回不丢失；sender.tsx 未动
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/main-window-ui-store-plan.md
 
 #### 功能迭代
 
 - **系统提示词支持调优**：系统提示词支持调优，core 可注入、配置页可配置 (#120)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/prompt-injection-research.md
 - **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
 - **桌面 composer 支持指令与 skill 引用**：桌面 composer 支持指令与 skill 引用 (#128)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
 - **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-131-natural-finish-fallback.md
 
 ## v1.0.1 (2026-12-05)
 
