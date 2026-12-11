@@ -23,7 +23,7 @@
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-132-claude-sdk-bundle.md
 - **add_task 漏传 title**：title 漏传失败率 31%，修复为 repairToolCall 兜底自动补全并瘦身校验报错 (#133)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/add-task-title-missing-research.md、docs/develop/desktop-v1.1.0/add-task-title-repair-plan.md
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/add-task-title-missing-research.md、docs/develop/desktop-v1.1.0/add-task-title-repair-plan.md
 - **轮次导航不显示滚动条、层级在输入卡片之上**：轮次导航 rail 溢出时不再画滚动条；层级由 z-10 抬到 z-30，高于输入卡片浮层，两者重叠时不被盖住
   - 状态：已完成
 
