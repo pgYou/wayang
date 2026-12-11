@@ -87,8 +87,41 @@ describe('entryToDisplayItem', () => {
     expect(item.sections).toEqual([{ kind: 'reasoning', id: 'reasoning', text: 'weighing the options' }]);
   });
 
-  it('should return null for skip_reply entries', () => {
+  it('should return null for skip_reply entries with no text', () => {
     const entry = makeAssistantEntry('', {
+      toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
+    });
+    expect(entryToDisplayItem(entry)).toBeNull();
+  });
+
+  // issue #96: a mixed step (text + skip_reply) keeps its text; only the
+  // skip_reply tool sections are filtered out.
+  it('should render a mixed entry (text + skip_reply) with its text and no skip_reply sections', () => {
+    const entry = makeAssistantEntry('第 2 轮成功：PR 已建，正在回读校验。', {
+      toolCalls: [{ toolCallId: 'tc-skip', toolName: 'skip_reply', arguments: '{}' }],
+      toolResults: [{ toolCallId: 'tc-skip', toolName: 'skip_reply', output: { type: 'text', value: '(skipped)' } }],
+    });
+    const item = entryToDisplayItem(entry)!;
+    expect(item).not.toBeNull();
+    expect(item.role).toBe('assistant');
+    expect(item.content).toBe('第 2 轮成功：PR 已建，正在回读校验。');
+    const kinds = item.sections!.map(s => s.kind);
+    expect(kinds).toContain('content');
+    expect(kinds).not.toContain('tool_call');
+    expect(kinds).not.toContain('tool_result');
+    expect(item.sections!.every(s => s.toolName !== 'skip_reply')).toBe(true);
+  });
+
+  it('should return null for a reasoning-only skip_reply entry', () => {
+    const entry = makeAssistantEntry('', {
+      message: { role: 'assistant', content: '', reasoning: 'nothing to say' },
+      toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
+    });
+    expect(entryToDisplayItem(entry)).toBeNull();
+  });
+
+  it('should return null for a skip_reply entry with whitespace-only text', () => {
+    const entry = makeAssistantEntry('   \n ', {
       toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
     });
     expect(entryToDisplayItem(entry)).toBeNull();

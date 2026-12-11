@@ -30,7 +30,7 @@ import { acpKindRenderers } from './renderers/acp-kinds';
  * - ask_user_question → 问答卡（ask-records 的 AskRecordItem）；
  * - respond_inquiry / respond_permission → 成对事件行（paired-events 的 WorkerReplyRow / PermissionDecisionRow）；
  * - update_progress → 进度行（progress-report 的 ProgressReportItem，含 `mcp__wayang__update_progress`）；
- * - skip_reply → display 层把含它的整条 entry 隐藏（display.ts 的 entryToDisplayItem）。
+ * - skip_reply → 有正文的 entry 照常渲染，skip_reply 自身的工具段被 display 层过滤（issue #96）。
  * done / fail 没有专属展示（worker 会话列表同样走 renderRow → 本表），所以照常登记。
  */
 const TOOL_RENDERERS: ReadonlyMap<string, ToolRenderer> = new Map(

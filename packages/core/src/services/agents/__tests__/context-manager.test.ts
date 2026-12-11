@@ -504,7 +504,7 @@ describe('ContextManager', () => {
       expect(bd.total).toBe(bd.systemPrompt + bd.user + bd.assistant + bd.toolCalls + bd.toolResults + bd.compactSummary);
     });
 
-    it('should strip skip_reply content exactly like the sent assistant message', () => {
+    it('should keep skip_reply content exactly like the sent assistant message', () => {
       const conversation = [{
         type: EEntryType.Assistant,
         uuid: 'a-skip',
@@ -528,13 +528,15 @@ describe('ContextManager', () => {
       const sent = cm.getMessages();
       const assistantMessage = sent.find((m) => m.role === 'assistant') as { content: unknown };
 
-      // Fabricated content is stripped — only the tool-call part survives.
+      // issue #96: a mixed step replays [text, tool-call] — the breakdown
+      // classifies exactly what getMessages() sends.
       expect(assistantMessage.content).toEqual([
+        expect.objectContaining({ type: 'text', text: 'fabricated reply body' }),
         expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
       ]);
 
       const bd = cm.getContextBreakdown();
-      expect(bd.assistant).toBe(0);
+      expect(bd.assistant).toBe(estimateTokens('fabricated reply body'));
       expect(bd.toolCalls).toBe(estimateTokens('{"reason":"duplicate"}'));
       expect(bd.toolResults).toBe(estimateTokens('skipped'));
     });

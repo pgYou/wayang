@@ -70,7 +70,7 @@ export interface DisplayItem {
   inquiryMeta?: WorkerInquiryMeta;
 }
 
-/** Convert a persisted conversation entry to a single DisplayItem, or null for hidden entries (e.g. skip_reply). */
+/** Convert a persisted conversation entry to a single DisplayItem, or null for hidden entries (a skip_reply step with no text). */
 export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null {
   const base = {
     id: entry.uuid,
@@ -83,9 +83,10 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
       return { ...base, role: 'user', content: entry.message.content };
 
     case EEntryType.Assistant: {
-      // Hide any entry that contains a skip_reply tool call
+      // Hide a skip_reply entry that has no text; a mixed entry (text +
+      // skip_reply) renders its text (issue #96).
       const hasSkipReply = entry.toolCalls?.some(tc => tc.toolName === SKIP_REPLY_TOOL_NAME);
-      if (hasSkipReply) return null;
+      if (hasSkipReply && !entry.message.content?.trim()) return null;
 
       const sections: DisplaySection[] = [];
 
@@ -103,6 +104,8 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
 
       // Tool calls
       for (const tc of entry.toolCalls ?? []) {
+        // skip_reply's tool call is a turn terminator, not something to render.
+        if (tc.toolName === SKIP_REPLY_TOOL_NAME) continue;
         sections.push({
           kind: 'tool_call',
           id: tc.toolCallId,
@@ -113,6 +116,7 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
 
       // Tool results (paired by toolCallId)
       for (const tr of entry.toolResults ?? []) {
+        if (tr.toolName === SKIP_REPLY_TOOL_NAME) continue;
         sections.push({
           kind: 'tool_result',
           id: tr.toolCallId,
