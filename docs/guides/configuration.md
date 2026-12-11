@@ -225,7 +225,7 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 }
 ```
 
-什么时候选它：需要强编码能力。前提：claude-code worker 依赖本机已安装的 Claude Code CLI（官方原生安装器或 npm 安装均可），且该 CLI 需要自行完成登录/模型配置——wayang 不管理其认证，也不会内置或分发 Claude Code。`cliPath` 支持三种写法：
+什么时候选它：需要强编码能力。前提：claude-code worker 依赖本机已安装的 Claude Code CLI（官方原生安装器或 npm 安装均可），且该 CLI 需要自行完成登录/模型配置——wayang 不管理其认证，也不会内置或分发 Claude Code。worker 所需的 claude-agent-sdk 驱动已随桌面包内联，打包版开箱可用，无需为其安装任何东西。`cliPath` 支持三种写法：
 
 - 绝对路径（含 `/`）：原样使用，如 `/Users/you/.local/bin/claude`。SDK 对以 `.js`/`.mjs` 等后缀结尾的路径改用 node 执行，其余路径当作可执行命令直接启动。
 - 裸命令名（不含 `/`，如 `claude`）：wayang 在 worker 进程的 PATH 及常见安装目录（`~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`）中解析出绝对路径后使用；解析不到时报明确错误。
