@@ -1,65 +1,124 @@
-desktop-v1.1.0 · issue #130 方案：工具面板的检索范围显示完整路径（调研与设计）
+# issue #130 方案：工具面板的检索范围显示完整路径
 
-基线：main @ 7b4ae8a9dc27（Merge pull request #110 from pgYou/release/1.0.1），工作区 clean。日期 2026-12-10。
-issue 摘要：search_content / search_files / Glob / Grep 等工具行字段面板的「搜索范围」用相对路径或「工作区」简称，多仓库 / worktree 场景看不出实际检索目录；期望完整绝对路径 + 超长折叠（截断 + 悬停 / 展开可见完整值）；验收三条（范围字段完整路径、长路径折叠不破版、渲染测试覆盖相对入参转绝对或原样标注来源）。已纳入 1.1.0 规划。
+> 状态：正式方案，待实施（未改代码）。行号基线 release/desktop/1.1.0 @ 3a008bf。
+> 本文同时定义两块共用件：工作区锚点通道（3.1）和路径展示组件 `LinePath`（3.2）。#129 的方案引用它们，两个需求谁先实施，谁负责建。
+> 路径约定：desktop 的路径省略 `apps/desktop/src/` 前缀，`pages/chat/` 这一段也省略；core 的路径省略 `packages/core/src/` 前缀。
 
-一、现状（file:line 实证）
+## 0. 方案
 
-1.1 检索类 renderer 的范围（path）字段取值，全部是「调用方原始入参原样展示 + 缺省占位」：
-- search_files：renderers/search-files.ts:21 —— value: scalarText(args.path) ?? '(工作区根目录)'，kind 'code'。claude-code 通道的 Glob 在 claude-code-tools.ts:69 以展开（{ ...searchFilesRenderer, name: 'Glob' }）复用同一 renderer，故该行改动同时覆盖 search_files 与 Glob。
-- search_content：renderers/worker-tools.ts:45 —— 同式。
-- Grep：renderers/claude-code-tools.ts:76 —— 同式。
-- ACP 兜底 kind（search 等）：renderers/acp-kinds.ts:32 —— firstArg('path','file_path') 原样输出，rawInput 形态随 agent 而异。
-1.2 显示层不主动缩短路径：field-utils.ts 全文通读，无 shortenPath / relativePath / 中段省略类处理；只有 oneLine（行头摘要 120 字符截断）与 clipLines（多行截断）。「工作区」简称来自两处叠加：入参本身是相对路径 + 缺省占位字面量（三处）。
-1.3 展示形态：kind 'code' 字段由 tool-renderer-item.tsx:93-96 画成 LinePre（等宽、超长可滚动），FieldBlock 无 title 属性、无悬停完整值（87-102 实测）；「原始数据」次级区块保留完整 callArgs（108-131），是现状唯一的完整值兜底。
-1.4 注册表结构：首批单列文件 renderers/*.ts（含 search-files.ts）+ 四张数据表。检索相关条目：search-files.ts、worker-tools.ts:39-58、claude-code-tools.ts:69/70-96、acp-kinds.ts:47-52。
-1.5 渲染上下文拿不到 workspace：PairedTool（paired-tool.ts:7-14）只有 toolName / callArgs / resultText / isError / status；ToolRenderContext（registry.ts:19-25）也只包这三样。即显示层目前没有任何 workspace 根路径信息，绝对化需要新注入。
+- 问题：检索类工具行的「搜索范围」显示的是调用方的原始入参。相对路径原样显示，入参缺省时显示「(工作区根目录)」。多仓库、多 worktree 场景下看不出实际检索的是哪个目录。
+- 做法：范围字段一律显示绝对路径。相对入参按该行所属会话的工作区根补全，入参缺省时显示工作区根本身。
+- 根的取法与 core 的解析基准一致：controller 会话的行用 `controllerWorkspace`，桌面端它是 home 目录；worker 会话的行用 `task.workspace?.path`，没有时回退到 `controllerWorkspace`。
+- renderer 没有文件系统，这几个根由主进程经 `getAppInfo` 传过来（3.1）。长路径用单行、尾部可见的 `LinePath` 展示（3.2）。
+- 改动面：只改桌面端。主进程一处、IPC 契约一处，renderer 侧是渲染上下文、四处字段和两个 Provider。core 的路径解析本来就是这个语义，不动。
+- 合流方式：桌面单产品改动，走 `release/desktop/1.1.0`，合入 commit 引 `Fixes #130`。
 
-二、相对路径语义（显示层必须与实际检索语义一致）
+## 1. 现状
 
-- search_files（controller 与 worker 两套同名同参）：packages/core/src/services/tools/search-files.ts:33-39 —— path 先 expandHome，再 normalizePath(expandedPath, { base: workspace })；workspace = deps.cwd（index.ts:226 controller、250 worker）。相对 path 相对 deps.cwd 解析，不是相对进程 cwd。【实测】
-- search_content（仅 worker 工具集）：search-content.ts:34 —— resolve(workspace, expandHome(path).path)，同样基于 deps.cwd。【实测】
-- deps.cwd 的取值：worker 工具集在 worker-wiring.ts:159 装配（实参明细未读入）；依据 search-files.ts:9-13 注释与工具 description「default: workspace root」，worker 的 deps.cwd = 任务 workspace。【推断，高置信】controller 的 deps.cwd 为 controller 会话运行目录（项目根）。【推断】
-- claude-code 通道 Glob / Grep：SDK 内置工具在 claude-code 代理进程内执行，相对 path 按该进程的会话 cwd（即任务 workspace）解析。【推断】
-- ACP 通道：search kind 由 agent 自行实现，解析基准对桌面不可知。【推断】
-结论：puppet / claude-code 通道都能按「该行所属会话的 workspace 根」求绝对路径，与实际检索目录一致；ACP 通道只能标注来源。
+### 1.1 四处范围字段的取值
 
-三、方案设计
+| 位置 | 工具 | 现在的取值 |
+| --- | --- | --- |
+| `rows/tool-renderers/renderers/search-files.ts:21` | search_files。Glob 在 `claude-code-tools.ts:69` 换名复用同一个 renderer | `scalarText(args.path) ?? '(工作区根目录)'` |
+| `rows/tool-renderers/renderers/worker-tools.ts:45` | search_content | 同上 |
+| `rows/tool-renderers/renderers/claude-code-tools.ts:76` | Grep | 同上 |
+| `rows/tool-renderers/renderers/acp-kinds.ts:32` | 全部 ACP kind 共用的「路径」字段 | `firstArg('path', 'file_path')`，原样 |
 
-3.1 field-utils 公共处理（新增 scopePath）
-- scopePath(...keys): FieldValue 工厂，与 firstArg 同口径支持多键名：读第一个读得出的标量值；绝对路径（以 / 开头）原样输出；相对路径基于 ToolRenderContext 新增的可选 workspaceRoot 拼接为绝对路径（纯字符串拼接，不访问文件系统）；入参缺省时输出 workspaceRoot 本身（绝对根），替代 '(工作区根目录)' 占位；~ 开头的入参不做 home 展开（渲染层无 home 信息），原样输出并标注。
-- workspaceRoot 不可用（未注入）时退「原样标注来源」分支：相对值原样 + 后缀「（相对路径）」，缺省仍显示占位说明。满足验收第 3 条的「或原样标注来源」，保证渐进落地不坏现有渲染。
-- 三处 '(工作区根目录)' 字面量收敛进 scopePath 的缺省分支，一处实现。
+### 1.2 渲染上下文里没有根
 
-3.2 超长路径折叠（新增 clipPathMiddle + FieldSpec 扩展）
-- field-utils 新增 clipPathMiddle(text, max = 96)：保头保尾、中段省略，路径的根前缀与末端目录 / 文件名都可见；单行输出。
-- registry.ts 的 FieldSpec 新增可选折叠标记（如 collapse: 'path'）；tool-renderer-item.tsx 的 FieldBlock 对带该标记的字段：LinePre 内容用折叠文本，容器加 title = 完整值（悬停可见完整路径）；完整值另有「原始数据」区块兜底。折叠后仍单行等宽、不换行不撑高。
+`ToolRenderContext`（`rows/tool-renderers/registry.ts:19-25`）只有工具、参数、结果三样，`PairedTool`（`rows/paired-tool.ts:7-14`）也只有调用与结果。`kind: 'code'` 的字段画成 `LinePre`（`rows/tool-renderers/tool-renderer-item.tsx:93-96`），内容自动折行（`rows/line-parts.tsx:102`），没有完整值提示。
 
-3.3 workspace 注入（绝对化的前提）
-- registry.ts 的 ToolRenderContext 增加可选 workspaceRoot；field-utils 的 buildToolRenderContext(tool, workspaceRoot?) 透传。
-- 注入链路：chat 页面 → assistant-row → ToolRendererItem 新增可选 prop → buildToolRenderContext。一条会话只属于一个 owner（controller 会话 → 项目根；worker 会话 → 任务 workspace），页面级注入一个根即可，与第二节确认的解析基准一致。【设计假设：会话 → workspace 映射的数据源在实现时按现有 store / 任务结构确认】注入未完成前 scopePath 全部走标注分支。
+### 1.3 core 的解析基准
 
-3.4 各 renderer 改动（逐条）
-- renderers/search-files.ts:21：path 字段换 scopePath('path') + 折叠标记；注释同步说明 Glob 复用与 claude-code 通道的基准。
-- renderers/worker-tools.ts:45（search_content）：同上。
-- renderers/claude-code-tools.ts:76（Grep）：同上。
-- renderers/acp-kinds.ts:32：path 字段换 scopePath('path', 'file_path')；无 workspace 时标注「（相对路径，agent 会话内解析）」——ACP 基准不可知，只标注不绝对化。
-- Glob（claude-code-tools.ts:69）经展开复用自动覆盖，无独立改动。
+本节的路径在 `services/` 下。
 
-四、改动清单
-- field-utils.ts：新增 scopePath、clipPathMiddle；buildToolRenderContext 加可选第二参。
-- registry.ts：ToolRenderContext.workspaceRoot；FieldSpec 折叠标记。
-- tool-renderer-item.tsx：workspaceRoot prop 透传；折叠字段的 title 悬停。
-- renderers/search-files.ts、renderers/worker-tools.ts、renderers/claude-code-tools.ts、renderers/acp-kinds.ts：范围字段换 scopePath（四处字段行 + Glob 复用）。
-- workspace 注入链路文件（chat 页 → assistant-row → tool-renderer-item）：实现时定位。
-- 测试：tool-renderers.test.tsx 新增用例——相对入参 + workspaceRoot → 绝对；无 workspaceRoot → 原样 + 标注；入参缺省 → 绝对根；超长路径 → 中段省略且 title 为完整值；畸形 / 非字符串入参 → 不渲染不抛。coverage / registry 测试按新标记校准。门槛：pnpm run lint、pnpm exec vitest run、pnpm run build。
+- search_files：`expandHome` 之后按工作区根归一（`tools/search-files.ts:33-39`），根是 `deps.cwd`。
+- search_content：`resolve(workspace, expandHome(path).path)`（`tools/search-content.ts:34`）。
+- controller 工具集的 cwd 是注入的 `controllerWorkspace`（`agents/controller-agent.ts:79`）。桌面端把它固定为 home（`shared/platform-config.ts:167`）。
+- worker 工具集的 cwd 是 `taskWorkspaceDir(task)`（`task-execute-engine/worker-wiring.ts:98`、`:159`），即 `task.workspace?.path ?? ctx.workspaceDir`（`task-execute-engine/worker-tracking.ts:359-361`）。
+- ACP 会话以 `cwd: this.workspaceDir` 打开（`agents/acp/acp-worker-run.ts:150`），与 worker 工具集同根。
 
-五、验收映射（issue #130 三条）
-1. 范围字段为完整路径 → scopePath 绝对化覆盖 search_files / Glob / Grep / search_content（ACP kind 标注来源兜底）。
-2. 长路径折叠不破版 → clipPathMiddle 单行折叠 + title 悬停完整值 + 原始数据兜底。
-3. 渲染测试覆盖 → tool-renderers.test.tsx 新用例双分支覆盖。
+## 2. 规格
 
-六、边界与不做
-- 只改桌面显示层；core 工具的路径解析语义本就正确，不动。
-- ACP 通道不绝对化，只标注（基准对桌面不可知）。
-- 预算说明：8 步用满后停止；两处留为推断 / 实现时确认——worker-wiring.ts:159 的 cwd 实参、chat 页上层的 workspace 数据源。
+范围字段的显示规则，按顺序判定：
+
+| 入参 | 有根 | 没有根 |
+| --- | --- | --- |
+| 缺省 | 工作区根的绝对路径 | `(工作区根目录)` |
+| `~` 开头 | 用 home 展开为绝对路径 | 原样 |
+| `/` 开头 | 原样 | 原样 |
+| 相对路径 | 拼到工作区根下，再做一次纯字符串规范化（处理 `.`、`..`、重复斜杠，不访问文件系统） | 原样，加后缀「（相对路径）」 |
+
+- 根的取法：controller 会话的行用 `controllerWorkspace`；worker 会话的行用 `task.workspace?.path`，没有时回退到 `controllerWorkspace`。ACP 行在 worker 会话里，用同一个根。
+- 「没有根」只出现在测试里，或锚点还没取回来的时候。锚点在应用启动时确定，运行期不变。
+- 展示：单行，最具体的一段始终可见，完整路径在 `title` 上。
+
+## 3. 改动清单
+
+### 3.1 工作区锚点通道（共用件）
+
+- `shared/ipc-contract.ts:243-247` 的 `AppInfo` 加一个字段：
+
+  ```ts
+  /** renderer 没有文件系统，工作区相关的路径由主进程给。 */
+  workspace: { controllerWorkspace: string; defaultWorkerWorkspace: string; home: string };
+  ```
+
+- `main/application.ts:201` 组装它。`controllerWorkspace` 与 `home` 原样给；`defaultWorkerWorkspace` 先过 core 的 `normalizeWorkspacePath`（从 `@wayang-ai/core/infra/workspace-registry` 引入），这与 `services/tools/add-task.ts:291` 给任务盖 workspace 用的是同一个函数。#129 判断「默认工作区」时靠两边相等。
+- renderer 侧新增 `shared/lib/use-workspace-anchors.ts`：包一层 `wayang.getAppInfo()`（`shared/lib/wayang-api.ts:67`），结果在模块级缓存。桥不可用或调用失败时返回 `undefined`，不抛。
+- 沿用 `getAppInfo` 的原因：它是现成的主进程到 renderer 的只读通道，服务起来之前就能应答（`shared/ipc-contract.ts:131-135`）。preload 的转发（`preload/index.ts:114`）与参数校验（`shared/ipc-contract.ts:407`）都不用改。
+
+### 3.2 路径展示组件 `LinePath`（共用件）
+
+- 加在 `rows/line-parts.tsx`，与 `LineText`、`LinePre` 并列。
+- 结构：以最后一个 `/` 为界把路径拆成头、尾两段，尾段带斜杠。两段放进一个 flex 行，头段 `min-w-0 truncate`，尾段不收缩。
+- 效果：放得下时是完整路径；放不下时头段末尾自己出省略号，尾段始终可见，例如 `/Users/pgyou/src/waya…/wayang-ai/packages/core`。宽度连尾段都放不下时，尾段在容器内截断。
+- 完整路径放在 `title` 上。原生 `title` 是现有做法（`workers/worker-panel.tsx:44`、`parts/signal-group.tsx:102`）。
+- 不量宽度：省略由 CSS 完成。侧边页最小宽度是 320（`workers/use-worker-panel.ts:23`），按固定字符数折叠在这个宽度下仍会折行。
+
+### 3.3 根的注入
+
+- `rows/tool-renderers/registry.ts` 新增 `WorkspaceRootContext`，类型 `string | undefined`。
+- `ToolRendererItem`（`rows/tool-renderers/tool-renderer-item.tsx:28-30`）读这个 context，传给 `buildToolRenderContext(tool, workspaceRoot)`（`rows/tool-renderers/field-utils.ts:37`）；`ToolRenderContext` 加 `workspaceRoot?: string`。
+- 两处 Provider：
+  - `chat-area.tsx`：controller 时间线，值为锚点里的 `controllerWorkspace`。
+  - `workers/worker-conversation.tsx`：接一个 `workspaceRoot` prop 并提供。`workers/worker-side-page.tsx:155` 传 `task.workspace?.path ?? controllerWorkspace`。
+- 用 context 而不逐层传 prop：渲染链是 `chat-area` → `timeline-block` → `render-row` → `AssistantRow` → `ToolRendererItem`，中间三层不用改签名；值是字符串，memo 化的行不受影响。
+
+### 3.4 字段取值与展示
+
+- `rows/tool-renderers/field-utils.ts` 新增两个函数：
+  - `scopePath(...keys)`：与 `firstArg` 同口径，按第 2 节的规则取值。
+  - `normalizeLexicalPath`：纯字符串的 `.`、`..`、重复斜杠规范化。
+- `registry.ts` 的 `FieldSpec.kind` 增加取值 `'path'`。`FieldBlock`（`tool-renderer-item.tsx:87-102`）对它渲染 `LinePath`。
+- 四处字段改为 `kind: 'path'` 加 `scopePath`：
+
+| 文件 | 改动 |
+| --- | --- |
+| `renderers/search-files.ts:21` | `scopePath('path')`。Glob 经复用同时覆盖 |
+| `renderers/worker-tools.ts:45` | `scopePath('path')` |
+| `renderers/claude-code-tools.ts:76` | `scopePath('path')` |
+| `renderers/acp-kinds.ts:32` | `scopePath('path', 'file_path')`。这个字段由全部 ACP kind 共用（读、改、删、移动、搜索等），改的是所有 ACP 行的「路径」 |
+
+- 三处 `(工作区根目录)` 字面量收进 `scopePath` 的缺省分支。
+
+### 3.5 测试
+
+| 测试 | 内容 |
+| --- | --- |
+| `rows/tool-renderers/__tests__/tool-renderers.test.tsx` | 用 `WorkspaceRootContext.Provider` 给根：相对入参得到绝对路径；入参缺省得到根；`~` 展开；含 `..` 得到规范化后的结果；长路径的 `title` 是完整值。不给根：相对入参带「（相对路径）」，入参缺省仍是占位，现有断言（`:141-154`）不变 |
+| `rows/__tests__/line-parts.test.tsx`（新建） | 头尾两段拼起来等于原路径；`title` 是完整值；根目录、不含斜杠、以斜杠结尾三种边界 |
+| `main/__tests__/session-service.test.ts`、`shared/__tests__/ipc-contract.test.ts`、`pages/settings/__tests__/settings-page.test.tsx` | `AppInfo` 的夹具和断言补 `workspace`，其中 `defaultWorkerWorkspace` 是归一后的值 |
+| `rows/tool-renderers/__tests__/tool-renderers-coverage.test.tsx`、`registry.test.ts` | 按 `kind: 'path'` 校准 |
+
+门槛：在 `apps/desktop` 下跑 `pnpm exec vitest run`、`pnpm run lint`、`pnpm run build`。
+
+## 4. 验收
+
+issue #130 的三条：
+
+| 验收点 | 对应 |
+| --- | --- |
+| 范围字段为完整路径 | 第 2 节的规则。覆盖 search_files、Glob、Grep、search_content，以及全部 ACP kind 的「路径」字段 |
+| 长路径有折叠不破版 | `LinePath`：单行，尾段可见，`title` 是完整值 |
+| 渲染测试覆盖，含相对路径转绝对或原样标注来源 | 3.5 第一行的两组用例 |
