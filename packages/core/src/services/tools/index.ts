@@ -3,6 +3,7 @@ import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
+import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
 import { addTaskTool } from './add-task';
 import { listTasksTool } from './list-tasks';
 import { cancelTaskTool } from './cancel-task';
@@ -224,7 +225,14 @@ export function createControllerTools(deps: ControllerToolDeps) {
     [SKIP_REPLY_TOOL_NAME]: skipReplyTool(),
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
-    search_files: searchFilesTool({ cwd: deps.cwd, userHome: deps.userHome }),
+    search_files: searchFilesTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      // Config-configured sensitive dirs join the built-in list at the shared
+      // read gate (issue #122 §2.1): the controller has no approval channel,
+      // so a hit — built-in or configured — is a refusal.
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+    }),
     ask_user_question: askUserQuestionTool({ inquire: deps.inquire }),
     chat_worker: chatWorkerTool({
       sendMessageToWorker: deps.sendMessageToWorker,
