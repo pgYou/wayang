@@ -379,6 +379,43 @@ describe('ChatArea tail activity dots', () => {
     expect(dots()?.querySelector('.wayang-loading-dots')).not.toBeNull();
   });
 
+  /** 不含任何子元素的 assistant 行：没有任何可画的东西，却有列表子元素之间的 12px gap。 */
+  const emptyAssistantRows = (): HTMLElement[] =>
+    Array.from(container.querySelectorAll<HTMLElement>('.wayang-assistant-row')).filter((row) => row.childElementCount === 0);
+
+  /**
+   * 流式条目在第一块到达时就发布，而第一块可以只有空白（很多模型的正文以空行开头）：转换出来没有
+   * 任何可显示的段落。它不能在列表里留一个 0 高的行——圆点上方的空白会在 12px 与 24px 之间来回跳，
+   * 吸底的列表跟着抖。已提交的空步骤同理。happy-dom 没有布局，钉住的是结构。
+   */
+  it('a live entry with nothing to show yet (whitespace-only first chunk) leaves no empty row above the dots', () => {
+    renderBusy(true);
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant', content: '\n\n', reasoning: ' ' } })]);
+    });
+    expect(dots()).not.toBeNull();
+    expect(emptyAssistantRows()).toEqual([]);
+    // 圆点紧跟在最后一个有内容的块后面，中间没有夹一行空的 assistant。
+    expect(dots()!.previousElementSibling?.classList.contains('wayang-assistant-row')).toBe(false);
+  });
+
+  it('a committed step with nothing to show leaves no empty row in the list', () => {
+    renderBusy(true);
+    act(() => {
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'conversation',
+        data: [
+          userEntry(1),
+          live({ uuid: 'a-1', message: { role: 'assistant', content: '好的，我来处理。' } }),
+          live({ uuid: 'a-2', message: { role: 'assistant', content: ' \n', reasoning: '' } }),
+        ],
+      });
+    });
+    expect(emptyAssistantRows()).toEqual([]);
+    expect(container.querySelectorAll('.wayang-assistant-row')).toHaveLength(1);
+  });
+
   it('the live row is still thinking (reasoning only): the thinking box stays plain, the dots stay at the tail', () => {
     renderBusy(true);
     act(() => {

@@ -70,7 +70,11 @@ export interface DisplayItem {
   inquiryMeta?: WorkerInquiryMeta;
 }
 
-/** Convert a persisted conversation entry to a single DisplayItem, or null for hidden entries (a skip_reply step with no text). */
+/**
+ * Convert a persisted conversation entry to a single DisplayItem, or null for
+ * hidden entries — an assistant step with nothing to show: a pure skip_reply
+ * step, or whitespace-only text with no tool calls.
+ */
 export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null {
   const base = {
     id: entry.uuid,
@@ -125,6 +129,15 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
           isError: tr.isError,
         });
       }
+
+      // Nothing to show after all: whitespace-only text, no tool sections. Hide
+      // the step instead of handing back an item with no sections. The live
+      // entry is published on the first chunk, which can be a bare "\n\n"; a
+      // committed step can be empty the same way. An empty row is not free —
+      // in a gapped list it adds a gap of its own, so the tail jumps whenever
+      // such a row appears or goes. An interrupted step always carries text or
+      // thinking (hasVisibleOutput); the guard only keeps its badge reachable.
+      if (sections.length === 0 && !entry.interrupted) return null;
 
       return {
         ...base,
