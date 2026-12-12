@@ -6,6 +6,7 @@ import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
 import { entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { renderRow } from '../rows/render-row';
+import { WorkspaceRootContext } from '../rows/tool-renderers';
 import { useScrollLock } from '../use-scroll-lock';
 import type { WorkerConversationState } from './use-worker-conversation';
 import './worker-side-page.scss';
@@ -52,10 +53,16 @@ export function WorkerConversation({
   workerId,
   state,
   active,
+  workspaceRoot,
+  workspaceHome,
 }: {
   workerId: string;
   state: WorkerConversationState;
   active: boolean;
+  /** 该 worker 会话的工作区根（任务 workspace，回退 controller 会话根）；工具行按它补全相对入参与缺省。 */
+  workspaceRoot?: string;
+  /** `~` 入参的展开基准：用户 home，与根无关（issue #130 的执行语义）；锚点未取回时 undefined。 */
+  workspaceHome?: string;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
@@ -144,28 +151,30 @@ export function WorkerConversation({
   }
 
   return (
-    <div className="relative min-h-0 flex-1">
-      <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
-        {body}
-        {active && !state.loading && (
-          <div className="pt-3" data-testid="worker-busy-indicator">
-            <LoadingDots />
-          </div>
+    <WorkspaceRootContext.Provider value={{ root: workspaceRoot, home: workspaceHome }}>
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
+          {body}
+          {active && !state.loading && (
+            <div className="pt-3" data-testid="worker-busy-indicator">
+              <LoadingDots />
+            </div>
+          )}
+        </div>
+        {!atBottom && (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="回到底部"
+            title="回到底部"
+            data-testid="worker-conversation-bottom"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
+            onClick={scrollToBottom}
+          >
+            <ArrowDownIcon />
+          </Button>
         )}
       </div>
-      {!atBottom && (
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="回到底部"
-          title="回到底部"
-          data-testid="worker-conversation-bottom"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
-          onClick={scrollToBottom}
-        >
-          <ArrowDownIcon />
-        </Button>
-      )}
-    </div>
+    </WorkspaceRootContext.Provider>
   );
 }

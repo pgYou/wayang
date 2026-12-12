@@ -66,6 +66,6 @@ export function listToolRenderers(): readonly ToolRenderer[] {
 }
 
 export type { FieldSpec, ToolRenderContext, ToolRenderer } from './registry';
-export { DEFAULT_TOOL_ICON, normalizeToolName, WAYANG_MCP_PREFIX } from './registry';
+export { DEFAULT_TOOL_ICON, normalizeToolName, WAYANG_MCP_PREFIX, WorkspaceRootContext } from './registry';
 export { ToolRendererItem } from './tool-renderer-item';
 export { DefaultToolItem } from './default-tool-item';

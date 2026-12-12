@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Loader2Icon } from 'lucide-react';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
-import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre, LineText } from '../line-parts';
+import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePath, LinePre, LineText } from '../line-parts';
 import { MoreBlock } from '../paired-event-line';
 import type { PairedTool } from '../paired-tool';
-import { DEFAULT_TOOL_ICON, type FieldSpec, type ToolRenderContext, type ToolRenderer } from './registry';
+import { DEFAULT_TOOL_ICON, WorkspaceRootContext, type FieldSpec, type ToolRenderContext, type ToolRenderer } from './registry';
 import { buildToolRenderContext, clipLines, oneLine } from './field-utils';
 
 /**
@@ -27,7 +27,11 @@ const LEAD_COLOR: Record<PairedTool['status'], string> = {
 
 export function ToolRendererItem({ tool, renderer }: { tool: PairedTool; renderer: ToolRenderer }) {
   const [open, setOpen] = useState(false);
-  const ctx = buildToolRenderContext(tool);
+  // 会话锚点（工作区根 + 用户 home）经 context 注入（chat-area / worker-conversation 各
+  // Provider 一个值）：范围字段按根补全相对入参与缺省、按 home 展开 `~` 入参；锚点未取回时
+  // 是 undefined，字段退「原样标注」分支。
+  const anchor = useContext(WorkspaceRootContext);
+  const ctx = buildToolRenderContext(tool, anchor);
   // 轻量条目不声明图标：统一走注册表的缺省图标（颜色同样只说状态）。
   const Icon = renderer.icon ?? DEFAULT_TOOL_ICON;
   const failed = tool.status === 'error';
@@ -90,7 +94,9 @@ function FieldBlock({ field, ctx, failed }: { field: FieldSpec; ctx: ToolRenderC
   const danger = failed && field.output === true;
   return (
     <LineBlock label={field.label} testId={`tool-field-${field.key}`}>
-      {field.kind === 'code' ? (
+      {field.kind === 'path' ? (
+        <LinePath value={text} className={danger ? 'text-destructive' : undefined} />
+      ) : field.kind === 'code' ? (
         <LinePre muted={field.muted && !danger} className={danger ? 'text-destructive' : 'max-h-56'}>
           {clipLines(text, field.maxLines)}
         </LinePre>

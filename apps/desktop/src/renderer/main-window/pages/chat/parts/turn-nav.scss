@@ -1,4 +1,11 @@
-// 轮次导航 rail 的横条入场动画
+// rail 自己的滚动条不画。全局滚动条样式（shared/styles/scrollbar.scss）给所有滚动容器
+// 配了一根细滚动条——这条 24px 宽的竖条里再画一根，横条就只剩一半宽。滚动本身照常：
+// 触控板、滚轮都能滚，高亮条也仍由 turn-nav 的 scrollToIndex 跟着滚进视口。
+.wayang-turn-nav-rail {
+  scrollbar-width: none;
+}
+
+// 横条入场动画
 // 展示层从左侧 6px 淡入到原位，180ms ease-out；同批横条同时入场，不按
 // 目录序号叠加延迟。只作用于横条的独立展示层——按钮的命中区、纵向定位
 // 不动；内层横条继续独立处理 active 色彩与 hover 山峰缩放。

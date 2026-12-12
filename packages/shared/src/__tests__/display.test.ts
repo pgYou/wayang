@@ -268,6 +268,38 @@ describe('entryToDisplayItem: whitespace-only sections', () => {
     } as AssistantEntry);
     expect(item!.sections!.find(s => s.kind === 'reasoning')?.text).toBe('Approve it.');
   });
+
+  it('hides a step with nothing to show: whitespace-only text and no tool sections', () => {
+    expect(
+      entryToDisplayItem({ ...base, message: { role: 'assistant', content: '\n\n', reasoning: ' ' } } as AssistantEntry),
+    ).toBeNull();
+  });
+
+  it('hides the live entry right after a whitespace-only first chunk', () => {
+    // Core publishes the live entry on the first chunk; no visible text yet.
+    expect(
+      entryToDisplayItem({ ...base, message: { role: 'assistant', content: '', reasoning: '\n' } } as AssistantEntry),
+    ).toBeNull();
+  });
+
+  it('keeps a step whose only section is a tool call', () => {
+    const item = entryToDisplayItem({
+      ...base,
+      message: { role: 'assistant', content: ' \n', reasoning: '' },
+      toolCalls: [{ toolCallId: 'tc-1', toolName: 'add_task', arguments: '{}' }],
+    } as AssistantEntry);
+    expect(item!.sections!.map(s => s.kind)).toEqual(['tool_call']);
+  });
+
+  it('keeps an interrupted step that has no sections: its badge still needs a row', () => {
+    const item = entryToDisplayItem({
+      ...base,
+      interrupted: true,
+      message: { role: 'assistant', content: '  ', reasoning: '' },
+    } as AssistantEntry);
+    expect(item?.interrupted).toBe(true);
+    expect(item?.sections).toEqual([]);
+  });
 });
 
 // --- signalToDisplayItem ---

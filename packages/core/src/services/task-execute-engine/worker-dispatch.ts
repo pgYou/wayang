@@ -16,6 +16,21 @@ import { resolveModelRef, type ResolvedModel } from '../config/model-resolution'
 import { WorkerWiringEngine } from './worker-wiring';
 import { PUPPET_WORKER_TYPE } from './engine-base';
 
+/**
+ * Natural-finish annotation fields for a completed-signal payload (issue #131):
+ * a completion the model produced by calling done carries no annotation; a
+ * run that ended without done/fail and was classified completed carries its
+ * source and the final step's finish reason, so the controller/UI can tell
+ * the two apart.
+ */
+function completionMeta(result: WorkerResult): { completionSource?: 'done' | 'natural'; finishReason?: string } {
+  if (!result.completionSource) return {};
+  return {
+    completionSource: result.completionSource,
+    ...(result.finishReason !== undefined && { finishReason: result.finishReason }),
+  };
+}
+
 export class WorkerDispatchEngine extends WorkerWiringEngine {
   // ---------------------------------------------------------------------------
   // Scheduling (direct calls, no hooks)
@@ -363,6 +378,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
         payload: {
           taskId: task.id, workerId, taskTitle: task.title,
           workerType, emoji: meta.emoji, summary: result.summary,
+          ...completionMeta(result),
         },
       });
       this.moveToIdle(workerId, task, result.summary ?? '');
@@ -379,6 +395,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
       payload: {
         taskId: task.id, workerId, taskTitle: task.title,
         workerType, emoji: meta.emoji, summary: result.summary,
+        ...completionMeta(result),
       },
     });
     this.removeActiveWorker(workerId);

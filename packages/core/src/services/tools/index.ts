@@ -3,6 +3,7 @@ import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
+import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
 import { addTaskTool } from './add-task';
 import { listTasksTool } from './list-tasks';
 import { cancelTaskTool } from './cancel-task';
@@ -145,6 +146,19 @@ export interface ControllerToolDeps {
    * dispatch-baseline default (`workspaceDir`).
    */
   undeclaredWorkspace?: string;
+  /**
+   * Query-and-consume marker for add_task calls whose title was auto-completed
+   * by the controller's tool-call repair hook (issue #133): true exactly once
+   * per repaired call, so the tool can append the "write the title key
+   * yourself next time" note.
+   */
+  isTitleAutoCompleted?: (toolCallId: string) => boolean;
+  /**
+   * The session-persisted directory (`<dataDir>/sessions` — issue #122). The
+   * controller read tools refuse paths under it: worker transcripts have
+   * their own dedicated tools, never direct file reads.
+   */
+  sessionsDir?: string;
 }
 
 export interface WorkerToolDeps {
@@ -177,6 +191,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
       validateWorkerWorkspace: deps.validateWorkerWorkspace,
       getTurnContext: deps.getTurnContext,
       onTaskDispatched: deps.onTaskDispatched,
+      isTitleAutoCompleted: deps.isTitleAutoCompleted,
       workspaceDir: deps.workspaceDir,
       wayangDir: deps.wayangDir,
       generalWorkspaceDir: deps.generalWorkspaceDir,
@@ -224,7 +239,42 @@ export function createControllerTools(deps: ControllerToolDeps) {
     [SKIP_REPLY_TOOL_NAME]: skipReplyTool(),
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
-    search_files: searchFilesTool({ cwd: deps.cwd, userHome: deps.userHome }),
+    search_files: searchFilesTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      // Config-configured sensitive dirs join the built-in list at the shared
+      // read gate (issue #122 §2.1): the controller has no approval channel,
+      // so a hit — built-in or configured — is a refusal.
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+    }),
+    // read_file / search_content controller forms (issue #122 §2.2/§2.3):
+    // same factory, same parameter face, stricter defaults — the shared read
+    // gate inside (§2.1), 200-line/6000-char result budgets, redaction ON,
+    // and search_content requires an explicit path (the controller's cwd on
+    // the desktop is the whole home). 6000 keeps the truncation note inside
+    // the transport layer's 8000-char cap.
+    read_file: readFileTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+      defaultMaxLines: 200,
+      defaultMaxChars: 6000,
+      defaultMaxLineChars: 1000,
+      defaultRedact: true,
+      maxFileBytes: 16 * 1024 * 1024,
+    }),
+    search_content: searchContentTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+      requirePath: true,
+      excludeDirs: ['node_modules', '.git'],
+      maxResultLines: 200,
+      maxResultChars: 6000,
+    }),
     ask_user_question: askUserQuestionTool({ inquire: deps.inquire }),
     chat_worker: chatWorkerTool({
       sendMessageToWorker: deps.sendMessageToWorker,

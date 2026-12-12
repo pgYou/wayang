@@ -5,6 +5,7 @@ import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { RevealColumn } from '@/renderer/shared/components/ui/reveal-column';
 import { cn } from '@/renderer/shared/lib/cn';
+import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { formatGroupDuration } from '../signal-groups';
 import { TaskDetailCard } from './task-detail-card';
@@ -69,6 +70,9 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
   const running = active?.running ?? false;
   const conversation = useWorkerConversation(active?.workerId ?? null, active?.task?.id, running);
   const now = useNow(running);
+  // 工作区锚点（issue #130 / #129）：会话根给 WorkerConversation（范围字段补全绝对路径），
+  // 默认工作区给任务详情卡（「默认」徽标判定）。锚点未取回时两者都按缺省处理。
+  const anchors = useWorkspaceAnchors();
 
   // 拖宽进行中时页面被卸载（换会话、路由跳走）：window 上的监听和 body 的类要有人收，
   // 否则它们会留到下一次拖动、或一直挂着。记下「怎么收」，卸载时调用。
@@ -143,7 +147,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
           {active && (
             <>
               {task ? (
-                <TaskDetailCard key={active.workerId} task={task} now={now} testId="task-detail" />
+                <TaskDetailCard key={active.workerId} task={task} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
               ) : (
                 <p className="wayang-worker-side__notice" data-testid="worker-task-missing">
                   找不到这个 worker 对应的任务
@@ -151,8 +155,16 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
               )}
               {/* 会话区的最小可见高度：详情卡展开后限高、可收缩，这里兜住底部，详情再长列表也不会被挤没。 */}
               <div className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
-                {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。 */}
-                <WorkerConversation workerId={active.workerId} state={conversation} active={running} />
+                {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。
+                    会话根取任务 workspace，早于 workspace 机制的任务回退 controller 会话根；
+                    home 另按锚点传入——`~` 入参的展开基准是用户 home，与根无关（issue #130）。 */}
+                <WorkerConversation
+                  workerId={active.workerId}
+                  state={conversation}
+                  active={running}
+                  workspaceRoot={task?.workspace?.path ?? anchors?.controllerWorkspace}
+                  workspaceHome={anchors?.home}
+                />
               </div>
               {running ? (
                 <div className="wayang-worker-side__status" data-testid="worker-status">

@@ -4,6 +4,7 @@
 // ControllerAgentBase.
 
 import { ControllerAgentBase } from './agent-base';
+import { createAddTaskTitleRepair } from './tool-call-repair';
 import { buildAssistantEntry } from '../utils/build-assistant-entry';
 import { applyTurnEnvelope, syncStepTimestamps, type TurnEnvelope } from '../utils/entry-envelope';
 import { generateId } from '../../../utils/id';
@@ -68,6 +69,9 @@ export class ControllerTurnRun extends ControllerAgentBase {
     this.state.set('dynamicState.currentTurn', turnEnv);
     this.lastTurnId = turnId;
     this.recorder.beginTurn();
+    // One wake-up = one turn = one read budget (issue #122 §2.5): the count
+    // starts over each time the controller is woken, never by a time window.
+    this.readBudget?.beginTurn();
     this.turnInterruptRecorded = false;
 
     // Append incoming signals to conversation. Signal entries keep their own
@@ -85,6 +89,22 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // Build a mutable streaming entry to accumulate the deltas in
     let streamingEntry: AssistantEntry = this.createStreamingEntry();
 
+    // Issue #133 layer 1: add_task title repair hook. MUST be built every
+    // turn (not in the constructor): resetAbortController() above gave this
+    // run a fresh abort channel and refreshModel() re-resolved the model —
+    // the hook closes over both. No tracker (not wired by create()) → no
+    // repair; the tools layer skips the note in the same case, so both
+    // halves of the feature turn on together.
+    const repairToolCall = this.titleRepairTracker !== undefined
+      ? createAddTaskTitleRepair({
+        tools: this.tools,
+        tracker: this.titleRepairTracker,
+        model: this.model,
+        logger: this.logger,
+        abortSignal: this.abortController.signal,
+      })
+      : undefined;
+
     const gen = this.streamLoop({
       system: this.contextManager.getSystemPrompt(),
       // A compacted verbatim zone can open with a non-user entry (retained
@@ -94,6 +114,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
       messages: ensureUserTurn(this.contextManager.getMessages()),
       tools: this.tools,
       maxSteps: 50,
+      ...(repairToolCall && { repairToolCall }),
       stopTools: [SKIP_REPLY_TOOL_NAME],
       onStreamError: (err) => {
         // An aborted turn reports AbortError through onError — expected user

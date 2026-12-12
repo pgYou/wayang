@@ -10,6 +10,7 @@ import { applyTurnEnvelope, type TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder } from './utils/tool-call-recorder';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
+import { join } from 'node:path';
 import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
@@ -21,11 +22,13 @@ import { loadControllerRules } from './prompts/index';
 import { createControllerTools } from '../tools/index';
 import { readWorkerTranscript, readWorkerTranscriptWindow } from '../worker-transcript';
 import { ensureGeneralWorkspace, resolveGeneralWorkspace } from '../../infra/general-workspace';
+import { resolveTurnReadBudget, type ControllerReadLimit } from './utils/turn-read-budget';
 import { homedir } from 'node:os';
 import { SystemContext } from '../../infra/system-context';
 import type { TaskExecuteEngine } from '../task-execute-engine';
 import type { SignalQueue } from '../signal/signal-queue';
 import { ControllerTurnRun } from './controller-agent/turn-run';
+import { TitleRepairTracker } from './controller-agent/tool-call-repair';
 
 export class ControllerAgent extends ControllerTurnRun implements Subscribable {
   /**
@@ -40,12 +43,26 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
     engine: TaskExecuteEngine;
     signalQueue: SignalQueue;
     skills: import('../skills/registry').SkillRegistry;
+    /**
+     * Per-turn read budget for the controller's read tools (issue #122
+     * §2.5). Unset → core's default (5); `perTurn: null` → no budget layer.
+     * Host-injected, never user-config.
+     */
+    controllerReadLimit?: ControllerReadLimit;
   }): ControllerAgent {
     const { ctx, model, engine, signalQueue, skills } = opts;
+    // The budget object; undefined when the limit is null (§2.5: 上限为 null
+    // 时不包这一层). Reset happens next to recorder.beginTurn() each turn.
+    const readBudget = resolveTurnReadBudget(opts.controllerReadLimit);
     const state = new ControllerAgentState(ctx);
     // Recorder gets the logger so attachTask misses (no live tool-call
     // record) surface as debug logs instead of silent no-ops.
     const recorder = new ToolCallRecorder(ctx.logger);
+    // Issue #133: markers for add_task calls whose title was auto-completed
+    // by the repair hook. Created BEFORE the tools (they get the
+    // query-and-delete callback) and passed to the agent constructor too —
+    // the recorder's shared-dependency pattern.
+    const titleRepairTracker = new TitleRepairTracker();
 
     // The read scope for controller file access: the user's home the policy
     // anchors on. ALWAYS the process home — never derived from the session
@@ -115,6 +132,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       // against the built-in sensitive list plus these configured
       // sensitiveDirs.
       permissionConfig: opts.config.permission,
+      // The sessions dir (<dataDir>/sessions): the read tools refuse paths
+      // under it (issue #122 §2.1) — transcripts go through their own tools.
+      sessionsDir: join(ctx.storagePaths.dataDir, 'sessions'),
       // Session logger: add_task audits every workspace admitted through
       // permission.extraWorkspaceRoots (issue #77).
       logger: ctx.logger,
@@ -136,6 +156,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       onTaskDispatched: ({ toolCallId, taskId }) => {
         if (toolCallId) recorder.attachTask(toolCallId, taskId);
       },
+      // Issue #133: lets add_task append the "write the title key yourself"
+      // note to results whose title was auto-filled by the repair hook.
+      isTitleAutoCompleted: (toolCallId) => titleRepairTracker.isTitleAutoCompleted(toolCallId),
       // Default workspace for tasks created by add_task; a declared workspace
       // is stamped instead and the engine executes the task there.
       workspaceDir: ctx.workspaceDir,
@@ -146,7 +169,7 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       undeclaredWorkspace: ctx.workspacePolicy?.undeclaredTaskWorkspace,
     });
 
-    return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules);
+    return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules, readBudget, titleRepairTracker);
   }
 
   /** Initialize session metadata. Called by Supervisor at start. */

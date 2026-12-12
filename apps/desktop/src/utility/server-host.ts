@@ -14,7 +14,7 @@ import { serverMain } from '@wayang-ai/core/server/main';
 import { CONFIG_OBJECT_ENV } from '../shared/config-env';
 import { assertCanonicalConfig, isEnvelopeLike, parseConfigEnvelope, validateOrReject } from '../shared/config-envelope';
 import { parseHostFlags } from './flags';
-import { buildStoragePaths, buildWorkspacePolicy } from './server-options';
+import { buildStoragePaths, buildWorkspacePolicy, CONTROLLER_READ_LIMIT } from './server-options';
 
 function fatal(err: unknown): never {
   const message = err instanceof Error ? err.message : String(err);
@@ -64,6 +64,9 @@ try {
       workspaceDir: flags.workspaceDir,
       storagePaths: buildStoragePaths(flags),
       workspacePolicy: buildWorkspacePolicy(flags),
+      // Read budget (issue #122 §2.5): the desktop pins 5 per turn; core owns
+      // the default but the host states its value explicitly.
+      controllerReadLimit: CONTROLLER_READ_LIMIT,
       session: flags.session,
       injectPreviousTasks: flags.injectPreviousTasks,
       logLevel: flags.logLevel,

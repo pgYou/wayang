@@ -58,7 +58,9 @@ describe('theme token system', () => {
     const pagesRoot = join(rendererRoot, '../main-window/pages'); // renderer/main-window/pages
     // 窗口级共享组件（main-window 目前是原子设置组件）不属于任何页面，单独扫。
     const windowComponentsRoot = join(rendererRoot, '../main-window/components'); // renderer/main-window/components
-    for (const file of [...walk(join(rendererRoot, 'components')), ...walk(pagesRoot), ...walk(windowComponentsRoot)]) {
+    // 主窗口 UI store（MobX）同样是窗口级目录，单独扫。
+    const windowStoresRoot = join(rendererRoot, '../main-window/stores'); // renderer/main-window/stores
+    for (const file of [...walk(join(rendererRoot, 'components')), ...walk(pagesRoot), ...walk(windowComponentsRoot), ...walk(windowStoresRoot)]) {
       const src = readFileSync(file, 'utf-8');
       const rel = file.replace(`${rendererRoot}/`, '');
       if (/#[0-9a-fA-F]{3,8}\b/.test(src) && !/data-slot|aria-|uuid|test/i.test(src)) {

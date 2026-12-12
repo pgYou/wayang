@@ -75,4 +75,41 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
     expect(forwarded.dataDir).toBe(root);
     rmSync(root, { recursive: true, force: true });
   });
+
+  it('passes controllerReadLimit through verbatim; omitted stays undefined for the Supervisor', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wayang-fwd-rl-'));
+    const controllerReadLimit = { perTurn: 7 };
+    await serverMain({
+      config,
+      dataDir: root,
+      workspaceDir: join(root, 'launch-ws'),
+      session: 'new',
+      injectPreviousTasks: false,
+      logLevel: 'silent',
+      controllerReadLimit,
+    }).then(async (runPromise) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      void runPromise;
+    }).catch(() => undefined);
+
+    // The last construction is the read-limit one; the first was the suite's
+    // original call (no controllerReadLimit).
+    expect(supervisorOptions).toHaveLength(2);
+    const withLimit = supervisorOptions[1] as { controllerReadLimit?: { perTurn: number | null } };
+    expect(withLimit.controllerReadLimit).toBe(controllerReadLimit);
+    const withoutLimit = supervisorOptions[0] as { controllerReadLimit?: { perTurn: number | null } };
+    expect(withoutLimit.controllerReadLimit).toBeUndefined();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('rejects a malformed controllerReadLimit at the serverMain entry', async () => {
+    await expect(serverMain({
+      config,
+      dataDir: '/tmp/wayang-fwd-bad',
+      workspaceDir: '/tmp/wayang-fwd-bad',
+      session: 'new',
+      injectPreviousTasks: false,
+      controllerReadLimit: { perTurn: 0 },
+    })).rejects.toThrow(/positive integer or null/);
+  });
 });

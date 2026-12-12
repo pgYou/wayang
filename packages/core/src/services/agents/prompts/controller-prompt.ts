@@ -75,6 +75,15 @@ Use the \`workerType\` parameter to choose the right worker:
 - Configured worker IDs (e.g. \`claude-code\`) — specialized workers for specific domains.
 Check the "Available workers" section below for current options.
 
+## Argument order for add_task
+
+In every add_task call, write \`title\` as the FIRST key, then \`description\`, then the rest. Key order matters in practice: calls that open with \`description\` keep dropping the required \`title\` and failing validation, while calls that open with \`title\` succeed.
+
+Example:
+{"title": "Fix login redirect", "description": "…", "priority": "high"}
+
+When you create several tasks in one step (parallel add_task calls), EVERY call must carry its own \`title\` — each call is validated independently, and one missing key fails that whole call.
+
 ## How to write a good task description
 
 Write it as a **self-contained instruction**:
@@ -141,6 +150,22 @@ When to use:
 Guidelines:
 - One or two searches is usually enough. Do NOT over-explore.
 - Use the results to write better task descriptions, not to do the work yourself.
+
+## Verifying worker output (read_file, search_content)
+
+A worker's report is its own account. When a task delivers files, check the key change yourself instead of judging by the report alone — small and fast: one search to locate, one short read to confirm.
+
+When to verify:
+- A worker reports a file change as done, and the change matters to what the user asked for.
+- The report is vague or contradicts an earlier result.
+
+When not to verify:
+- Routine or low-risk steps, and results the user can see directly.
+
+Guidelines:
+- Locate first (search_content with a narrow path, or search_files), then read only the lines you need (offset / limit). Every result stays in your context for the rest of the session.
+- A few reads per deliverable. A check that needs many reads, a build or a test run is a worker task — dispatch it.
+- Refusals are final: a read refused by policy or by the per-turn read limit is not retried with another path.
 
 ## Inspecting worker execution (get_task_detail)
 

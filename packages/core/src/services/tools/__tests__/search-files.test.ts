@@ -166,3 +166,87 @@ describe('searchFilesTool read boundary', () => {
     }
   });
 });
+
+/**
+ * The two rules the shared read gate adds for the controller form (issue
+ * #122 §2.1): configured `permission.sensitiveDirs` are honored, and the
+ * wayang sessions dir (`<dataDir>/sessions`) is off-limits — the controller
+ * reads transcripts through its dedicated tools, never the jsonl files.
+ * Plus the controller-form result cap (§2.4).
+ */
+describe('searchFilesTool read gate extensions (issue #122)', () => {
+  let home: string;
+  let workspace: string;
+  let sessionsDir: string;
+  let realHome: string | undefined;
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'wayang-search-ext-')));
+    workspace = join(home, 'project');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'a.ts'), 'export {}', 'utf-8');
+    // A directory the USER marked sensitive via permission.sensitiveDirs.
+    mkdirSync(join(home, 'secrets'), { recursive: true });
+    writeFileSync(join(home, 'secrets', 'key.txt'), 'secret', 'utf-8');
+    // <dataDir>/sessions under ~/.wayang: a location the policy itself
+    // RELEASES (0.8.3) — only the sessions rule makes it off-limits.
+    sessionsDir = join(home, '.wayang', 'sessions');
+    mkdirSync(join(sessionsDir, 's-1'), { recursive: true });
+    writeFileSync(join(sessionsDir, 's-1', 'conversation.jsonl'), '{}', 'utf-8');
+    realHome = process.env.HOME;
+    process.env.HOME = home;
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    process.env.HOME = realHome;
+  });
+
+  it('refuses a directory listed in the configured sensitiveDirs', async () => {
+    const tool = searchFilesTool({
+      cwd: workspace,
+      userHome: home,
+      extraSensitiveDirs: [join(home, 'secrets')],
+    });
+    const result = await exec(tool, { pattern: '**/*', path: join(home, 'secrets') });
+    // Same sensitive-list wording as the built-ins, and no file listing leaks.
+    expect(result).toContain('sensitive list');
+    expect(result).not.toContain('key.txt');
+  });
+
+  it('refuses the sessions dir and every path under it, with its own wording', async () => {
+    const tool = searchFilesTool({ cwd: workspace, userHome: home, sessionsDir });
+    const dir = await exec(tool, { pattern: '**/*', path: sessionsDir });
+    expect(dir).toContain('sessions directory');
+    expect(dir).not.toContain('conversation.jsonl');
+    // The rule covers files INSIDE the dir, not just the dir itself.
+    const file = await exec(tool, { pattern: '**/*', path: join(sessionsDir, 's-1') });
+    expect(file).toContain('sessions directory');
+    expect(file).not.toContain('conversation.jsonl');
+  });
+
+  it('caps controller results at 200 entries with a truncation note', async () => {
+    const bulk = join(workspace, 'bulk');
+    mkdirSync(bulk, { recursive: true });
+    for (let i = 0; i < 205; i += 1) {
+      writeFileSync(join(bulk, `f${i}.txt`), 'x', 'utf-8');
+    }
+    const tool = searchFilesTool({ cwd: workspace, userHome: home });
+    const result = await exec(tool, { pattern: '**/*.txt', path: bulk });
+    expect(result).toContain('[Truncated: showing 200 of 205 matches.');
+    expect(result.split('\n').filter((line) => line.includes('.txt'))).toHaveLength(200);
+  });
+
+  it('leaves the worker form uncapped', async () => {
+    const bulk = join(workspace, 'bulk');
+    mkdirSync(bulk, { recursive: true });
+    for (let i = 0; i < 205; i += 1) {
+      writeFileSync(join(bulk, `f${i}.txt`), 'x', 'utf-8');
+    }
+    // No userHome → worker form: the gate (and with it the cap) is absent.
+    const tool = searchFilesTool({ cwd: workspace });
+    const result = await exec(tool, { pattern: '**/*.txt', path: bulk });
+    expect(result).not.toContain('[Truncated');
+    expect(result.split('\n')).toHaveLength(205);
+  });
+});

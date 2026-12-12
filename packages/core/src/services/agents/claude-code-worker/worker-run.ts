@@ -69,8 +69,9 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, turnEnv));
 
     try {
-      // SDK is a runtime import: it is externalized from the desktop build and
-      // not shipped in the packaged app, so loading it can fail — see worker-cli.
+      // SDK is a runtime import: it ships inlined with the desktop bundle and
+      // as a dependency of the CLI package, so a load failure means a broken
+      // build/install — still wrapped as our own message; see worker-cli.
       const sdk = await loadClaudeAgentSdk();
       // `workers.<id>.cliPath` → absolute path the SDK spawns directly (bare
       // command names / unset are resolved against PATH + common install

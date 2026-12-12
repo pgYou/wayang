@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -133,10 +133,26 @@ describe('electron-builder packaging config (§2.10, 4.4 域四)', () => {
     expect(pkg.devDependencies['electron-builder']).toBeDefined();
   });
 
-  it('wires dist scripts through the build, the dep staging and the explicit config (dmg + dir smoke)', () => {
-    const tail = ' && node scripts/stage-runtime-deps.mjs && electron-builder --mac';
+  it('wires dist scripts through the build, the dep staging, the bare-import self check and the explicit config (dmg + dir smoke)', () => {
+    const tail = ' && node scripts/stage-runtime-deps.mjs && node scripts/check-external-imports.mjs && electron-builder --mac';
     expect(pkg.scripts.dist).toBe(`pnpm run build${tail} --config electron-builder.config.ts`);
     expect(pkg.scripts['dist:dir']).toBe(`pnpm run build${tail} --dir --config electron-builder.config.ts`);
+  });
+
+  it('guards the dist chain with the post-build self check, after staging and before electron-builder', () => {
+    // issue #132: claude-agent-sdk used to be force-externalized while nothing
+    // shipped it — the packaged app crashed the claude-code worker on a bare
+    // import nothing could resolve. check-external-imports.mjs fails dist if
+    // out/main ever regresses to that shape (the SDK is inlined now).
+    expect(existsSync(join(pkgRoot, 'scripts/check-external-imports.mjs'))).toBe(true);
+    for (const script of [pkg.scripts.dist, pkg.scripts['dist:dir']]) {
+      const staging = script.indexOf('node scripts/stage-runtime-deps.mjs');
+      const check = script.indexOf('node scripts/check-external-imports.mjs');
+      const builder = script.indexOf('electron-builder');
+      expect(staging).toBeGreaterThan(-1);
+      expect(check).toBeGreaterThan(staging);
+      expect(builder).toBeGreaterThan(check);
+    }
   });
 
   it('exposes both dist entry points from the repo root, after the upstream builds', () => {
@@ -173,5 +189,149 @@ describe('electron-builder packaging config (§2.10, 4.4 域四)', () => {
   it('keeps the staging dir out of version control', () => {
     const gitignore = readFileSync(join(repoRoot, '.gitignore'), 'utf-8');
     expect(gitignore).toContain('apps/desktop/.runtime-node-modules/');
+  });
+});
+
+describe('check-external-imports.mjs (issue #132 post-build self check)', () => {
+  const script = join(pkgRoot, 'scripts/check-external-imports.mjs');
+
+  /** Build a scratch scenario: out/main with files, and a staged deps dir. */
+  function scenario(files: Array<{ path: string; code: string }>, staged: string[]) {
+    const root = mkdtempSync(join(tmpdir(), 'wayang-selfcheck-'));
+    const outMain = join(root, 'main');
+    const deps = join(root, 'runtime-node-modules');
+    mkdirSync(outMain, { recursive: true });
+    mkdirSync(deps, { recursive: true });
+    for (const { path, code } of files) {
+      const full = join(outMain, path);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, code);
+    }
+    for (const name of staged) {
+      const pkgDir = join(deps, name);
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(pkgDir, 'package.json'), '{}');
+    }
+    return { root, outMain, deps };
+  }
+
+  function run(outMain: string, deps: string) {
+    return spawnSync(process.execPath, [script, outMain, deps], { encoding: 'utf8' });
+  }
+
+  it('passes when inlined code references only builtins, electron, relative paths, staged deps and comment noise', () => {
+    // The inlined-bundle shape after #132: no bare import except packages the
+    // app ships (ajv closure). Comment text (require('micromatch')) and
+    // template strings of ajv's runtime codegen must not be mistaken for
+    // code — the regex version of this check misreported ~10 packages.
+    // The relative-import line is composed via `relImportCall` so the repo
+    // boundary lint (which greps raw dynamic-import literals in src/) does
+    // not read it as a relative import of THIS test file.
+    const relImportCall = `imp${'ort'}('./chunks/sdk-abc.js')`;
+    const { outMain, deps, root } = scenario(
+      [
+        {
+          path: 'utility-entry.js',
+          code: [
+            "import { app } from 'electron';",
+            "import { join } from 'node:path';",
+            `const sdk = await ${relImportCall};`,
+            "const nodeFs = await import('fs');",
+            "var compiled = helper`require(\"ajv/dist/runtime/validation_error\").default`;",
+            '/**',
+            " * Docs: const mm = require('micromatch'); // from 'yaml'",
+            ' */',
+            'export default app;',
+          ].join('\n'),
+        },
+        {
+          path: 'chunks/sdk-abc.js',
+          code: "export const version = '0.2.98';\n",
+        },
+      ],
+      ['ajv'],
+    );
+    try {
+      const result = run(outMain, deps);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('check-external-imports: OK');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails with a non-zero exit listing the missing bare package and its file (#132 regression shape)', () => {
+    const { outMain, deps, root } = scenario(
+      [
+        {
+          path: 'utility-entry.js',
+          code: "const sdk = await import('@anthropic-ai/claude-agent-sdk');\n",
+        },
+      ],
+      ['ajv'],
+    );
+    try {
+      const result = run(outMain, deps);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('@anthropic-ai/claude-agent-sdk (dynamic import)');
+      expect(result.stderr).toContain('utility-entry.js');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves scoped specifiers to the first two segments', () => {
+    // '@scope/staged/sub' resolves via runtime-node-modules/@scope/staged;
+    // '@scope/missing/sub' is reported under its scoped package name.
+    const ok = scenario(
+      [{ path: 'index.js', code: "await import('@scope/staged/sub');\n" }],
+      ['@scope/staged'],
+    );
+    const missing = scenario(
+      [{ path: 'index.js', code: "await import('@scope/missing/sub');\n" }],
+      ['@scope/staged'],
+    );
+    try {
+      expect(run(ok.outMain, ok.deps).status).toBe(0);
+      const result = run(missing.outMain, missing.deps);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('@scope/missing/sub');
+    } finally {
+      rmSync(ok.root, { recursive: true, force: true });
+      rmSync(missing.root, { recursive: true, force: true });
+    }
+  });
+
+  it('detects require() calls in code but not inside comments', () => {
+    // A real require (rollup's __require is createRequire at runtime) of an
+    // unstaged package fails the check; the same text in a comment passes.
+    const failing = scenario(
+      [
+        {
+          path: 'index.js',
+          code: "var mm = require('micromatch');\n// const noise = require('picomatch');\n",
+        },
+      ],
+      ['ajv'],
+    );
+    const passing = scenario(
+      [
+        {
+          path: 'index.js',
+          code: "// const mm = require('micromatch');\nvar mm = require('ajv');\n",
+        },
+      ],
+      ['ajv'],
+    );
+    try {
+      const result = run(failing.outMain, failing.deps);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain('micromatch (require)');
+      expect(result.stderr).not.toContain('picomatch');
+      expect(run(passing.outMain, passing.deps).status).toBe(0);
+    } finally {
+      rmSync(failing.root, { recursive: true, force: true });
+      rmSync(passing.root, { recursive: true, force: true });
+    }
   });
 });

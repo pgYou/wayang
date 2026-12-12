@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
-import { buildStoragePaths, buildWorkspacePolicy } from '../server-options';
+import { buildStoragePaths, buildWorkspacePolicy, CONTROLLER_READ_LIMIT } from '../server-options';
 import { parseHostFlags, type HostFlags } from '../flags';
 
 /**
@@ -56,5 +56,13 @@ describe('buildWorkspacePolicy (explicit injection)', () => {
       defaultWorkerWorkspace: join('/app/userData', 'workspace'),
       undeclaredTaskWorkspace: join('/app/userData', 'workspace'),
     });
+  });
+});
+
+describe('CONTROLLER_READ_LIMIT (issue #122 §2.5)', () => {
+  it('pins the desktop read budget at 5 per turn', () => {
+    // Host decision, not user config: the desktop states its value instead of
+    // relying on core's default.
+    expect(CONTROLLER_READ_LIMIT).toEqual({ perTurn: 5 });
   });
 });

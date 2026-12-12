@@ -106,8 +106,16 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
       isTrustedSender: (sender) => (sender as { id: number }).id === 7,
       windowControls,
       // The app facts behind `wayang:getAppInfo` (§2.4 设置页「关于」); the
-      // real value is app.getVersion() in Application.
-      appInfo: { version: '1.0.0' },
+      // real value is app.getVersion() in Application. workspace anchors ride
+      // along (issue #130 §3.1); defaultWorkerWorkspace is the normalized value.
+      appInfo: {
+        version: '1.0.0',
+        workspace: {
+          controllerWorkspace: '/home/me',
+          defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace',
+          home: '/home/me',
+        },
+      },
     });
 
   /** Invoke a registered channel handler the way ipcMain would. */
@@ -201,7 +209,13 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     // is up (onboard mode) — the answer is the Application's, not the server's.
     const service = makeService();
     service.registerIpc();
-    expect(await invoke(IPC.getAppInfo, [])).toEqual({ ok: true, data: { version: '1.0.0' } });
+    expect(await invoke(IPC.getAppInfo, [])).toEqual({
+      ok: true,
+      data: {
+        version: '1.0.0',
+        workspace: { controllerWorkspace: '/home/me', defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace', home: '/home/me' },
+      },
+    });
     expect(await invoke(IPC.getAppInfo, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
     await service.start(null);
     await service.stop();

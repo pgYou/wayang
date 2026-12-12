@@ -107,6 +107,218 @@ describe('WorkerAgent', () => {
     expect(result.error).toContain('without done/fail');
   });
 
+  // issue #131: the loop's natural ending is classified instead of always
+  // failing. C1-C5 (worker-agent.ts): no done/fail, finishReason 'stop', no
+  // tool calls on the final step, cap not hit, final text ≥ 8 after trim.
+  describe('natural-finish classification (issue #131)', () => {
+    beforeEach(() => {
+      vi.mocked(streamText).mockReset();
+    });
+
+    const task = (id: string) => ({
+      id, title: `Task ${id}`, description: 'do the work', workerId: `w-${id}`,
+      priority: 'normal' as const, status: 'running' as const, createdAt: Date.now(),
+    });
+
+    /**
+     * Drive a run whose steps fire onStepFinish with the given events; the
+     * loop-level aggregate mirrors the SDK's whole-run semantics (text is the
+     * steps' text concatenated, toolResults span the run, steps is a count).
+     */
+    function mockSteps(
+      steps: Array<{ text: string; finishReason?: string; toolCalls?: unknown[]; toolResults?: unknown[] }>,
+      aggregate?: { text?: string; stepsCount?: number },
+    ) {
+      const allText = steps.map((s) => s.text).join('');
+      vi.mocked(streamText).mockImplementation(((opts: any) => {
+        for (const s of steps) {
+          opts.onStepFinish?.({
+            text: s.text,
+            usage: { inputTokens: 10, outputTokens: 5 },
+            ...(s.finishReason !== undefined && { finishReason: s.finishReason }),
+            ...(s.toolCalls && { toolCalls: s.toolCalls }),
+            ...(s.toolResults && { toolResults: s.toolResults }),
+          });
+        }
+        return {
+          fullStream: asParts((async function* () { yield allText; })()),
+          text: Promise.resolve(aggregate?.text ?? allText),
+          toolResults: Promise.resolve([]),
+          usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+          ...(aggregate?.stepsCount !== undefined && { steps: Array.from({ length: aggregate.stepsCount }) }),
+        } as any;
+      }) as any);
+    }
+
+    it('T1: natural stop, valid final text, no tools, uncapped → completed with the verbatim text and the annotation', async () => {
+      const finalText = 'All files audited and the final report is ready.';
+      mockSteps([{ text: finalText, finishReason: 'stop' }]);
+      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const result = await worker.run(task('nf-1'), {});
+      expect(result).toEqual({
+        status: 'completed',
+        // Verbatim — no trim, no prefix, nothing mixed in.
+        summary: finalText,
+        completionSource: 'natural',
+        finishReason: 'stop',
+        finalTextChars: finalText.length,
+      });
+    });
+
+    it('T2: multi-step run → summary is ONLY the last step text, never the whole-run concatenation', async () => {
+      const step1Text = 'Reading the repository layout before deciding.';
+      const step2Text = 'The audit finished: every entry was verified against the spec.';
+      mockSteps(
+        [
+          {
+            text: step1Text,
+            finishReason: 'tool-calls',
+            toolCalls: [{ toolCallId: 'tc-1', toolName: 'read_file', args: '{}' }],
+            toolResults: [{ toolCallId: 'tc-1', toolName: 'read_file', result: 'ok' }],
+          },
+          { text: step2Text, finishReason: 'stop' },
+        ],
+        // The SDK's loop-level text is every step's text concatenated — the
+        // classified summary must NOT be that (issue: 1,818 vs 2,742).
+        { text: step1Text + step2Text, stepsCount: 2 },
+      );
+      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const result = await worker.run(task('nf-2'), {});
+      expect(result.status).toBe('completed');
+      expect(result.summary).toBe(step2Text);
+      expect(result.summary).not.toBe(step1Text + step2Text);
+      expect(result.steps).toBe(2);
+      expect(result.finalTextChars).toBe(step2Text.length);
+    });
+
+    it('T3: exactly 8 chars after trim passes; 7 or less fails', async () => {
+      mockSteps([{ text: '12345678', finishReason: 'stop' }]);
+      const at = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3a'), {});
+      expect(at.status).toBe('completed');
+      expect(at.summary).toBe('12345678');
+
+      mockSteps([{ text: '1234567', finishReason: 'stop' }]);
+      const below = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3b'), {});
+      expect(below.status).toBe('failed');
+      expect(below.error).toContain('without done/fail');
+    });
+
+    it('T3: empty or whitespace-only final text fails (the trim bar is on content, not raw length)', async () => {
+      for (const text of ['', '        ']) {
+        mockSteps([{ text, finishReason: 'stop' }]);
+        const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3c'), {});
+        expect(result.status).toBe('failed');
+        expect(result.error).toContain('without done/fail');
+      }
+    });
+
+    it('T3: punctuation-only text counts by length — 8 marks pass (conservative, per issue #131 definition)', async () => {
+      mockSteps([{ text: '!!!!!!!!', finishReason: 'stop' }]);
+      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3d'), {});
+      expect(result.status).toBe('completed');
+      expect(result.summary).toBe('!!!!!!!!');
+    });
+
+    it('T4: a final step WITH tool calls stays failed', async () => {
+      mockSteps([
+        {
+          text: 'the text is long enough to pass the bar',
+          finishReason: 'stop',
+          // finishReason 'stop' with a tool call in the same step: C3 must
+          // fail on the tool-call count, not trust the reason alone.
+          toolCalls: [{ toolCallId: 'tc-1', toolName: 'update_progress', args: '{}' }],
+          toolResults: [{ toolCallId: 'tc-1', toolName: 'update_progress', result: 'ok' }],
+        },
+      ]);
+      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-4a'), {});
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('without done/fail');
+    });
+
+    it('T4: an external abort after a classifiable step still returns "Aborted" (abort sits above the classification)', async () => {
+      const finalText = 'a valid final report that would classify as completed';
+      vi.mocked(streamText).mockImplementation(((opts: any) => {
+        opts.onStepFinish?.({ text: finalText, usage: { inputTokens: 10, outputTokens: 5 }, finishReason: 'stop' });
+        return {
+          fullStream: asParts((async function* () { yield finalText; })()),
+          text: Promise.resolve(finalText),
+          toolResults: Promise.resolve([]),
+          usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+        } as any;
+      }) as any);
+      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const runPromise = worker.run(task('nf-4b'), {});
+      // Abort lands between the step and the loop's resolution — the same
+      // instant the real external cancel would.
+      worker.abort();
+      const result = await runPromise;
+      expect(result.status).toBe('failed');
+      expect(result.error).toBe('Aborted');
+    });
+
+    it('T5: finishReason other than stop fails — length, other, unknown, missing', async () => {
+      for (const finishReason of ['length', 'other', 'unknown', undefined]) {
+        mockSteps([{ text: 'text long enough for the bar', ...(finishReason !== undefined && { finishReason }) }]);
+        const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-5'), {});
+        expect(result.status).toBe('failed');
+        expect(result.error).toContain('without done/fail');
+        expect(result.completionSource).toBeUndefined();
+      }
+    });
+
+    it('T6: hitting the step cap fails even with a valid stop and text — message unchanged', async () => {
+      mockSteps([{ text: 'the full report was delivered right at the cap', finishReason: 'stop' }], { stepsCount: 2 });
+      const worker = new WorkerAgent(
+        mockModel,
+        createMockCtx({ config: { providers: {}, controller: {}, worker: { maxTurns: 2 } } as any }),
+        skills,
+      );
+      const result = await worker.run(task('nf-6'), {});
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('Reached step limit 2 without done/fail (finishReason=');
+    });
+
+    it('T7: explicit done/fail results are unchanged and carry no annotation', async () => {
+      // done: the tool callback writes the terminal result mid-run; the run
+      // must return exactly what it wrote — nothing about the classification.
+      const doneWorker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      vi.mocked(streamText).mockImplementation(((_opts: any) => {
+        doneWorker.complete('Task finished');
+        return {
+          fullStream: asParts((async function* () { yield 'partial text'; })()),
+          text: Promise.resolve('partial text'),
+          toolResults: Promise.resolve([]),
+          usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+        } as any;
+      }) as any);
+      const doneResult = await doneWorker.run(task('nf-7a'), {});
+      expect(doneResult).toEqual({ status: 'completed', summary: 'Task finished' });
+
+      const failWorker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      vi.mocked(streamText).mockImplementation(((_opts: any) => {
+        failWorker.fail('Something went wrong');
+        return {
+          fullStream: asParts((async function* () { yield ''; })()),
+          text: Promise.resolve(''),
+          toolResults: Promise.resolve([]),
+          usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
+        } as any;
+      }) as any);
+      const failResult = await failWorker.run(task('nf-7b'), {});
+      expect(failResult).toEqual({ status: 'failed', error: 'Something went wrong' });
+    });
+
+    it('T8: no step ever completed (_lastStep null, steps undefined) → failed even with loop-level text', async () => {
+      // mockStreamResponse fires NO onStepFinish — the loop's aggregate has
+      // text, but no sealed step exists to classify.
+      mockStreamResponse('a long enough text that would pass the bar');
+      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-8'), {});
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('without done/fail');
+    });
+  });
+
+
   it('arms no step condition when maxTurns is unset, and passes a configured cap through (Infinity is not truncated)', async () => {
     // Unset → unlimited → collectLoop receives maxSteps: undefined (no
     // stepCountIs condition is armed at all — resolveMaxTurns folded
