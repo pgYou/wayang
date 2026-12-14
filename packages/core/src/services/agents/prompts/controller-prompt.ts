@@ -8,6 +8,7 @@
 import type { WorkerConfig } from '@wayang-ai/protocol/types/config';
 import { PUPPET_DEFAULTS } from '../worker-defaults';
 import { assemble, buildEnvironment, buildSkillCatalog, section } from './prompt-utils';
+import { applyPromptLayers, type PromptLayers } from './prompt-layers';
 import { SystemContext } from '../../../infra/system-context';
 import { resolveGeneralWorkspace } from '../../../infra/general-workspace';
 import type { SkillRegistry } from '../../skills/registry';
@@ -458,6 +459,13 @@ export interface ControllerPromptOptions {
    * Empty/omitted means no rules file was found and `assemble()` drops it.
    */
   rules?: string;
+  /**
+   * Prompt layers wrapped around the built-in body, innermost first (issue
+   * #120). Omitted → the built-in prompt alone, byte for byte. The runtime
+   * context (worker list, skills, environment, rules) is not part of the body
+   * and is never replaced.
+   */
+  layers?: PromptLayers;
 }
 
 /** Build the full Controller system prompt. */
@@ -466,14 +474,22 @@ export function buildControllerSystemPrompt(
   skills: SkillRegistry,
   opts?: ControllerPromptOptions,
 ): string {
+  // The body is what the prompt layers act on. What follows it is runtime
+  // context — facts only core knows at run time — and is appended as is.
+  const body = applyPromptLayers(
+    assemble(
+      IDENTITY,
+      RESPONSE_STYLE,
+      TOOL_USAGE,
+      PLANNING_TOOLS,
+      SIGNAL_HANDLING,
+      buildWorkingPrinciples(resolveGeneralWorkspace(ctx)),
+      HARD_CONSTRAINTS,
+    ),
+    opts?.layers ?? [],
+  );
   return assemble(
-    IDENTITY,
-    RESPONSE_STYLE,
-    TOOL_USAGE,
-    PLANNING_TOOLS,
-    SIGNAL_HANDLING,
-    buildWorkingPrinciples(resolveGeneralWorkspace(ctx)),
-    HARD_CONSTRAINTS,
+    body,
     buildWorkerList(ctx.config.workers),
     buildSkillCatalog(skills),
     buildEnvironment(ctx),

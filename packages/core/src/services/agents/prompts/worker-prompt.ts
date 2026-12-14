@@ -8,6 +8,7 @@
 import { SystemContext } from '../../../infra/system-context';
 import type { SkillRegistry } from '../../skills/registry';
 import { assemble, buildEnvironment, buildSkillCatalog, section } from './prompt-utils';
+import { applyPromptLayers, type PromptLayers } from './prompt-layers';
 import { buildProjectRulesSection, findProjectRules } from './project-rules';
 import { WORK_DISCIPLINE_SECTION } from './work-discipline';
 
@@ -168,38 +169,56 @@ Good: "Failed: npm install timed out after 30s, network may be unreachable"`);
 // Public API
 // ---------------------------------------------------------------------------
 
+export interface WorkerPromptOptions {
+  /**
+   * Prompt layers wrapped around the built-in body, innermost first (issue
+   * #120). Omitted → the built-in prompt alone. The runtime context (project
+   * rules, skills, environment) is not part of the body and is never replaced.
+   */
+  layers?: PromptLayers;
+}
+
 /**
  * Build the full Worker system prompt (static + dynamic).
  *
  * @param workspaceDir Workspace the worker actually executes in (the task's
  *   workspace, as resolved by the engine). Project rules are discovered from
  *   this root and the Environment section reports it, so a worker running a
- *   task pinned to another workspace is never told about — nor loaded with the
- *   AGENTS.md of — the process workspace. Omitted when the caller has no task
- *   context (direct construction, legacy paths): falls back to the process
- *   workspace.
+ *   task pinned to another workspace is never told about — nor loaded with
+ *   the AGENTS.md of — the process workspace. Omitted when the caller has no
+ *   task context (direct construction, legacy paths): falls back to the
+ *   process workspace.
  */
 export function buildWorkerSystemPrompt(
   ctx: SystemContext,
   skills: SkillRegistry,
   workspaceDir?: string,
+  opts?: WorkerPromptOptions,
 ): string {
   const workspaceRoot = workspaceDir ?? ctx.workspaceDir;
+  // The body is what the prompt layers act on. What follows it is runtime
+  // context — facts only core knows at run time — and is appended as is:
+  // project rules discovered near the task workspace (AGENTS.md, falling back
+  // to CLAUDE.md; empty when no rules file exists, so no empty paragraph
+  // leaks into the prompt), then the skill catalog and the environment.
+  const body = applyPromptLayers(
+    assemble(
+      IDENTITY,
+      LANGUAGE_RULES,
+      TOOL_USAGE,
+      EXECUTION_STRATEGY,
+      PROJECT_CONVENTIONS,
+      QUALITY_RULES,
+      WORK_DISCIPLINE_SECTION,
+      HARD_CONSTRAINTS,
+      CONTROLLER_COMMUNICATION,
+      PROGRESS_REPORTING,
+    ),
+    opts?.layers ?? [],
+  );
   return assemble(
-    IDENTITY,
-    LANGUAGE_RULES,
-    TOOL_USAGE,
-    EXECUTION_STRATEGY,
-    PROJECT_CONVENTIONS,
-    // Project rules discovered near the task workspace (AGENTS.md, falling
-    // back to CLAUDE.md). Empty when no rules file exists — assemble() drops
-    // the section, so no empty paragraph leaks into the prompt.
+    body,
     buildProjectRulesSection(findProjectRules(workspaceRoot)),
-    QUALITY_RULES,
-    WORK_DISCIPLINE_SECTION,
-    HARD_CONSTRAINTS,
-    CONTROLLER_COMMUNICATION,
-    PROGRESS_REPORTING,
     buildSkillCatalog(skills),
     buildEnvironment(ctx, { workspaceDir: workspaceRoot })
   );

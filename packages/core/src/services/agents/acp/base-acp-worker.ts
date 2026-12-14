@@ -19,7 +19,7 @@ import type { WorkerConfig, ApprovalMemoryMode } from '@wayang-ai/protocol/types
 import type { WorkerLiveStatus } from '@wayang-ai/protocol/types/worker';
 import type { Logger } from '../../../infra/logger';
 import type { StateEvent } from '../../../infra/state/base-state';
-import type { ConversationEntry, SignalTurnLineage } from '@wayang-ai/protocol';
+import type { ConversationEntry, SignalTurnLineage, PromptInjection } from '@wayang-ai/protocol';
 import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { WorkerState } from '../worker-state';
@@ -255,6 +255,12 @@ export abstract class BaseAcpWorker {
 
   protected readonly ctx: SystemContext;
   protected readonly skills: SkillRegistry;
+  /**
+   * The host's prompt injection (issue #120) — the outermost of this
+   * worker's prompt layers. Unset → no host layer; the user's role-level
+   * tuning and the row's own `prompt` are read at each run.
+   */
+  protected readonly promptInjection?: PromptInjection;
   private readonly workspaceRef?: WorkspaceRef;
 
   constructor(
@@ -263,6 +269,7 @@ export abstract class BaseAcpWorker {
     workspaceDir: string,
     ctx: SystemContext,
     skills: SkillRegistry,
+    promptInjection?: PromptInjection,
   ) {
     this.id = generateId('aw');
     this.ctx = ctx;
@@ -271,6 +278,7 @@ export abstract class BaseAcpWorker {
     this.sessionDir = sessionDir;
     this.logger = ctx.logger;
     this.skills = skills;
+    this.promptInjection = promptInjection;
     this.workspaceRef = resolveWorkspaceRef(ctx.storagePaths.dataDir, workspaceDir);
     this.state = new WorkerState(sessionDir, this.id, ctx.logger, this.workspaceRef);
     this._turnWriter = new AcpTurnWriter(

@@ -5,9 +5,12 @@
  * since third-party SDKs typically don't expose a separate system prompt field.
  */
 
+import type { PromptInjection, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 import type { SkillRegistry } from '../../skills/registry';
+import type { Logger } from '../../../infra/logger';
 import { buildSkillCatalog } from './prompt-utils';
 import { WORK_DISCIPLINE_RULES } from './work-discipline';
+import { applyPromptLayers, logPromptLayers, rolePromptLayers, type PromptLayers } from './prompt-layers';
 
 const RULES = [
   '<Rules>',
@@ -29,11 +32,36 @@ const RULES = [
  * expected to read `<dir>/SKILL.md` with its own file tools to load one.
  * Returns the instruction block followed by a separator, ready to concatenate
  * with the task description.
+ *
+ * The `layers` (issue #120) act on the rules block only. The skills note is
+ * runtime context and the `---` separator is transport glue: both are kept as
+ * they are, whatever the layers do to the block.
  */
-export function buildThirdPartyPrompt(skills: SkillRegistry): string {
+export function buildThirdPartyPrompt(skills: SkillRegistry, layers: PromptLayers = []): string {
   const catalog = buildSkillCatalog(skills, true);
   const skillsNote = catalog
     ? `${catalog}\n\nYou do NOT have a use_skill tool. To use a skill, read its \`SKILL.md\` (at the directory shown above) with your own file-reading tools.`
     : '';
-  return [RULES, skillsNote, '---'].filter(Boolean).join('\n\n') + '\n\n';
+  return [applyPromptLayers(RULES, layers), skillsNote, '---'].filter(Boolean).join('\n\n') + '\n\n';
+}
+
+/**
+ * The first-message prefix of one third-party worker row (issue #120): its
+ * rules block under the row's three prompt layers, then the skills context.
+ * The layers, innermost first, are the user's role-level tuning
+ * (`config.prompts.thirdParty`), the row's own `prompt` field, and the host's
+ * injection. Also emits the debug line that says which of them took effect.
+ */
+export function buildThirdPartyRowPrefix(
+  config: Pick<WayangConfig, 'prompts'>,
+  row: Pick<WorkerConfig, 'prompt'>,
+  host: PromptInjection | undefined,
+  skills: SkillRegistry,
+  logger: Logger,
+  extra: Record<string, unknown> = {},
+): string {
+  const layers = rolePromptLayers(config, 'thirdParty', host, row.prompt);
+  const prefix = buildThirdPartyPrompt(skills, layers);
+  logPromptLayers(logger, 'thirdParty', layers, prefix, extra);
+  return prefix;
 }

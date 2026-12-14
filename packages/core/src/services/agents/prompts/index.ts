@@ -7,7 +7,10 @@ export {
 } from './controller-rules';
 export type { ControllerRulesOptions } from './controller-rules';
 export { buildWorkerSystemPrompt } from './worker-prompt';
-export { buildThirdPartyPrompt } from './third-party-prompt';
+export type { WorkerPromptOptions } from './worker-prompt';
+export { buildThirdPartyPrompt, buildThirdPartyRowPrefix } from './third-party-prompt';
+export { rolePromptLayers, rowPromptLayer, applyPromptLayers, logPromptLayers } from './prompt-layers';
+export type { PromptLayers } from './prompt-layers';
 export { findProjectRules, buildProjectRulesSection, PROJECT_RULES_MAX_LENGTH } from './project-rules';
 export type { ProjectRules } from './project-rules';
 export { SUMMARIZER_SYSTEM_PROMPT, buildSummarizerPrompt } from './summarizer';

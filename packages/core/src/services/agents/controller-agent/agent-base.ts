@@ -18,7 +18,7 @@ import { TitleRepairTracker } from './tool-call-repair';
 import type { ResolvedModel } from '../../config/model-resolution';
 import { compactContext, truncateHistoryHalf, MAX_COMPACTIONS_PER_RUN } from '../context/compaction';
 
-import { buildControllerSystemPrompt } from '../prompts/index';
+import { buildControllerSystemPrompt, logPromptLayers, type PromptLayers } from '../prompts/index';
 import { resolveWorkspaceRef } from '../../../infra/workspace-registry';
 import { SystemContext } from '../../../infra/system-context';
 
@@ -98,6 +98,12 @@ export class ControllerAgentBase extends BaseAgent {
     readBudget?: TurnReadBudget,
     /** see {@link titleRepairTracker} — optional, feature wiring (issue #133). */
     titleRepairTracker?: TitleRepairTracker,
+    /**
+     * Prompt layers wrapped around the built-in prompt, innermost first
+     * (issue #120) — assembled in `create()`. Empty → the built-in prompt
+     * alone. Fixed for the process: the prompt is built once, here.
+     */
+    promptLayers: PromptLayers = [],
   ) {
     super(model);
     this.ctx = ctx;
@@ -117,9 +123,12 @@ export class ControllerAgentBase extends BaseAgent {
       ? resolveWorkspaceRef(ctx.storagePaths.dataDir, ctx.workspaceDir).slug
       : undefined;
 
+    const systemPrompt = buildControllerSystemPrompt(this.ctx, skills, { rules: controllerRules, layers: promptLayers });
+    logPromptLayers(this.logger, 'controller', promptLayers, systemPrompt);
+
     this.contextManager = new ContextManager(
       state,
-      buildControllerSystemPrompt(this.ctx, skills, { rules: controllerRules }),
+      systemPrompt,
       // Undefined stays undefined — ContextManager owns the 256k default.
       model.contextWindowTokens,
     );

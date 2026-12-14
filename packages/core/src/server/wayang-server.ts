@@ -16,7 +16,7 @@ import { serializeTurnView, summarizeTurn, DEFAULT_TURN_TEXT_LIMIT } from '../se
 import { readWorkerTranscript } from '../services/worker-transcript';
 import { ConfigUpdateService, applyConfigUpdate } from '../services/config/config-update';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
-import type { StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { PromptInjections, StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
 import type { ControllerReadLimit } from '../services/agents/utils/turn-read-budget';
 
 export interface WayangServerOptions {
@@ -46,6 +46,11 @@ export interface WayangServerOptions {
    * controller assembly point applies core's default).
    */
   controllerReadLimit?: ControllerReadLimit;
+  /**
+   * Host prompt injection (issue #120), validated at the `serverMain` entry
+   * and forwarded VERBATIM (unset stays unset — no host layer).
+   */
+  prompts?: PromptInjections;
   /** Session decision made by the client: new, or resume a specific id. */
   session: { mode: 'new' } | { mode: 'resume'; sessionId: string };
   /** Sessionless inherit: surface unfinished tasks as a signal on resume. */
@@ -75,6 +80,7 @@ export async function runWayangServer(
     storagePaths: options.storagePaths,
     workspacePolicy: options.workspacePolicy,
     controllerReadLimit: options.controllerReadLimit,
+    prompts: options.prompts,
     injectPreviousTasks: options.injectPreviousTasks,
   });
 

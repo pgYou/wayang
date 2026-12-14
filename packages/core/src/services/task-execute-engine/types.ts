@@ -1,5 +1,6 @@
 // Types exported from the task-execute-engine module (stable import surface).
 
+import type { PromptInjections } from '@wayang-ai/protocol';
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
 
@@ -30,6 +31,14 @@ export interface TaskExecuteEngineOptions {
    * happen (used by tests and by direct engine construction).
    */
   onTaskWorkspace?: (workspace: WorkspaceRef) => void;
+  /**
+   * Host prompt injection (issue #120): the engine hands `puppet` to every
+   * built-in worker and `thirdParty` to every third-party one as the
+   * outermost prompt layer. Host-injected, never user-config — the user's
+   * role-level tuning (`config.prompts`) and the row's own `prompt` are read
+   * by the workers. Omitted → no host layer.
+   */
+  prompts?: PromptInjections;
 }
 
 /** Resolution of a pending ask_question call, settled via the registry. */
