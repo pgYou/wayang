@@ -115,7 +115,7 @@ o 非空 → 返回 o
 - 作用范围是正文。运行时上下文（controller 与内置 worker 的 Available workers、Skills、Environment、规则文件；第三方的 Skills 说明与 `---`）不参与替换：这些是只有 core 在运行时知道的事实。
 - 校验 `validatePromptInjections` 一套规则两处调用：`validateConfig` 校验配置里的 `prompts`，`serverMain` 入口校验参数（`main.ts:125-127` 的做法）。角色键只允许三个；字段只允许 `override` / `prepend` / `append`，且必须是字符串。
 - 长度按 UTF-8 字节：`override` ≤ 32KB，`prepend`、`append`、`workers.<id>.prompt` 各 ≤ 8KB，超限报错，不静默截断。
-- 日志：构建时每个角色一条 debug「prompt layers applied」（角色、各层是否生效、正文字符数）。
+- 日志：有注入生效时，每个角色构建时打一条 debug「prompt layers applied」（角色、三层各自是否生效、正文字符数）。没有任何注入生效时不打；DEBUG 关闭时先查级别，不做负载也不调用（#52 的零开销规则）。
 
 ### 2.3 配置结构
 
@@ -174,6 +174,7 @@ CLI，`apps/cli/src/host-prompts.ts`，三个角色都用 `append`：
 - 正文以分册为准，实施时逐字照抄，不在实施时改措辞。
 - controller 顶层七段的顺序不变，各段内部去重、收紧；派发相关的工作原则并入 Task delegation，权限审批并入 Handling signals。内置 worker 取消 Hard constraints 一节，两条独有内容并入 File operations 和 Shell commands。第三方前缀只少了纯文本一行。
 - 每份分册带一张去留对照表（原小节的行号、去向、处理），分册一另列了移出内置的七条，需要时可以原样放进自己的 `prompts.controller.append`。
+- 内置 worker 的规则文件挪到正文之后。它原来夹在正文中间，而规则文件是运行时上下文、不参与叠加：留在中间的话，替换正文会连它一起丢（分册二第 1 节）。
 
 ### 2.6 读取与参数通路
 
@@ -270,7 +271,7 @@ CLI，`apps/cli/src/host-prompts.ts`，三个角色都用 `append`：
   - 叠加：三层从里往外依次套用；追加的先后顺序；`override` 只顶掉内层；`override` 之后运行时上下文仍在；第三方整段只有一个 `<Rules>`、结尾仍是 `---\n\n`。
   - 读取：`config.prompts` 的三个角色、`workers.<id>.prompt`、宿主参数各自到达对应角色的构建函数；`serverMain` 收到非法 `prompts` 时抛 `ServerBootError`。
   - 三个内置正文的快照基线（`toMatchSnapshot`）。Environment 含当天日期与本机路径（`prompts/prompt-utils.ts:57-75`），用 `vi.setSystemTime`、固定 `TZ`、`createMockCtx`（`__tests__/helpers`）与空的 `SkillRegistry` 固定输入。
-  - 现有断言随正文调整：`__tests__/worker-prompt.test.ts:60`（200 字与兜底改由 `update_progress` 的描述承担）、`__tests__/prompt-workspace.test.ts:45-66`（通用工作区路径与中间产物换了位置）。
+  - 现有断言随正文调整：`__tests__/worker-prompt.test.ts`（进度上报的几条限制改由 `update_progress` 的描述承担：用例改为只断言留下的两句，另加一条钉住工具描述）、`__tests__/prompt-workspace.test.ts`（通用工作区路径与中间产物换了位置，用例按新的小节边界切片）。
 - 一次性核对，结果贴进 PR：脚本把分册的各段按「`# 标题` + 正文」拼起来，与三个构建函数在不注入时的输出逐字比对。
 - desktop，新增用例：`pages/settings/__tests__/settings-page.test.tsx` 覆盖 Agent 分页的两张卡——各有模型和提示词，Puppet 卡里有三行默认参数、编辑弹窗照旧；输入后出现保存，保存写进 `prompts.<role>.append`，清空后保存则删掉；放大弹窗的保存与取消；超过 8KB 时保存不可点；onboard 向导不摆「提示词」行。worker 表单的「提示词」往返用例；`main/__tests__/config-store.test.ts` 增加 `prompts` 与 `workers.<id>.prompt` 的往返；`config-update-plan` 的测试覆盖 `prompts` 触发 restart-required。
 - desktop，现有用例改锚点：按 `agent-bindings`、`agent-puppet-defaults` 写的断言改成 `agent-controller`、`agent-puppet`，在 `settings-page.test.tsx:251-337`、`pages/onboard/__tests__/onboard-wizard.test.tsx:219`、`:307-375`、`pages/onboard/__tests__/onboard-flow.test.tsx:189`、`:216-217`。

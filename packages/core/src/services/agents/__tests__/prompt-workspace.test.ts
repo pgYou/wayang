@@ -3,8 +3,10 @@
  * scratch convention, and the pre-dispatch decision (worker type, workspace,
  * allowedDirs, parallelism) are stated where the agent acts, not appended at
  * the end:
- *   - Controller: inside "Working principles", next to the other dispatch rules,
- *     with the general workspace's RESOLVED absolute path (never `~/…`).
+ *   - Controller: inside "Task delegation → 拆分、工作区与分工", next to the
+ *     other dispatch rules, with the general workspace's RESOLVED absolute path
+ *     (never `~/…`); the scratch-file rule sits with the task-description rules
+ *     (issue #120 moved both here out of "Working principles").
  *   - Worker: inside "Execution strategy → File operations".
  *   - Third-party worker: a single line in its <Rules> block.
  */
@@ -41,8 +43,12 @@ const mockCtx = () =>
     storagePaths: { dataDir: path.join(homeDir, '.wayang'), logDir: sessionDir, cacheDir: sessionDir },
   });
 
+/** The controller's "拆分、工作区与分工" sub-section: where the dispatch rules live. */
+const dispatchBlock = (prompt: string) =>
+  prompt.slice(prompt.indexOf('## 拆分、工作区与分工'), prompt.indexOf('## How to write a good task description'));
+
 describe('controller prompt — workspace rules', () => {
-  it('carries the resolved general workspace path inside the working principles', () => {
+  it('carries the resolved general workspace path inside the dispatch rules', () => {
     const prompt = buildControllerSystemPrompt(
       mockCtx(),
       new SkillRegistry([]),
@@ -50,19 +56,22 @@ describe('controller prompt — workspace rules', () => {
 
     expect(prompt).toContain(`用通用工作区 ${generalWorkspace()}`);
     // An absolute path, not the `~/…` spelling an agent would have to expand.
-    const workspaceBlock = prompt.slice(prompt.indexOf('【工作区】'), prompt.indexOf('【分工与审核】'));
-    expect(workspaceBlock).toContain(generalWorkspace());
-    expect(workspaceBlock).not.toContain('~/.wayang');
+    const block = dispatchBlock(prompt);
+    expect(block).toContain(generalWorkspace());
+    expect(block).not.toContain('~/.wayang');
   });
 
-  it('tells the controller to route scratch files to .agents/tmp', () => {
+  it('tells the controller to route scratch files to .agents/tmp, with the task-description rules', () => {
     const prompt = buildControllerSystemPrompt(
       mockCtx(),
       new SkillRegistry([]),
     );
 
-    expect(prompt).toContain('.agents/tmp/');
-    expect(prompt).toContain('不要用 /tmp');
+    const descriptionRules = prompt.slice(
+      prompt.indexOf('## How to write a good task description'),
+      prompt.indexOf('## Argument order for add_task'),
+    );
+    expect(descriptionRules).toContain('`.agents/tmp/` inside the task workspace, never `/tmp`');
   });
 
   it('builds the prompt without creating the general workspace', () => {
@@ -76,10 +85,10 @@ describe('controller prompt — dispatch decision (worker, workspace, allowedDir
     mockCtx(),
     new SkillRegistry([]),
   );
-  // The dispatch rules live inside the 【工作区】 block, next to the workspace
-  // selection rules they belong to — not in a section of their own.
-  const workspaceBlock = (prompt: string) =>
-    prompt.slice(prompt.indexOf('【工作区】'), prompt.indexOf('【分工与审核】'));
+  // The dispatch rules live inside "拆分、工作区与分工", next to the task
+  // split and the design/implementation split they belong to — not in a
+  // section of their own.
+  const workspaceBlock = dispatchBlock;
 
   it('settles worker type, workspace and allowedDirs as one pre-dispatch decision', () => {
     const block = workspaceBlock(buildPrompt());

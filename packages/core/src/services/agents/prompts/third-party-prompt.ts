@@ -1,8 +1,15 @@
 /**
- * System prompt for third-party agent workers (e.g. Claude Code).
+ * Rules for third-party agent workers (claude-code, ACP rows).
  *
- * Prepended to the task description via the SDK prompt parameter,
- * since third-party SDKs typically don't expose a separate system prompt field.
+ * Prepended to the task description as the prefix of the first message —
+ * those channels have no system prompt of their own.
+ *
+ * The text is the one fixed in
+ * docs/develop/desktop-v1.1.0/prompt-injection-worker-prompt.md (issue #120):
+ * what is common to the system and to every host. What only one host needs
+ * said — the CLI's "output plain text", for one — is that host's injection,
+ * the user's tuning is config.prompts.thirdParty, and one row adds its own
+ * `workers.<id>.prompt`; all three arrive as `layers`.
  */
 
 import type { PromptInjection, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
@@ -14,7 +21,6 @@ import { applyPromptLayers, logPromptLayers, rolePromptLayers, type PromptLayers
 
 const RULES = [
   '<Rules>',
-  'Output plain text only. No Markdown formatting.',
   'Report meaningful progress as you work (entering a new phase, completing a sub-step, recovering from an error). When an update_progress tool is available it is the primary channel — call it with ONE concise message of at most 200 characters; a longer message is rejected with an error and not reported, so put the details in your final summary instead (详细内容请在结束时写入最终总结). Plain assistant text is only a degraded fallback.',
   'If no update_progress is reported for 3 minutes, the system reports the first 200 characters of your latest reply automatically and restarts the 3-minute window, so keep reporting progress yourself to stay in control of what the controller sees.',
   'Your LAST message before the turn ends MUST be the deliverable final summary (what you changed / the verification result / what is left over) — that message IS the result the system captures, there is no second channel. You have no done/fail tool: ending the turn is how you express completion, and a turn that ends without this summary is recorded as a failure.',

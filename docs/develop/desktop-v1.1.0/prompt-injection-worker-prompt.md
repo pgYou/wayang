@@ -6,7 +6,8 @@
 ## 1. 内置 worker：怎么用这一册
 
 - 每个 `#` 段对应源码里一个常量：段标题是 `section()` 的第一个参数，代码块里是正文。空行、缩进、标点都算正文。
-- 组装顺序就是本册的顺序（S1 到 S10），后面接两段运行时上下文：Skills、Environment（`worker-prompt.ts:203-204`，不动）。
+- 组装顺序就是本册的顺序（S1 到 S9），后面接三段运行时上下文：Project rules、Skills、Environment（`worker-prompt.ts:197`、`:203-204`，内容不动）。
+- Project rules 原来夹在正文中间（Project conventions 之后）。它是运行时上下文，不参与提示词叠加，所以挪到正文之后：否则替换正文会连规则文件一起丢。
 - Hard constraints 一节取消。它原有的 8 条里 6 条是前文的复述，剩下两条并入 File operations 和 Shell commands。
 - 正文行数：现状 158 行，本册 136 行。
 
@@ -101,11 +102,7 @@ When modifying files or writing code in an existing project:
 - Never impose your own style. Consistency with the existing codebase always takes priority.
 ```
 
-### S6 `# Project rules (<规则文件名>)`
-
-运行时上下文，不动：`buildProjectRulesSection(findProjectRules(workspaceRoot))`（`prompts/project-rules.ts:85-97`）。没有规则文件时整段不出现。
-
-### S7 `# Quality rules`
+### S6 `# Quality rules`
 
 ```text
 - Produce complete, working output. No placeholders, TODOs, or "fill in later" stubs.
@@ -114,7 +111,7 @@ When modifying files or writing code in an existing project:
 - Verify your work before calling done(). Read back files you wrote. Run code you generated.
 ```
 
-### S8 `# Work discipline`
+### S7 `# Work discipline`
 
 ```text
 ## Scope
@@ -146,7 +143,7 @@ When modifying files or writing code in an existing project:
 - The final report states what changed, gate results as actually run, deviations from the design, and anything left unverified. Never gloss over a failure.
 ```
 
-### S9 `# Controller communication`
+### S8 `# Controller communication`
 
 ```text
 ## Controller messages
@@ -168,7 +165,7 @@ When this happens, your tool call will wait while the controller reviews it.
 When denied, analyze the reason and adjust your approach. Do NOT retry the same operation unchanged.
 ```
 
-### S10 `# Progress reporting`
+### S9 `# Progress reporting`
 
 ```text
 Use update_progress sparingly — only at moments the user would genuinely want to know about.
@@ -197,6 +194,8 @@ Bad: "Failed"
 Good: "Failed: npm install timed out after 30s, network may be unreachable"
 ```
 
+S9 之后接三段运行时上下文，不是正文，不参与叠加：Project rules（`buildProjectRulesSection(findProjectRules(workspaceRoot))`，`prompts/project-rules.ts:85-97`，没有规则文件时整段不出现）、Skills、Environment。
+
 ## 3. 内置 worker：去留对照
 
 行号是 `worker-prompt.ts` 现状的行。
@@ -214,16 +213,16 @@ Good: "Failed: npm install timed out after 30s, network may be unreachable"
 | Execution strategy › Shell commands `:81-87` | S4 | 删「命令失败看 stderr」，并进 Error recovery 第一条。并入 Hard constraints 的「不跑破坏性命令」 |
 | Execution strategy › Error recovery `:89-93` | S4 | 第一条从「工具调用失败」扩成「工具调用或命令失败」 |
 | Project conventions `:95-99` | S5 | 原文 |
-| Project rules `:197` | S6 | 不动 |
-| Quality rules `:101-106` | S7 | 原文，去掉纯文本一条 |
+| Project rules `:197` | 运行时上下文 | 内容不动。位置从正文中间挪到正文之后：规则文件是运行时上下文，不参与叠加 |
+| Quality rules `:101-106` | S6 | 原文，去掉纯文本一条 |
 | Quality rules › 纯文本一条 `:106` | 宿主注入 | 移出 core。渲染能力是宿主的事（索引 2.4） |
-| Work discipline `work-discipline.ts:23-50` | S8 | 原文不动 |
+| Work discipline `work-discipline.ts:23-50` | S7 | 原文不动 |
 | Hard constraints `:108-115` | 并入各处 | 6 条是前文复述，删。留两条：「不写空文件」进 File operations，「不跑破坏性命令」进 Shell commands |
-| Controller communication › Controller messages `:118-120` | S9 | 原文，去掉「不要调 check_controller_messages」。那个工具自己的描述已经标明弃用 |
-| Controller communication › Asking the controller `:122-126` | S9 | 收紧成两句。「何时算 blocked」在 `ask_question` 的描述里逐条都有 |
-| Controller communication › Permission system `:128-136` | S9 | 原文 |
-| Progress reporting `:138-165` | S10 | Limits 四条压成两句。「一行 200 字」「超长被拒不上报」「细节放 done/fail」「3 分钟无上报则兜底」在 `update_progress` 的描述里逐条都有；留「没有百分比」和「每次上报都会重置兜底窗口」 |
-| Skills、Environment `:203-204` | 不动 | — |
+| Controller communication › Controller messages `:118-120` | S8 | 原文，去掉「不要调 check_controller_messages」。那个工具自己的描述已经标明弃用 |
+| Controller communication › Asking the controller `:122-126` | S8 | 收紧成两句。「何时算 blocked」在 `ask_question` 的描述里逐条都有 |
+| Controller communication › Permission system `:128-136` | S8 | 原文 |
+| Progress reporting `:138-165` | S9 | Limits 四条压成两句。「一行 200 字」「超长被拒不上报」「细节放 done/fail」「3 分钟无上报则兜底」在 `update_progress` 的描述里逐条都有；留「没有百分比」和「每次上报都会重置兜底窗口」 |
+| Skills、Environment `:203-204` | 运行时上下文 | 不动 |
 
 ## 4. 第三方前缀：正文与组装
 

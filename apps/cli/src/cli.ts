@@ -43,6 +43,7 @@ import * as path from 'node:path';
 import { parseCliArgs, resolveWayangRoot } from './cli-args';
 import { bootstrap } from './bootstrap';
 import { loadConfig } from './config-loader';
+import { HOST_PROMPTS } from './host-prompts';
 import { normalizeWorkspacePath } from '@wayang-ai/core/infra/workspace-registry';
 import { SessionLockedError, formatSessionLockHint } from '@wayang-ai/core/infra/session-lock';
 import { serverMain, parseSessionArg } from '@wayang-ai/core/server/main';
@@ -123,6 +124,8 @@ if (input[0] === 'server') {
         config,
         dataDir: path.join(wayangRoot, '.wayang'),
         workspaceDir,
+        // Host prompt injection (issue #120): the terminal's plain-text rule.
+        prompts: HOST_PROMPTS,
         session: flags.session ?? 'new',
         injectPreviousTasks: flags.injectPreviousTasks,
         logLevel: flags.logLevel ?? (flags.verbose ? 'debug' : 'info'),

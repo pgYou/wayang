@@ -15,6 +15,7 @@ import { CONFIG_OBJECT_ENV } from '../shared/config-env';
 import { assertCanonicalConfig, isEnvelopeLike, parseConfigEnvelope, validateOrReject } from '../shared/config-envelope';
 import { parseHostFlags } from './flags';
 import { buildStoragePaths, buildWorkspacePolicy, CONTROLLER_READ_LIMIT } from './server-options';
+import { HOST_PROMPTS } from './host-prompts';
 
 function fatal(err: unknown): never {
   const message = err instanceof Error ? err.message : String(err);
@@ -67,6 +68,8 @@ try {
       // Read budget (issue #122 §2.5): the desktop pins 5 per turn; core owns
       // the default but the host states its value explicitly.
       controllerReadLimit: CONTROLLER_READ_LIMIT,
+      // Host prompt injection (issue #120): what only the desktop needs said.
+      prompts: HOST_PROMPTS,
       session: flags.session,
       injectPreviousTasks: flags.injectPreviousTasks,
       logLevel: flags.logLevel,
