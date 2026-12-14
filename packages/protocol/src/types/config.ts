@@ -1,6 +1,7 @@
 // --- Config ---
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
+import { promptTextProblem, validatePromptInjections, WORKER_PROMPT_MAX_BYTES, type PromptInjections } from './prompts';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -170,6 +171,13 @@ export interface WorkerConfig {
    * does not manage its authentication or ship Claude Code.
    */
   cliPath?: string;
+  /**
+   * Extra instructions for this worker only (issue #120): appended after
+   * Wayang's built-in rules in the prefix of its first message, ahead of the
+   * task description. Blank counts as unset. The cap keeps the prefix bounded —
+   * it is re-sent on every run.
+   */
+  prompt?: string;
   // --- `*-acp` rows (05 §2). Rejected for `claude-code` (validateConfig rule 4). ---
 
   /** Override the provider's ACP executable; must be resolvable from PATH. */
@@ -341,6 +349,14 @@ export interface WayangConfig {
   permission?: PermissionConfig;
   /** Session log rotation policy. Optional — the defaults apply when omitted. */
   logging?: LoggingConfig;
+  /**
+   * Per-role prompt tuning (issue #120): `append` / `prepend` wrap the built-in
+   * prompt, `override` replaces its body. `thirdParty` covers every
+   * `workers.<id>` row; a single row is tuned with `workers.<id>.prompt`. Read
+   * by core when it builds an agent's prompt, so it takes effect on the next
+   * start — it is not hot-updated.
+   */
+  prompts?: PromptInjections;
 }
 
 /** Whether `type` is one of the ACP worker rows (generic + the two providers). */
@@ -392,6 +408,8 @@ function validateWorkerEntry(id: string, worker: WorkerConfig | undefined): stri
   if (worker.emoji !== undefined && typeof worker.emoji !== 'string') {
     return `${at}.emoji must be a string (got ${JSON.stringify(worker.emoji)})`;
   }
+  const promptProblem = promptTextProblem(worker.prompt, `${at}.prompt`, WORKER_PROMPT_MAX_BYTES);
+  if (promptProblem) return promptProblem;
 
   // Rule 4: claude-code must not mix in the ACP launch semantics.
   if (type === 'claude-code') {
@@ -603,6 +621,8 @@ export function validateConfig(config: WayangConfig): string | null {
       return `logging.maxFiles must be a positive integer (got ${JSON.stringify(files)})`;
     }
   }
+  const promptsProblem = validatePromptInjections(config.prompts);
+  if (promptsProblem) return promptsProblem;
   return null;
 }
 

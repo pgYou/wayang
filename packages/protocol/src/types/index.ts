@@ -3,6 +3,17 @@
 export type { ProviderConfig, ModelConfig, ModelRef, WayangConfig, WorkerConfig, WorkerType, AcpProtocolConfig, ToolChoice, PermissionConfig, SensitiveMode, LoggingConfig } from './config';
 export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES } from './config';
 
+// --- Prompt injection (issue #120): the per-role injection shape, its merge rule and its validation ---
+export type { PromptRole, PromptInjection, PromptInjections } from './prompts';
+export {
+  PROMPT_ROLES,
+  WORKER_PROMPT_MAX_BYTES,
+  applyPromptInjection,
+  promptTextProblem,
+  validatePromptInjections,
+  utf8ByteLength,
+} from './prompts';
+
 // --- Config normalization (legacy spellings → canonical shape; hosts call it at their config entry) ---
 export type { NormalizeConfigResult } from './config-normalize';
 export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig } from './config-normalize';
