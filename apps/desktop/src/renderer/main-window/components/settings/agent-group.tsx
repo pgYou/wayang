@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
-import type { WayangConfig } from '@wayang-ai/protocol';
-import { setControllerModel, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
+import { setControllerModel, setPromptAppend, setWorkerModel } from '@/renderer/shared/lib/config-draft';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
@@ -14,25 +14,30 @@ import {
   type PuppetDefaultsFormValues,
 } from '@/renderer/main-window/components/settings';
 import { cn } from '@/renderer/shared/lib/cn';
-import { useAutoSaveAction } from './draft-section';
+import { useAutoSaveAction, useDraftSection } from './draft-section';
 import { FormDialog } from './form-dialog';
-import { RestartBadge } from './field-controls';
+import { RestartBadge, SaveCancelBar } from './field-controls';
+import { PromptField } from './prompt-field';
+import { promptBytesProblem } from './prompt-text';
 import { FieldLabel, SectionTitle, SettingsRow, SettingsSection } from './settings-section';
 import { NewWorkerCard, WorkerCard } from './worker-card';
 import type { ConfigCommit } from './commit';
 
 /**
- * Agent 分组：谁在干活、用什么模型。模型绑定（controller / puppet worker 各用
- * 哪个模型，选了即生效）在最上面，其下是 puppet 默认参数和第三方 worker 列表。
+ * Agent 分组：谁在干活、用什么模型、照着什么提示词。两张卡——Controller 与
+ * Puppet，各自的卡里是模型、提示词（Puppet 的默认参数也在它那张卡里），其下是
+ * 第三方 worker 列表（每个 worker 的提示词在它自己的表单里）。
  *
  * 设置页整组展示；onboard 向导的「Agent」一步也是这一组，只是不摆第三方
- * worker（thirdPartyWorkers={false}）——第三方 worker 在 onboard 里不添加。
+ * worker（thirdPartyWorkers={false}）、不摆提示词行（showPrompts={false}）。
  */
 export interface AgentGroupProps {
   config: WayangConfig;
   commit: ConfigCommit;
   /** 是否摆第三方 worker 列表。默认摆；onboard 向导不摆。 */
   thirdPartyWorkers?: boolean;
+  /** 是否摆「提示词」行。默认摆；onboard 向导不摆。 */
+  showPrompts?: boolean;
   /**
    * 追加到每张卡片上的类。卡片的边框 / 投影默认按灰底的设置页调，放在白底
    * 页面上（onboard 向导）时传 `border-border` 补一个边框。
@@ -40,57 +45,31 @@ export interface AgentGroupProps {
   cardClassName?: string;
 }
 
-export function AgentGroup({ config, commit, thirdPartyWorkers = true, cardClassName }: AgentGroupProps) {
+export function AgentGroup({ config, commit, thirdPartyWorkers = true, showPrompts = true, cardClassName }: AgentGroupProps) {
   return (
     <>
-      <BindingsSection config={config} commit={commit} cardClassName={cardClassName} />
-      <PuppetDefaultsSection config={config} commit={commit} cardClassName={cardClassName} />
+      <ControllerSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
+      <PuppetSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
       {thirdPartyWorkers && <ThirdPartyWorkersSection config={config} commit={commit} cardClassName={cardClassName} />}
     </>
   );
 }
 
-function BindingsSection({ config, commit, cardClassName }: { config: WayangConfig; commit: ConfigCommit; cardClassName?: string }) {
-  const action = useAutoSaveAction();
+function ControllerSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
   return (
-    <SettingsSection title="模型绑定" cardClassName={cardClassName} testId="agent-bindings">
-      <SettingsRow>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {/* 字段下面不挂说明文字：标签本身已经说清楚是给谁选模型。 */}
-          <FormField label="Controller 模型">
-            {(id) => (
-              <ModelBindingSelect
-                id={id}
-                config={config}
-                value={config.controller?.model}
-                disabled={action.pending}
-                onChange={(model) => action.run(() => commit(setControllerModel(config, model)))}
-              />
-            )}
-          </FormField>
-          <FormField label="Worker 模型">
-            {(id) => (
-              <ModelBindingSelect
-                id={id}
-                config={config}
-                value={config.worker?.model}
-                disabled={action.pending}
-                onChange={(model) => action.run(() => commit(setWorkerModel(config, model)))}
-              />
-            )}
-          </FormField>
-        </div>
-        {action.error && <p className="text-xs text-destructive">{action.error}</p>}
-      </SettingsRow>
+    <SettingsSection title="Controller" cardClassName={cardClassName} testId="agent-controller">
+      <ModelRow
+        label="Controller 模型"
+        config={config}
+        value={config.controller?.model}
+        onCommit={(model) => commit(setControllerModel(config, model))}
+      />
+      {showPrompts && <PromptAppendRow config={config} commit={commit} role="controller" title="Controller" />}
     </SettingsSection>
   );
 }
 
-/**
- * Puppet 默认参数：卡片里只读，三项各占一行；标题行右侧的「编辑」打开弹窗改，
- * 卡片本身不展开表单（与 provider / 模型一致）。
- */
-function PuppetDefaultsSection({ config, commit, cardClassName }: { config: WayangConfig; commit: ConfigCommit; cardClassName?: string }) {
+function PuppetSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
   const [editValues, setEditValues] = useState<PuppetDefaultsFormValues | null>(null);
   const action = useAutoSaveAction();
   const worker = config.worker;
@@ -113,9 +92,9 @@ function PuppetDefaultsSection({ config, commit, cardClassName }: { config: Waya
   return (
     <>
       <SettingsSection
-        title="Puppet 默认参数"
+        title="Puppet"
         cardClassName={cardClassName}
-        testId="agent-puppet-defaults"
+        testId="agent-puppet"
         action={
           <IconButton
             data-testid="puppet-defaults-edit"
@@ -129,6 +108,16 @@ function PuppetDefaultsSection({ config, commit, cardClassName }: { config: Waya
           </IconButton>
         }
       >
+        <ModelRow
+          label="Worker 模型"
+          config={config}
+          value={config.worker?.model}
+          onCommit={(model) => commit(setWorkerModel(config, model))}
+        />
+        {/*
+          默认参数三项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
+          表单（与 provider / 模型一致）。
+        */}
         <PuppetRow
           testId="puppet-max-concurrency"
           label="最大并发"
@@ -142,6 +131,7 @@ function PuppetDefaultsSection({ config, commit, cardClassName }: { config: Waya
           unset="不限"
         />
         <PuppetRow testId="puppet-tool-choice" label="Tool choice" value={worker?.toolChoice} unset="未设置" />
+        {showPrompts && <PromptAppendRow config={config} commit={commit} role="puppet" title="Puppet" />}
       </SettingsSection>
 
       <FormDialog
@@ -159,6 +149,90 @@ function PuppetDefaultsSection({ config, commit, cardClassName }: { config: Waya
         {editValues && <PuppetDefaultsForm value={editValues} onChange={setEditValues} />}
       </FormDialog>
     </>
+  );
+}
+
+/** 一行「模型」：选了即提交（热更），失败的原因就近显示在下面。 */
+function ModelRow({
+  label,
+  value,
+  config,
+  onCommit,
+}: {
+  label: string;
+  value: ModelRef | undefined;
+  config: WayangConfig;
+  onCommit: (model: ModelRef | undefined) => Promise<void>;
+}) {
+  const action = useAutoSaveAction();
+  return (
+    <SettingsRow>
+      {/* 字段下面不挂说明文字：标签本身已经说清楚是给谁选模型。 */}
+      <FormField label={label}>
+        {(id) => (
+          <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={(model) => action.run(() => onCommit(model))} />
+        )}
+      </FormField>
+      {action.error && <p className="text-xs text-destructive">{action.error}</p>}
+    </SettingsRow>
+  );
+}
+
+/**
+ * 一个角色的「提示词」行（issue #120）：只做追加，写的是 `prompts.<role>.append`。
+ * 保存走设置页对输入类字段的既有做法——草稿加有改动才出现的保存 / 取消；清空
+ * 后保存就是恢复默认。
+ */
+function PromptAppendRow({
+  config,
+  commit,
+  role,
+  title,
+}: {
+  config: WayangConfig;
+  commit: ConfigCommit;
+  role: 'controller' | 'puppet';
+  title: string;
+}) {
+  const section = useDraftSection(config.prompts?.[role]?.append ?? '', async (text) => {
+    await commit(setPromptAppend(config, role, text));
+  });
+  // 保存会去掉首尾空白；草稿若还带着空白，保存成功后仍算「有改动」，保存条不消失。
+  // 所以已提交值一到，就把只差首尾空白的草稿对齐过去。
+  const committed = config.prompts?.[role]?.append ?? '';
+  const { value: draft, setValue: setDraft } = section;
+  useEffect(() => {
+    if (draft !== committed && draft.trim() === committed) setDraft(committed);
+  }, [draft, committed, setDraft]);
+  // 有改动但不合法时就近说明原因（保存条同时不出现为可点）。
+  const liveProblem = section.dirty ? promptBytesProblem(section.value) : null;
+  // 页面只改 append；配置文件里手写了 override 的角色，追加不生效。
+  const overridden = (config.prompts?.[role]?.override ?? '').trim().length > 0;
+  const error = section.error ?? liveProblem;
+
+  return (
+    <SettingsRow data-testid={`agent-prompt-${role}`}>
+      <FieldLabel restart>提示词</FieldLabel>
+      <PromptField
+        value={section.value}
+        onChange={section.setValue}
+        onSave={section.save}
+        dirty={section.dirty}
+        saving={section.saving}
+        error={error}
+        disabled={section.saving}
+        dialogTitle={`编辑 ${title} 提示词`}
+        testId={`prompt-${role}`}
+      />
+      <SaveCancelBar
+        dirty={section.dirty && liveProblem === null}
+        saving={section.saving}
+        error={error}
+        onSave={section.save}
+        onCancel={section.cancel}
+      />
+      {overridden && <p className="text-xs text-muted-foreground">配置文件里这个角色设了 override，追加不生效。</p>}
+    </SettingsRow>
   );
 }
 

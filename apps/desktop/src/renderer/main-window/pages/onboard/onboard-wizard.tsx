@@ -83,7 +83,8 @@ export function FinalConfirm({
       {/* 两个分组之间的间距与设置页里分组的间距一致。第三方 worker 不在 onboard 里添加。 */}
       <div className="flex flex-col gap-8">
         <ModelsGroup config={draft} commit={commit} title="模型" cardClassName={CARD_ON_WHITE} />
-        <AgentGroup config={draft} commit={commit} thirdPartyWorkers={false} cardClassName={CARD_ON_WHITE} />
+        {/* onboard 只选模型、不改提示词：提示词行不摆（issue #120）。 */}
+        <AgentGroup config={draft} commit={commit} thirdPartyWorkers={false} showPrompts={false} cardClassName={CARD_ON_WHITE} />
       </div>
       {/* 「还差什么」是引导不是报错：灰色说明。 */}
       {problem && <p data-testid="confirm-problem" className="text-sm text-muted-foreground">{problem}</p>}

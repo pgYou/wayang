@@ -78,8 +78,14 @@ export function WorkerCard({
           <ChevronRightIcon className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
           {worker.emoji && <span className="shrink-0">{worker.emoji}</span>}
           <span className="font-mono text-sm font-medium">{workerId}</span>
-          {/* 类型只在折叠时显示（展开后表单里就有这一项）；描述不进头部。 */}
+          {/* 类型只在折叠时显示（展开后表单里就有这一项）；描述不进头部。
+              折叠时再标一下「含提示词」：一眼看出哪个 worker 有自己的追加要求（issue #120）。 */}
           {!open && <Badge variant="outline">{worker.type}</Badge>}
+          {!open && (worker.prompt ?? '').trim().length > 0 && (
+            <Badge data-testid="worker-has-prompt" data-id={workerId} variant="outline">
+              含提示词
+            </Badge>
+          )}
         </button>
         {/* Switch 不接 title：悬停提示挂在外面的 span 上。 */}
         <span className="inline-flex" title={disabledProblem !== null ? '这行配置不合法，修正后才能启用' : undefined}>

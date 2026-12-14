@@ -39,17 +39,24 @@ const INJECTION_FIELDS = ['override', 'prepend', 'append'] as const;
 type PromptInjectionField = (typeof INJECTION_FIELDS)[number];
 
 /**
+ * UTF-8 byte cap of a fragment (`prepend` / `append`) — and of
+ * `workers.<id>.prompt`, which is an append too. Fragments ride along on every
+ * request, so they stay short. Exported for the hosts' byte counters.
+ */
+export const PROMPT_APPEND_MAX_BYTES = 8 * 1024;
+
+/**
  * UTF-8 byte caps. A replacement may be a whole prompt, so it gets 32KB; the
- * fragments stay short — they ride along on every request.
+ * fragments stay short.
  */
 const FIELD_MAX_BYTES: Record<PromptInjectionField, number> = {
   override: 32 * 1024,
-  prepend: 8 * 1024,
-  append: 8 * 1024,
+  prepend: PROMPT_APPEND_MAX_BYTES,
+  append: PROMPT_APPEND_MAX_BYTES,
 };
 
 /** Cap for `workers.<id>.prompt` — the same as an `append` fragment. */
-export const WORKER_PROMPT_MAX_BYTES = 8 * 1024;
+export const WORKER_PROMPT_MAX_BYTES = PROMPT_APPEND_MAX_BYTES;
 
 /** Length of `text` in UTF-8 bytes (TextEncoder, not Buffer: the renderer imports this module too). */
 export function utf8ByteLength(text: string): number {

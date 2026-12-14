@@ -70,6 +70,17 @@ describe('ConfigStore envelope roundtrip', () => {
     expect(loaded!.desktop).toEqual({ theme: 'light' });
   });
 
+  it('roundtrips the prompt tuning keys: prompts.<role> and workers.<id>.prompt', async () => {
+    const store = new ConfigStore(configPath);
+    const tuned: WayangConfig = {
+      ...translatedConfig,
+      prompts: { controller: { append: '汇报先给结论。' }, thirdParty: { override: '整段替换' } },
+      workers: { cc: { type: 'claude-code', description: 'coding', prompt: '提交前先跑 lint。' } },
+    };
+    await store.save(makeEnvelope(tuned));
+    expect((await store.load())?.wayangConfig).toEqual(tuned);
+  });
+
   it('load returns null when the envelope does not exist yet', async () => {
     const store = new ConfigStore(configPath);
     expect(await store.load()).toBeNull();

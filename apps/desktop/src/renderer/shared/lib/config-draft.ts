@@ -6,7 +6,7 @@
  */
 
 import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { LoggingConfig, ModelRef, PermissionConfig, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import type { LoggingConfig, ModelRef, PermissionConfig, PromptRole, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /** The wizard's starting point: an empty-but-shaped draft. */
 export function emptyDraft(): WayangConfig {
@@ -230,6 +230,31 @@ export function setWorkspacePref(desktop: Record<string, unknown>, path: string 
   const next = { ...desktop };
   if (path === null) delete next.defaultWorkerWorkspace;
   else next.defaultWorkerWorkspace = path;
+  return next;
+}
+
+/* ------------------------------ 提示词 ------------------------------ */
+
+/**
+ * 写一个角色的追加提示词（`prompts.<role>.append`，issue #120）。`text` 去掉首尾
+ * 空白后为空就删掉 `append`；该角色没有别的字段时连角色一起删，整节空了也删。
+ * 只动 `append`：配置文件里手写的 `override` / `prepend` 原样保留。
+ */
+export function setPromptAppend(config: WayangConfig, role: PromptRole, text: string): WayangConfig {
+  const next: WayangConfig = { ...config, prompts: { ...config.prompts } };
+  const { override, prepend } = next.prompts?.[role] ?? {};
+  const rest: NonNullable<WayangConfig['prompts']>[PromptRole] = {
+    ...(override !== undefined && { override }),
+    ...(prepend !== undefined && { prepend }),
+  };
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    if (Object.keys(rest).length === 0) delete next.prompts![role];
+    else next.prompts![role] = rest;
+  } else {
+    next.prompts![role] = { ...rest, append: trimmed };
+  }
+  if (Object.keys(next.prompts!).length === 0) delete next.prompts;
   return next;
 }
 

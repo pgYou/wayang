@@ -7,6 +7,7 @@ export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES
 export type { PromptRole, PromptInjection, PromptInjections } from './prompts';
 export {
   PROMPT_ROLES,
+  PROMPT_APPEND_MAX_BYTES,
   WORKER_PROMPT_MAX_BYTES,
   applyPromptInjection,
   promptTextProblem,
