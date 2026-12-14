@@ -1,6 +1,6 @@
 # issue #120 分册一：controller 内置提示词正文
 
-> 状态：正文已定稿，实施时逐字照抄，不在实施时再改措辞。行号基线同[索引](./prompt-injection-research.md)。
+> 状态：已实施，源码正文与本册逐字一致。以后改正文直接改源码，快照基线（`__tests__/prompt-snapshot.test.ts`）会让改动出现在 diff 里。行号基线同[索引](./prompt-injection-research.md)。
 > 本册是 core 内置的那一份，落在 `prompts/controller-prompt.ts`。宿主注入与用户调优不在本册，见索引 2.2–2.4。
 
 ## 1. 怎么用这一册

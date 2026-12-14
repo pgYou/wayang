@@ -1,6 +1,6 @@
 # issue #120 方案：系统提示词分层——core 内置通用提示词，宿主与配置可追加、可覆盖
 
-> 状态：正式方案，待实施（未改代码）。行号基线 release/desktop/1.1.0 @ 21cfb62。
+> 状态：已实施，分支 `feat/120-prompt-injection`。行号基线 release/desktop/1.1.0 @ 21cfb62，是改动前的行号：第 1 节「现状」和两份分册的对照表都按这个基线读。
 > 路径约定：core 的路径省略 `packages/core/src/` 前缀，`prompts/` 指 `services/agents/prompts/`，`tools/` 指 `services/tools/`；desktop 的路径省略 `apps/desktop/src/` 前缀；`config.ts` 指 `packages/protocol/src/types/config.ts`。
 > 正文在两份分册里，已定稿，实施时逐字照抄：[分册一 controller](./prompt-injection-controller-prompt.md)、[分册二 内置 worker 与第三方前缀](./prompt-injection-worker-prompt.md)。
 
@@ -203,20 +203,21 @@ CLI，`apps/cli/src/host-prompts.ts`，三个角色都用 `append`：
 | 2 | Puppet | 模型；默认参数（最大并发、Max turns、Tool choice）；提示词 |
 | 3 | 第三方 Worker | 不动，各 worker 的表单里加一行「提示词」 |
 
-- 两个「模型」还是原来的两个下拉（`ModelBindingSelect`），选了即生效，行为不变。
+- 两个「模型」还是原来的两个下拉（`ModelBindingSelect`），选了即生效，行为不变，标签仍是「Controller 模型」「Worker 模型」。
 - 默认参数原样搬进 Puppet 卡：三行还是只读，卡片标题右边的「编辑」按钮和弹窗都不变。变的只有三处：标题从「Puppet 默认参数」改成「Puppet」，最上面多一行模型，最下面多一行提示词。
-- 两个「提示词」各是一行 `DraftRow`（`pages/settings/parts/draft-row.tsx`），标签带重启徽标，写的是 `prompts.controller.append` 和 `prompts.puppet.append`。
-- 两张卡的锚点是 `agent-controller` 和 `agent-puppet`，替掉原来的 `agent-bindings` 和 `agent-puppet-defaults`。
+- 两个「提示词」各是一行，做法同 `DraftRow`（`pages/settings/parts/draft-row.tsx`）：`useDraftSection` 加 `FieldLabel`、`SaveCancelBar`，标签带重启徽标，写的是 `prompts.controller.append` 和 `prompts.puppet.append`。没有直接用 `DraftRow`，是因为放大弹窗里的「保存」要提交这一行，而 `DraftRow` 不把保存交给 children。
+- 两张卡的锚点是 `agent-controller` 和 `agent-puppet`，替掉原来的 `agent-bindings` 和 `agent-puppet-defaults`。「提示词」行的锚点是 `agent-prompt-<role>`，控件是 `prompt-<role>`（第三方 worker 用 `worker-prompt`），放大按钮加 `-zoom`、弹窗加 `-dialog`、字节数加 `-bytes`。
 - onboard 向导的「Agent」一步也是 `AgentGroup`（`pages/onboard/onboard-wizard.tsx:86`、`pages/onboard/wizard-steps.tsx:45`），那里摆模型和默认参数，不摆「提示词」行。做法与 `thirdPartyWorkers` 相同：加一个 `showPrompts` 选项，默认开，向导传 false。
 
 「提示词」控件（新增 `components/settings/prompt-field.tsx`，Controller、Puppet、第三方 worker 三处共用）：
 
 - 一个文本域，固定四行高，内容超出后在框内滚动。
 - 文本域右上角一个「放大编辑」按钮。点开一个大弹窗编辑同一段文字：宽度放到最大一档（给 `FormDialog` 传 `className`，约 `max-w-4xl`），文本域占弹窗主体，高度约为视口的六成。弹窗里的「保存」提交并关闭，「取消」把文字恢复成打开弹窗时的样子并关闭。
-- 右下角显示字节数，上限 8KB。超限时保存不可点，原因显示在行内（`DraftRow` 的 `problem`）。
+- 右下角显示字节数，上限 8KB（与 protocol 的 `PROMPT_APPEND_MAX_BYTES` 是同一个值）。超限时保存不可点，原因显示在行内。
 - 占位文字：「可选。追加在内置提示词之后。清空即恢复默认。」
 - 保存走设置页对输入类字段的既有做法：有改动才出现「保存 / 取消」，点保存才提交。清空后保存就是恢复默认。
 - 页面只改 `append`，不碰配置文件里手写的 `override`、`prepend`。某个角色手写了 `override` 时追加不生效，这一行下方提示一句。
+- 保存会去掉首尾空白，草稿在保存成功后对齐到已提交值，保存条随之消失。
 
 第三方 worker：同一个控件放在各 worker 表单的「描述」（`components/settings/worker-form.tsx:57`）下面，占两列。值进 `WorkerFormValues.prompt`，随卡片自己的「保存」一起提交（`components/settings/worker-card.tsx:57-58`）。
 
@@ -272,7 +273,7 @@ CLI，`apps/cli/src/host-prompts.ts`，三个角色都用 `append`：
   - 读取：`config.prompts` 的三个角色、`workers.<id>.prompt`、宿主参数各自到达对应角色的构建函数；`serverMain` 收到非法 `prompts` 时抛 `ServerBootError`。
   - 三个内置正文的快照基线（`toMatchSnapshot`）。Environment 含当天日期与本机路径（`prompts/prompt-utils.ts:57-75`），用 `vi.setSystemTime`、固定 `TZ`、`createMockCtx`（`__tests__/helpers`）与空的 `SkillRegistry` 固定输入。
   - 现有断言随正文调整：`__tests__/worker-prompt.test.ts`（进度上报的几条限制改由 `update_progress` 的描述承担：用例改为只断言留下的两句，另加一条钉住工具描述）、`__tests__/prompt-workspace.test.ts`（通用工作区路径与中间产物换了位置，用例按新的小节边界切片）。
-- 一次性核对，结果贴进 PR：脚本把分册的各段按「`# 标题` + 正文」拼起来，与三个构建函数在不注入时的输出逐字比对。
+- 一次性核对（已做，三个角色都逐字一致）：脚本把分册的各段按「`# 标题` + 正文」拼起来，与三个构建函数在不注入时的输出比对。三个提示词源文件的正文是从分册的代码块生成的；核对时抓到并改掉一处生成错误——第三方规则块里有一条纪律行重复。
 - desktop，新增用例：`pages/settings/__tests__/settings-page.test.tsx` 覆盖 Agent 分页的两张卡——各有模型和提示词，Puppet 卡里有三行默认参数、编辑弹窗照旧；输入后出现保存，保存写进 `prompts.<role>.append`，清空后保存则删掉；放大弹窗的保存与取消；超过 8KB 时保存不可点；onboard 向导不摆「提示词」行。worker 表单的「提示词」往返用例；`main/__tests__/config-store.test.ts` 增加 `prompts` 与 `workers.<id>.prompt` 的往返；`config-update-plan` 的测试覆盖 `prompts` 触发 restart-required。
 - desktop，现有用例改锚点：按 `agent-bindings`、`agent-puppet-defaults` 写的断言改成 `agent-controller`、`agent-puppet`，在 `settings-page.test.tsx:251-337`、`pages/onboard/__tests__/onboard-wizard.test.tsx:219`、`:307-375`、`pages/onboard/__tests__/onboard-flow.test.tsx:189`、`:216-217`。
 
@@ -287,9 +288,22 @@ CLI，`apps/cli/src/host-prompts.ts`，三个角色都用 `append`：
 
 - 行为走查：三个角色各跑一次真实会话。controller：派发、信号到来时 `skip_reply`、权限审批、完成后汇报。内置 worker：以 `done` / `fail` 收尾，按节点上报进度。第三方：首条消息带完整前缀，最后一条消息是交付摘要。
 
+### 验收结果
+
+- 门槛：`pnpm run build` 5 个任务全过；`pnpm run lint` 8 个任务全过，边界检查通过；`pnpm test` protocol 110、shared 31、cli 611、core 2567、desktop 706。
+- 注入生效：真实进程的 debug 日志里，controller、内置 worker、第三方各有一条 `prompt layers applied`，`host: true`。
+- 配置页：桌面测试通过。离屏窗口里加载构建产物核对过布局（三张卡的顺序、文本域四行高、放大按钮在右上角、弹窗约 60vh）。没有在真实应用里手动点一遍，也没有做「保存后重启」的手动复查。
+- 行为走查，用隔离的数据目录跑了两次真实会话：
+  - controller + 内置 worker：`add_task` 派发；启动信号上 `skip_reply`；worker `write_file`、`read_file` 回读、`done` 收尾；controller 用 `read_file` 核实后用纯文本汇报。
+  - controller + claude-code：`add_task` 派发；启动与进度信号上 `skip_reply`；worker 的 shell 命令触发权限请求，controller 用 `respond_permission` 批准；worker 用了 `update_progress`，最后一条消息是交付摘要；controller 核实后汇报。
+- 走查时配置默认绑定的 controller provider 返回 403（套餐包无调用权限），是经运行时热更接口把 controller 和 worker 改绑到配置里的另一个 provider 后跑的。
+- 走查里的两点观察，都不算失败：两次会话里 controller 在 `add_task` 之后都多发了一句「任务已派发，等待执行结果」；内置 worker 那次任务很短，没有调用 `update_progress`，「按节点上报进度」在内置 worker 上没有被走到。
+- 没有做的：ACP 类第三方 worker（opencode）的真实会话；带 `workers.<id>.prompt` 的真实会话，这一层只有单测。
+
 ## 6. 提交拆分
 
+0. 文档：本方案与两份分册。
 1. protocol：注入类型、合并函数、两个配置键与校验。
-2. core：参数与读取通路、`applyPromptLayers`、三个构建函数拆成正文与上下文（内置正文先不动，输出逐字不变）。
+2. core：参数与读取通路、`applyPromptLayers`、三个构建函数拆成正文与上下文（内置正文不动：controller 与第三方的输出逐字不变，内置 worker 只挪了规则文件的位置）。
 3. cli + desktop + core：宿主注入落地，同时内置正文换成分册的正文。Markdown 那一句离开 core、进入两个宿主，在同一提交里完成。
 4. desktop：配置页。
