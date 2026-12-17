@@ -40,8 +40,8 @@
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/prompt-injection-research.md
 - **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
-- **桌面 composer 支持指令与 skill 引用**：桌面 composer 支持指令与 skill 引用 (#128)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
+- **桌面 composer 支持 skill 引用**：输入框从 textarea 换成 Lexical 编辑器，打 `/` 唤出候选面板（顶部是类目 tab，现在只有 Skill 一类；↑ ↓ 选条目，← → 切类目；候选多时七行封顶、只有列表滚动，上下沿有渐变提示还有内容），选中的是一个引用块，发出去写作 `@skill 名字`，controller 照名字加载 skill；用户消息气泡里把引用画回同样的块。CLI 的斜杠命令是程序命令，桌面用按钮承载：上下文圆环的悬浮面板里加了「压缩上下文」 (#128)
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
 - **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
 - **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
