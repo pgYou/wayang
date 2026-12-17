@@ -11,7 +11,12 @@
 
 import type { Readable, Writable } from 'node:stream';
 import { runWayangServer } from './wayang-server';
-import { validateCanonicalConfig, type StoragePaths, type WayangConfig, type WorkspacePolicy } from '@wayang-ai/protocol';
+import {
+  validateCanonicalConfig,
+  type StoragePaths,
+  type WayangConfig,
+  type WorkspacePolicy,
+} from '@wayang-ai/protocol';
 import { assertValidControllerReadLimit, type ControllerReadLimit } from '../services/agents/utils/turn-read-budget';
 
 /** The `--session` argv value parsed into its structured form. */
@@ -42,7 +47,7 @@ export class ServerBootError extends Error {
     /**
      * Boot failure kind: `CONFIG_MISSING` — no config object was injected;
      * `CONFIG_INVALID` — the config still carries a deprecated key or fails
-     * validation.
+     * validation, or the host-injected `prompts` option is malformed.
      */
     readonly code: 'CONFIG_MISSING' | 'CONFIG_INVALID',
     message: string,
@@ -125,7 +130,6 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
   if (options.controllerReadLimit !== undefined) {
     assertValidControllerReadLimit(options.controllerReadLimit);
   }
-
   await runWayangServer({
     config: options.config,
     dataDir: options.dataDir,

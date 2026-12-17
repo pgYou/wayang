@@ -20,7 +20,7 @@ import { resolveMaxTurns } from './max-turns';
 import { checkControllerMessagesTool } from '../tools/check-messages';
 import { ProgressFallbackTracker } from './progress-fallback';
 
-import { buildWorkerSystemPrompt } from './prompts/index';
+import { buildWorkerSystemPrompt, logPromptInjection, promptInjectionOf } from './prompts/index';
 import { MIN_RESIDUE_TURN_TEXT_CHARS } from './acp/turn-attribution';
 import { SystemContext } from '../../infra/system-context';
 import type { SkillRegistry } from '../skills/registry';
@@ -147,9 +147,13 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     // local estimate. The prompt is built for THIS worker's workspace, not
     // the process workspace: project rules (AGENTS.md) and the Environment
     // section must describe the directory the worker's tools actually run in.
+    // The worker's one prompt injection (issue #120): `config.worker.prompt`.
+    const injection = promptInjectionOf(ctx.config.worker?.prompt);
+    const systemPrompt = buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir, { injection });
+    logPromptInjection(this.logger, 'puppet', injection, systemPrompt, { workerId: this.id });
     this.contextManager = new ContextManager(
       this.state,
-      buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir),
+      systemPrompt,
       model.contextWindowTokens,
     );
   }

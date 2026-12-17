@@ -144,7 +144,13 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     const workspaceDir = this.taskWorkspaceDir(task);
 
     if (type === PUPPET_WORKER_TYPE) {
-      return new WorkerAgent(this.workerModel, this.ctx, this.skills, this.ctx.config.worker.toolChoice, workspaceDir);
+      return new WorkerAgent(
+        this.workerModel,
+        this.ctx,
+        this.skills,
+        this.ctx.config.worker.toolChoice,
+        workspaceDir,
+      );
     }
 
     const config = this.workerConfigs?.[type];
@@ -159,7 +165,6 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     // claude-code SDK consumes it through its `model` option; the ACP protocol
     // has no model field, so its rows only record that the value is unused.
     const model = config.model !== undefined ? resolveModelRef(this.ctx.config, config.model) : undefined;
-
     switch (config.type) {
       case 'claude-code':
         return new ClaudeCodeWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, model);

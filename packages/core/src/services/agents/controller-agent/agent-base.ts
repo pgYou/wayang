@@ -18,7 +18,7 @@ import { TitleRepairTracker } from './tool-call-repair';
 import type { ResolvedModel } from '../../config/model-resolution';
 import { compactContext, truncateHistoryHalf, MAX_COMPACTIONS_PER_RUN } from '../context/compaction';
 
-import { buildControllerSystemPrompt } from '../prompts/index';
+import { buildControllerSystemPrompt, logPromptInjection, promptInjectionOf } from '../prompts/index';
 import { resolveWorkspaceRef } from '../../../infra/workspace-registry';
 import { SystemContext } from '../../../infra/system-context';
 
@@ -117,9 +117,14 @@ export class ControllerAgentBase extends BaseAgent {
       ? resolveWorkspaceRef(ctx.storagePaths.dataDir, ctx.workspaceDir).slug
       : undefined;
 
+    // The controller's one prompt injection (issue #120): its `config.controller.prompt`.
+    const injection = promptInjectionOf(this.ctx.config.controller.prompt);
+    const systemPrompt = buildControllerSystemPrompt(this.ctx, skills, { rules: controllerRules, injection });
+    logPromptInjection(this.logger, 'controller', injection, systemPrompt);
+
     this.contextManager = new ContextManager(
       state,
-      buildControllerSystemPrompt(this.ctx, skills, { rules: controllerRules }),
+      systemPrompt,
       // Undefined stays undefined — ContextManager owns the 256k default.
       model.contextWindowTokens,
     );

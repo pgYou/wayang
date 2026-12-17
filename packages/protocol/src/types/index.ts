@@ -3,6 +3,12 @@
 export type { ProviderConfig, ModelConfig, ModelRef, WayangConfig, WorkerConfig, WorkerType, AcpProtocolConfig, ToolChoice, PermissionConfig, SensitiveMode, LoggingConfig } from './config';
 export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES } from './config';
 
+// --- Prompt injection (issue #120): the one injection an agent's built-in prompt gets, its merge rule, and the host's config-entry merge ---
+export type { PromptInjection } from './prompts';
+export { PROMPT_MAX_BYTES, PROMPT_APPEND_MAX_BYTES, applyPromptInjection, promptTextProblem, utf8ByteLength } from './prompts';
+export type { HostPromptText } from './host-prompts';
+export { withHostPrompts } from './host-prompts';
+
 // --- Config normalization (legacy spellings → canonical shape; hosts call it at their config entry) ---
 export type { NormalizeConfigResult } from './config-normalize';
 export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig } from './config-normalize';

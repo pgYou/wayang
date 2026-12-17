@@ -186,7 +186,7 @@ describe('OnboardFlow — welcome page entries', () => {
     click(inPage('onboard-edit-existing'));
     // provider 与模型都齐，直接停在「Agent」这一步：只摆 Agent 的分组，不摆模型的。
     expect(maybeInPage('models-group')).toBeNull();
-    expect(inPage('agent-bindings')).toBeTruthy();
+    expect(inPage('agent-controller')).toBeTruthy();
     expect(container!.querySelectorAll('[data-slot="timeline-item"]')[1]?.getAttribute('aria-current')).toBe('step');
     expect(inPage('step-problem').textContent).toContain('controller 未绑定模型');
   });
@@ -213,8 +213,8 @@ describe('OnboardFlow — welcome page entries', () => {
     expect(container!.querySelector('[data-slot="timeline"]')).toBeNull();
     expect(inPage('confirm-title').tagName).toBe('H1');
     expect(container!.querySelector('[data-testid="provider-edit"][data-id="hub"]')).not.toBeNull();
-    expect(inPage('agent-bindings')).toBeTruthy();
-    expect(inPage('agent-puppet-defaults')).toBeTruthy();
+    expect(inPage('agent-controller')).toBeTruthy();
+    expect(inPage('agent-puppet')).toBeTruthy();
     expect((inPage('confirm-apply') as HTMLButtonElement).disabled).toBe(false);
     // 点「进入应用」才写入并进入主界面。
     await act(async () => {

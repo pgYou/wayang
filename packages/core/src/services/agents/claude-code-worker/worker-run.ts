@@ -13,7 +13,7 @@ import {
 } from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
-import { buildThirdPartyPrompt } from '../prompts/index';
+import { buildThirdPartyRowPrefix } from '../prompts/index';
 import { resolveMaxTurns } from '../max-turns';
 import { ClaudeWorkerStream } from './worker-stream';
 import { loadClaudeAgentSdk, probeCliVersion, resolveClaudeCli } from './worker-cli';
@@ -263,9 +263,10 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
               sentInitial = true;
               const leftovers = this._messageQueue.splice(0, this._messageQueue.length);
               const leftoverText = leftovers.map(m => `[Controller message] ${m}`).join('\n\n');
+              const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
               const content = leftoverText
-                ? `${buildThirdPartyPrompt(this.skills)}${initialPrompt}\n\n${leftoverText}`
-                : `${buildThirdPartyPrompt(this.skills)}${initialPrompt}`;
+                ? `${prefix}${initialPrompt}\n\n${leftoverText}`
+                : `${prefix}${initialPrompt}`;
               return {
                 value: {
                   type: 'user' as const,

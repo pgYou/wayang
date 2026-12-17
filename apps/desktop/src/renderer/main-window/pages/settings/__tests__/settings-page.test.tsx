@@ -136,10 +136,12 @@ vi.mock('lucide-react', () => {
     FolderOpenIcon: Icon,
     InfoIcon: Icon,
     ExternalLinkIcon: Icon,
+    Maximize2Icon: Icon,
   };
 });
 
 import { allByTestId, byTestId, queryByTestId, rowAction } from '@/renderer/shared/lib/__tests__/anchors';
+import { PROMPT_MAX_BYTES } from '@/renderer/main-window/components/settings';
 import { SettingsPage } from '../settings-page';
 
 const config: WayangConfig = {
@@ -218,6 +220,16 @@ const typeInto = (input: HTMLInputElement, value: string): void => {
   });
 };
 
+const typeIntoTextarea = (textarea: HTMLTextAreaElement, value: string): void => {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, value);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+/** 设置页里一个角色的提示词文本域（Agent 分组两张卡各一行）。 */
+const promptArea = (role: 'controller' | 'puppet'): HTMLTextAreaElement => byTestId(`prompt-${role}`, container!) as HTMLTextAreaElement;
+
 const click = (el: Element): void => {
   act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 };
@@ -250,15 +262,15 @@ describe('SettingsPage', () => {
     });
     // 首屏：模型分组（默认）——只有 provider 与模型，模型绑定在 Agent 分组。
     expect(queryByTestId('models-group', container!)).not.toBeNull();
-    expect(queryByTestId('agent-bindings', container!)).toBeNull();
+    expect(queryByTestId('agent-controller', container!)).toBeNull();
 
     for (const group of ['agent', 'permission', 'workspace', 'advanced', 'about', 'models'] as const) {
       act(() => navButton(group).click());
     }
-    expect(queryByTestId('agent-bindings', container!)).toBeNull();
+    expect(queryByTestId('agent-controller', container!)).toBeNull();
 
     act(() => navButton('agent').click());
-    expect(queryByTestId('agent-bindings', container!)).not.toBeNull();
+    expect(queryByTestId('agent-controller', container!)).not.toBeNull();
     expect(hoisted.saveConfig).not.toHaveBeenCalled();
   });
 
@@ -285,8 +297,12 @@ describe('SettingsPage', () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
     act(() => navButton('agent').click());
-    // Puppet 默认参数是只读的三行（不是输入框）：值是后端给的配置值。
-    expect(queryByTestId('agent-puppet-defaults', container!)!.querySelector('input, textarea')).toBeNull();
+    // Puppet 默认参数是只读的三行（不是输入框）：值是后端给的配置值。Puppet 卡里
+    // 另外两行——模型下拉、提示词文本域——是可以改的。
+    expect(byTestId('agent-puppet', container!)!.querySelector('label[for]')!.textContent).toBe('Worker 模型');
+    for (const row of ['puppet-max-concurrency', 'puppet-max-turns', 'puppet-tool-choice']) {
+      expect(queryByTestId(row, container!)!.querySelector('input, textarea, select')).toBeNull();
+    }
     expect(queryByTestId('puppet-max-concurrency', container!)!.textContent).toMatch(/3/);
     expect(queryByTestId('puppet-max-turns', container!)!.textContent).toMatch(/12/);
     expect(queryByTestId('puppet-tool-choice', container!)!.textContent).toMatch(/auto/);
@@ -297,8 +313,13 @@ describe('SettingsPage', () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
     act(() => navButton('agent').click());
-    // 这三项在页面里是只读的（第三方 worker 卡片里的输入框是另一回事）。
-    expect(queryByTestId('agent-puppet-defaults', container!)!.querySelector('input, textarea')).toBeNull();
+    // 这三项在页面里是只读的（卡里的模型下拉、提示词文本域，以及第三方 worker 卡片里的
+    // 输入框，都是另一回事）。
+    for (const row of ['puppet-max-concurrency', 'puppet-max-turns', 'puppet-tool-choice']) {
+      expect(queryByTestId(row, container!)!.querySelector('input, textarea, select')).toBeNull();
+    }
+    // 默认参数的「编辑」在 Puppet 卡的标题行上。
+    expect(queryByTestId('agent-puppet', container!)!.contains(button('puppet-defaults-edit'))).toBe(true);
 
     click(button('puppet-defaults-edit'));
     expect(queryByTestId('puppet-defaults-dialog')).not.toBeNull();
@@ -315,13 +336,13 @@ describe('SettingsPage', () => {
     expect(openDialog()).toBeNull();
   });
 
-  it('groups models under a collapsible provider card; the bindings live on the Agent page, above the worker settings', async () => {
+  it('groups models under a collapsible provider card; the model bindings live on the Agent page', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
     // provider 卡片内直接列出其模型；模型绑定不在这页。
     expect(container!.querySelector('[data-testid="model-card"][data-id="fast"]')).not.toBeNull();
-    expect(queryByTestId('agent-bindings', container!)).toBeNull();
+    expect(queryByTestId('agent-controller', container!)).toBeNull();
     const toggle = container!.querySelector('[data-testid="provider-toggle"][data-id="main"]') as HTMLButtonElement;
     // 卡片默认展开：点一下收起，再点开。
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -329,12 +350,112 @@ describe('SettingsPage', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     act(() => toggle.click());
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    // 模型绑定在 Agent 分组，排在 Puppet 默认参数与第三方 worker 之前。
+    // Agent 分组从上到下：Controller 卡、Puppet 卡、第三方 worker（issue 120）。
     act(() => navButton('agent').click());
     const position = (id: string): number => Array.from(container!.querySelectorAll('[data-testid]')).indexOf(byTestId(id, container!));
-    expect(position('agent-bindings')).toBeGreaterThanOrEqual(0);
-    expect(position('agent-bindings')).toBeLessThan(position('agent-puppet-defaults'));
-    expect(position('agent-puppet-defaults')).toBeLessThan(position('agent-workers'));
+    expect(position('agent-controller')).toBeGreaterThanOrEqual(0);
+    expect(position('agent-controller')).toBeLessThan(position('agent-puppet'));
+    expect(position('agent-puppet')).toBeLessThan(position('agent-workers'));
+  });
+
+  it('the Agent page is two cards — Controller and Puppet — each with its model and its prompt row', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    // 每张卡：模型下拉在上，提示词行在下。旧的「模型绑定」「Puppet 默认参数」两张卡不再有。
+    const controller = byTestId('agent-controller', container!)!;
+    const puppet = byTestId('agent-puppet', container!)!;
+    expect(controller.contains(selectFor('Controller 模型'))).toBe(true);
+    expect(controller.contains(promptArea('controller'))).toBe(true);
+    expect(puppet.contains(selectFor('Worker 模型'))).toBe(true);
+    expect(puppet.contains(byTestId('puppet-max-turns', container!))).toBe(true);
+    expect(puppet.contains(promptArea('puppet'))).toBe(true);
+    expect(queryByTestId('agent-bindings', container!)).toBeNull();
+    expect(queryByTestId('agent-puppet-defaults', container!)).toBeNull();
+    // 提示词需重启生效：行标签带重启徽标。没改动时没有保存 / 取消。
+    expect(byTestId('agent-prompt-controller', container!).textContent).toContain('重启生效');
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+  });
+
+  it('a prompt is appended: typing shows the save bar, saving writes controller.prompt, clearing removes it', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    typeIntoTextarea(promptArea('controller'), '  汇报先给结论。  ');
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
+    // 字节数跟着草稿走，按 UTF-8 计（一个汉字三个字节；首尾空格也算，保存时才去掉）。
+    expect(byTestId('prompt-controller-bytes', container!).textContent).toBe('25 / 8192 字节');
+    click(button('save-bar-save'));
+    // 去掉首尾空白后写进 controller.prompt；同一节里的其他字段不动。
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。' } });
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+
+    // 清空后保存 = 恢复默认：这个键删掉。
+    typeIntoTextarea(promptArea('controller'), '');
+    click(button('save-bar-save'));
+    expect(await lastSaved()).toEqual(config);
+  });
+
+  it('the zoom dialog saves through the row and closes on success; cancel puts the text back', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    // 取消：放大弹窗里改了又取消，文字恢复成打开时的样子，什么都不提交。
+    click(byTestId('prompt-puppet-zoom', container!));
+    typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '草稿');
+    expect(promptArea('puppet').value).toBe('草稿');
+    click(button('dialog-cancel'));
+    expect(openDialog()).toBeNull();
+    expect(promptArea('puppet').value).toBe('');
+    expect(hoisted.saveConfig).not.toHaveBeenCalled();
+
+    // 保存：提交这一行，成功后弹窗自己关。
+    click(byTestId('prompt-puppet-zoom', container!));
+    typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '改完跑一遍相关测试再 done。');
+    click(button('dialog-submit'));
+    expect(await lastSaved()).toEqual({ ...config, worker: { ...config.worker, prompt: '改完跑一遍相关测试再 done。' } });
+    expect(openDialog()).toBeNull();
+  });
+
+  it('over the byte limit a prompt cannot be saved, and the reason is shown next to it', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    typeIntoTextarea(promptArea('controller'), 'x'.repeat(PROMPT_MAX_BYTES + 1));
+    expect(byTestId('save-bar-error').textContent).toBe(`提示词 ${PROMPT_MAX_BYTES + 1} 字节，超过 ${PROMPT_MAX_BYTES} 字节的上限`);
+    expect(button('save-bar-save').disabled).toBe(true);
+    expect(byTestId('prompt-controller-bytes', container!).textContent).toBe(`${PROMPT_MAX_BYTES + 1} / ${PROMPT_MAX_BYTES} 字节`);
+  });
+
+  it('a third-party worker has its own prompt in its form; a collapsed card says so', async () => {
+    const tuned: WayangConfig = {
+      ...config,
+      workers: { 'claude-code': { type: 'claude-code', description: '第三方编码 agent', prompt: '提交前先跑 lint。' } },
+    };
+    hoisted.readConfig.mockResolvedValue({ config: tuned, desktop: {} });
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    // 卡片收起时标一下「含提示词」（徽标在折叠按钮里）；展开后表单里的值就是配置行上的 prompt。
+    const toggle = byTestId('worker-toggle', container!);
+    expect(toggle.textContent).not.toContain('含提示词');
+    click(toggle);
+    expect(toggle.textContent).toContain('含提示词');
+    click(toggle);
+    const prompt = byTestId('worker-prompt', container!) as HTMLTextAreaElement;
+    expect(prompt.value).toBe('提交前先跑 lint。');
+    // 随卡片自己的保存条一起提交。
+    typeIntoTextarea(prompt, '提交前先跑 lint。不要提交。');
+    click(button('save-bar-save'));
+    expect(await lastSaved()).toEqual({
+      ...tuned,
+      workers: { 'claude-code': { type: 'claude-code', description: '第三方编码 agent', prompt: '提交前先跑 lint。不要提交。' } },
+    });
   });
 
   it('renaming a bound model carries the bindings over to the new name', async () => {

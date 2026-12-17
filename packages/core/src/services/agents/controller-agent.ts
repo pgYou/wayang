@@ -169,7 +169,17 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       undeclaredWorkspace: ctx.workspacePolicy?.undeclaredTaskWorkspace,
     });
 
-    return new ControllerAgent(ctx, state, model, tools, skills, recorder, controllerRules, readBudget, titleRepairTracker);
+    return new ControllerAgent(
+      ctx,
+      state,
+      model,
+      tools,
+      skills,
+      recorder,
+      controllerRules,
+      readBudget,
+      titleRepairTracker,
+    );
   }
 
   /** Initialize session metadata. Called by Supervisor at start. */

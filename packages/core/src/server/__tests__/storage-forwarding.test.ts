@@ -112,4 +112,22 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
       controllerReadLimit: { perTurn: 0 },
     })).rejects.toThrow(/positive integer or null/);
   });
+
+  // --- Prompt fields (issue #120): part of the config, checked at the entry like the rest ---
+
+  it('rejects a malformed prompt field at the serverMain entry — before anything boots', async () => {
+    const before = supervisorOptions.length;
+    await expect(serverMain({
+      config: { ...config, controller: { ...config.controller, prompt: 5 } } as unknown as WayangConfig,
+      dataDir: '/tmp/wayang-fwd-bad',
+      workspaceDir: '/tmp/wayang-fwd-bad',
+      session: 'new',
+      injectPreviousTasks: false,
+    })).rejects.toMatchObject({
+      name: 'ServerBootError',
+      code: 'CONFIG_INVALID',
+      message: expect.stringContaining('controller.prompt must be a string (got 5)'),
+    });
+    expect(supervisorOptions).toHaveLength(before);
+  });
 });

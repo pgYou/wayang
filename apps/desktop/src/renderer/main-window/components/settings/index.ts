@@ -52,3 +52,6 @@ export {
   type PuppetDefaultsFormProps,
   type PuppetDefaultsFormValues,
 } from './puppet-defaults-form';
+
+export { PromptField, type PromptFieldProps } from './prompt-field';
+export { PROMPT_MAX_BYTES, promptBytesProblem } from './prompt-text';

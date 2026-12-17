@@ -4,6 +4,7 @@ import { Input } from '@/renderer/shared/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/shared/components/ui/select';
 import { Textarea } from '@/renderer/shared/components/ui/textarea';
 import { FormField } from './form-field';
+import { PromptField } from './prompt-field';
 import { type WorkerFormValues } from './worker-form-values';
 import { AcpWorkerFields, ClaudeCodeWorkerFields, type WorkerFieldsProps } from './worker-type-fields';
 
@@ -27,7 +28,7 @@ export function WorkerEmojiField({ value, onChange, disabled = false }: { value:
   );
 }
 
-/** 四类 worker 共用的字段：类型（决定下面接哪组专属字段）、能力标签、描述。 */
+/** 四类 worker 共用的字段：类型（决定下面接哪组专属字段）、能力标签、描述、提示词。 */
 export function WorkerBaseFields({ value, onChange, disabled = false }: WorkerFieldsProps) {
   const set = (patch: Partial<WorkerFormValues>): void => onChange({ ...value, ...patch });
   return (
@@ -56,6 +57,23 @@ export function WorkerBaseFields({ value, onChange, disabled = false }: WorkerFi
       {/* 描述是给 controller 看的一段自然语言，可能有好几句：用文本域。 */}
       <FormField label="描述" className="sm:col-span-2">
         {(id) => <Textarea id={id} value={value.description} disabled={disabled} placeholder="给 controller 看的自然语言说明" onChange={(e) => set({ description: e.target.value })} />}
+      </FormField>
+      {/*
+        提示词（issue #120）：只追加给这一个 worker，放在 Wayang 内置规则之后。与类型
+        无关，四类都有；随整张表单一起保存，所以这里不单设保存，放大弹窗的按钮是「完成」。
+      */}
+      <FormField label="提示词" className="sm:col-span-2">
+        {(id) => (
+          <PromptField
+            id={id}
+            value={value.prompt}
+            onChange={(prompt) => set({ prompt })}
+            disabled={disabled}
+            dialogTitle="编辑 worker 提示词"
+            dialogDescription="只给这一个 worker 的追加要求，排在内置规则之后、任务描述之前。"
+            testId="worker-prompt"
+          />
+        )}
       </FormField>
     </>
   );
