@@ -336,7 +336,7 @@ Do NOT blindly re-create everything. The user may have moved on. Prefer to summa
 
 ## 4. 移出内置的条目
 
-以下七条只对特定的开发场景成立，不属于系统通用的要求，所以不放在内置正文里。需要的话原样放进自己的 `prompts.controller.append`（配置结构见索引 2.3）。
+以下七条只对特定的开发场景成立，不属于系统通用的要求，所以不放在内置正文里。需要的话原样写进 `controller.prompt`（配置结构见索引 2.3）。
 
 ```text
 - 先做能被单测断言的核心逻辑，把边界（宽字符、代理对、折行位置之类）固化成用例，再叠加集成与交互层。

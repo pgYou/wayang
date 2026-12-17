@@ -248,8 +248,8 @@ Report evidence: back every conclusion with file:line or a commit hash, separate
 ### 4.2 组装
 
 ```
-规则块（4.1）作为内置正文，按索引 2.2 从里往外套三层：
-  WayangConfig.prompts.thirdParty → workers.<id>.prompt → 宿主的 thirdParty 注入
+规则块（4.1）作为内置正文，套这一行的注入（索引 2.2）：
+  workers.<id>.prompt —— 用户给这一行的文本，后面接宿主给第三方的那句（索引 2.4，宿主在配置入口拼好）
 再接运行时上下文，三段之间用 \n\n 连接，末尾补 \n\n：
   Skills 目录说明（有 skills 时才有，third-party-prompt.ts:35-37，不动）
   ---

@@ -36,7 +36,7 @@
 
 #### 功能迭代
 
-- **系统提示词分层**：core 只保留公共的、系统通用的内置提示词并精简（controller 339 行降到 247 行）；只属于某个宿主的要求由 CLI 和桌面各自注入，用户可以按角色追加，第三方 worker 可以单独追加。设置页的 Agent 分组收成 Controller、Puppet 两张卡，提示词在各自的卡里改 (#120)
+- **系统提示词分层**：core 只保留公共的、系统通用的内置提示词并精简（controller 339 行降到 247 行）；只属于某个宿主的要求由 CLI 和桌面各自注入（桌面只给 controller 注入：允许克制地用基础语法、不用标题；CLI 给三个角色注入纯文本要求），用户可以按角色追加，第三方 worker 可以单独追加。设置页的 Agent 分组收成 Controller、Puppet 两张卡，提示词在各自的卡里改 (#120)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/prompt-injection-research.md
 - **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
