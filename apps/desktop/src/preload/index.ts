@@ -112,6 +112,10 @@ const api = {
     typedInvoke(IPC.windowControl, action),
   /** The running app's version (§2.4 设置页「关于」). */
   getAppInfo: (): Promise<IpcInvokeContract[typeof IPC.getAppInfo]['result']> => typedInvoke(IPC.getAppInfo),
+  /** skill 列表（issue 128）：composer 的候选面板用。 */
+  listSkills: (): Promise<IpcInvokeContract[typeof IPC.listSkills]['result']> => typedInvoke(IPC.listSkills),
+  /** 压缩上下文（issue 128）：上下文圆环的悬浮面板用。 */
+  performCompaction: (): Promise<void> => typedInvoke(IPC.performCompaction),
 };
 
 export type WayangBridge = typeof api;

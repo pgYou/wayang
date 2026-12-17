@@ -49,6 +49,8 @@ describe('IPC channel contract', () => {
       'wayang:restartServer',
       'wayang:windowControl',
       'wayang:getAppInfo',
+      'wayang:listSkills',
+      'wayang:performCompaction',
     ]);
     expect(Object.values(IPC_SUBSCRIBE)).toEqual(['wayang:state', 'wayang:status', 'wayang:window']);
   });
@@ -86,6 +88,8 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 3 }])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 'task-1' }])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.getAppInfo]([])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.listSkills]([])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.performCompaction]([])).toBeNull();
   });
 
   it('rejects malformed arguments with a precise message', () => {
@@ -101,11 +105,13 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 1.5 }])).toMatch(/offset/);
     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 7 }])).toMatch(/taskId/);
     expect(IPC_ARG_VALIDATORS[IPC.getAppInfo](['x'])).toMatch(/no arguments/);
+    expect(IPC_ARG_VALIDATORS[IPC.listSkills](['x'])).toMatch(/no arguments/);
+    expect(IPC_ARG_VALIDATORS[IPC.performCompaction](['x'])).toMatch(/no arguments/);
   });
 });
 
 describe('invoke timeouts', () => {
-  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer] as const;
+  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer, IPC.performCompaction] as const;
 
   it('defaults every channel to the shared guard', () => {
     for (const channel of Object.values(IPC)) {

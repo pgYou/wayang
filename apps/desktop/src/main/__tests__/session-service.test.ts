@@ -221,6 +221,49 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
+  it('listSkills reads the skill directories the way the server would — with no server behind it', async () => {
+    // 懒新会话在首条消息之前还没有 server，composer 的候选面板却要先列出 skill：
+    // 主进程用 core 的同一套目录规则现算。项目目录覆盖全局目录的同名 skill，按名字排序，
+    // 缺 description 的跳过。
+    const skill = (root: string, name: string, description: string): void => {
+      mkdirSync(join(root, name), { recursive: true });
+      writeFileSync(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
+    };
+    const global = join(options.dataDir, 'skills');
+    const project = join(options.workspaceDir, '.wayang', 'skills');
+    skill(global, 'deploy', 'Deploy the release');
+    skill(global, 'release-check', 'the global version');
+    skill(project, 'release-check', '项目里的版本');
+    mkdirSync(join(global, 'no-desc'), { recursive: true });
+    writeFileSync(join(global, 'no-desc', 'SKILL.md'), '---\nname: no-desc\n---\nbody\n');
+
+    const service = makeService();
+    service.registerIpc();
+    expect(await invoke(IPC.listSkills, [])).toEqual({
+      ok: true,
+      data: {
+        skills: [
+          { name: 'deploy', description: 'Deploy the release' },
+          { name: 'release-check', description: '项目里的版本' },
+        ],
+      },
+    });
+    expect(await invoke(IPC.listSkills, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
+    await service.start(null);
+    await service.stop();
+  });
+
+  it('performCompaction forwards to the server as perform_compaction; stray arguments never reach it', async () => {
+    const service = makeService();
+    service.registerIpc();
+    await service.start(validConfig);
+    expect(await invoke(IPC.performCompaction, [])).toMatchObject({ ok: true });
+    expect(servers[0].compactionRequests).toBe(1);
+    expect(await invoke(IPC.performCompaction, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
+    expect(servers[0].compactionRequests).toBe(1);
+    await service.stop();
+  });
+
   it('getInitialState returns the full snapshot (10 slices + current status) in an ok envelope', async () => {
     const service = makeService();
     await service.start(validConfig);

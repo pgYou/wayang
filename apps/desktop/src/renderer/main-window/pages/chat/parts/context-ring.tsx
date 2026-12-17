@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
 import type { ContextUsage } from '@wayang-ai/protocol';
 import { contextPercent, formatTokens } from '@/renderer/shared/lib/chat-metrics';
 import { cn } from '@/renderer/shared/lib/cn';
+import { Button } from '@/renderer/shared/components/ui/button';
+import { wayang } from '@/renderer/shared/lib/wayang-api';
 
 /**
  * 轻量 popover 关闭逻辑：点击外部 / Esc 收起。无 radix 依赖——这里是
@@ -69,9 +72,22 @@ const RING_LINE_WIDTH = 2;
  *   消息 / 助手输出 / 工具调用参数 / 工具返回 / 压缩摘要）——浮层内
  *   不放解释性文案；
  * - usage 为 null（未就绪）时不可点、仅占位。
+ * - 悬浮面板底部是「压缩上下文」（issue 128 2.7）：CLI 的 /compact 在桌面上由它承载。
+ *   controller 忙碌时禁用——压缩会改写历史，不在一轮进行到一半时做；进行中按钮显示
+ *   「压缩中…」，完成或失败各弹一次提示。
  */
-export function ContextRing({ usage, className }: { usage: ContextUsage | null; className?: string }) {
+export function ContextRing({
+  usage,
+  busy = false,
+  className,
+}: {
+  usage: ContextUsage | null;
+  /** controller 正在处理一轮：这时不能压缩。 */
+  busy?: boolean;
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = (): void => setOpen(false);
 
@@ -142,6 +158,18 @@ export function ContextRing({ usage, className }: { usage: ContextUsage | null; 
       ? `上下文 ${percent}%（${formatTokens(usage.usedTokens)} / ${formatTokens(usage.contextWindowTokens)} tokens）`
       : '上下文窗口就绪';
 
+  const compact = async (): Promise<void> => {
+    setCompacting(true);
+    try {
+      await wayang.performCompaction();
+      toast.success('上下文已压缩');
+    } catch (error) {
+      toast.error('压缩上下文失败', { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      setCompacting(false);
+    }
+  };
+
   const breakdownRows: Array<[string, number]> = usage?.breakdown
     ? [
       ['用户消息', usage.breakdown.user],
@@ -206,6 +234,17 @@ export function ContextRing({ usage, className }: { usage: ContextUsage | null; 
                 <MetricRow label="合计" value={formatTokens(usage.breakdown?.total ?? 0)} tone="muted" />
               </>
             )}
+            <div className="my-1 border-t border-border" />
+            <Button
+              variant="outline"
+              size="xs"
+              className="w-full"
+              data-testid="context-compact"
+              disabled={busy || compacting}
+              onClick={() => void compact()}
+            >
+              {compacting ? '压缩中…' : '压缩上下文'}
+            </Button>
           </div>,
           document.body,
         )}

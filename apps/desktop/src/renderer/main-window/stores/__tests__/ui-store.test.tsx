@@ -25,7 +25,7 @@ class Catch extends Component<{ children: ReactNode }, { message: string | null 
 }
 
 const Probe = observer(function Probe() {
-  return <div data-testid="probe">{useComposerDraft()}</div>;
+  return <div data-testid="probe">{useComposerDraft().text}</div>;
 });
 
 describe('UiStore — injected through StoreProvider', () => {
@@ -81,8 +81,8 @@ describe('UiStore — injected through StoreProvider', () => {
     const second = createUiStore();
     expect(first).not.toBe(second);
     expect(first.sessionView).not.toBe(second.sessionView);
-    first.sessionView.setComposerDraft('only in the first');
-    expect(second.sessionView.composerDraft).toBe('');
+    first.sessionView.setComposerDraft({ text: 'only in the first', state: null });
+    expect(second.sessionView.composerText).toBe('');
   });
 
   it('useComposerDraft follows the store inside an observer', () => {
@@ -96,7 +96,7 @@ describe('UiStore — injected through StoreProvider', () => {
     });
     const shown = (): string | null | undefined => byTestId('probe', container).textContent;
     expect(shown()).toBe('');
-    act(() => store.sessionView.setComposerDraft('草稿'));
+    act(() => store.sessionView.setComposerDraft({ text: '草稿', state: null }));
     expect(shown()).toBe('草稿');
     act(() => store.sessionView.enterSession('s-2'));
     expect(shown()).toBe('');

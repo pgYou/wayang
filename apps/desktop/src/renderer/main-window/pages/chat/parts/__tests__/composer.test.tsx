@@ -5,6 +5,16 @@ import { act } from 'react';
 import { Composer } from '../composer';
 import { StoreProvider, createUiStore, type UiStore } from '@/renderer/main-window/stores/ui-store';
 import { byTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import { $createSkillMentionNode } from '../../prompt-editor/SkillMentionNode';
+import {
+  chips,
+  editorOf,
+  insert,
+  press,
+  sendText,
+  type as typeInto,
+} from '../../prompt-editor/__tests__/editor-harness';
+import { KEY } from '../../prompt-editor/__tests__/editor-harness';
 
 /**
  * 输入栏卡片的高度要落到对话列容器上（--composer-height）：对话列表的底部留白据此算
@@ -125,11 +135,10 @@ describe('Composer — the draft lives in the UI store', () => {
   let container: HTMLElement;
   let store: UiStore;
   /** 上层 onSubmit 被调用那一刻 store 里的草稿——钉住「先清空、再上交」的顺序。 */
-  let draftAtSubmit: string[];
+  let draftAtSubmit: { text: string; state: string | null }[];
   let mounted = false;
-  // 上层的 onSubmit（类型由实现推断）。它被调用时才读 store 与 draftAtSubmit，两者已在前置里就位。
   const onSubmit = vi.fn((_text: string) => {
-    draftAtSubmit.push(store.sessionView.composerDraft);
+    draftAtSubmit.push({ text: store.sessionView.composerText, state: store.sessionView.composerState });
   });
 
   beforeEach(() => {
@@ -173,15 +182,9 @@ describe('Composer — the draft lives in the UI store', () => {
     root = createRoot(container);
     mounted = false;
   };
-  /** Sender 的输入框（语义类名是它的测试锚点；sender.tsx 不为本改动加 data-testid）。 */
-  const textarea = (): HTMLTextAreaElement => container.querySelector('.wayang-sender-textarea') as HTMLTextAreaElement;
-  const type = (text: string): void => {
-    const el = textarea();
-    // React 的 onChange 监听 input 事件；值要先经原生 setter 写进去（绕开 React 的值跟踪），
-    // React 才认得出「值变了」。
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  };
+  /** composer 里的编辑器（Lexical 把实例挂在可编辑区元素上）。 */
+  const editor = (): ReturnType<typeof editorOf> => editorOf(container);
+  const type = (text: string): void => typeInto(editor(), text);
   const submit = (): void => {
     act(() => {
       byTestId('sender-submit', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -191,40 +194,57 @@ describe('Composer — the draft lives in the UI store', () => {
   it('typed text survives an unmount and is back on remounting with the same store', () => {
     mount();
     act(() => type('先写一半，去趟设置页'));
-    expect(textarea().value).toBe('先写一半，去趟设置页');
+    expect(store.sessionView.composerText).toBe('先写一半，去趟设置页');
 
     unmount();
-    // 组件没了，草稿还在 store 里。
-    expect(store.sessionView.composerDraft).toBe('先写一半，去趟设置页');
-
     mount();
-    expect(textarea().value).toBe('先写一半，去趟设置页');
+    expect(sendText(editor())).toBe('先写一半，去趟设置页');
   });
 
-  it('submitting clears the draft first, then hands the trimmed text to the page', () => {
+  it('a skill chip survives the unmount as well — the draft keeps the editor state, not just text', () => {
     mount();
-    act(() => type('  把日志库清理一下  '));
+    act(() => {
+      type('按 ');
+      insert(editor(), () => [$createSkillMentionNode('release-check', '发布前检查')]);
+    });
+    expect(store.sessionView.composerText).toBe('按 @skill release-check');
+    expect(store.sessionView.composerState).toContain('"skill-mention"');
+
+    unmount();
+    mount();
+    expect(sendText(editor())).toBe('按 @skill release-check');
+    expect(chips(container)).toEqual(['release-check']);
+  });
+
+  it('submitting clears the draft first, then hands the trimmed text to the page', async () => {
+    mount();
+    act(() => type('  帮我跑一下测试  '));
     submit();
-    expect(draftAtSubmit).toEqual(['']);
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith('把日志库清理一下');
-    expect(store.sessionView.composerDraft).toBe('');
-    expect(textarea().value).toBe('');
-    // 清空后没有可提交的内容：发送按钮禁用。
+    expect(onSubmit).toHaveBeenCalledWith('帮我跑一下测试');
+    expect(draftAtSubmit).toEqual([{ text: '', state: null }]);
+    // 输入框随之清空，发送按钮熄掉。
+    expect(sendText(editor())).toBe('');
     expect((byTestId('sender-submit', container) as HTMLButtonElement).disabled).toBe(true);
+
+    // Enter 发送走同一条路。
+    act(() => type('再来一次'));
+    await press(editor(), KEY.enter);
+    expect(onSubmit).toHaveBeenLastCalledWith('再来一次');
+    expect(sendText(editor())).toBe('');
   });
 
-  it('the input is controlled by the store: a change from elsewhere shows up in the textarea', () => {
+  it('the input is controlled by the store: a change from elsewhere shows up in the editor', () => {
     mount();
-    act(() => store.sessionView.setComposerDraft('来自 store'));
-    expect(textarea().value).toBe('来自 store');
+    act(() => type('我打的'));
+    act(() => store.sessionView.setComposerDraft({ text: '从别处写进来的', state: null }));
+    expect(sendText(editor())).toBe('从别处写进来的');
   });
 
   it('entering another session empties the composer on screen', () => {
     mount();
-    act(() => type('上一场没发出去的'));
+    act(() => type('只属于上一个会话'));
     act(() => store.sessionView.enterSession('s-2'));
-    expect(textarea().value).toBe('');
-    expect(store.sessionView.composerDraft).toBe('');
+    expect(sendText(editor())).toBe('');
   });
 });
