@@ -150,8 +150,6 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
         this.skills,
         this.ctx.config.worker.toolChoice,
         workspaceDir,
-        // Host prompt injection (issue #120): the puppet's outermost layer.
-        this.hostPrompts?.puppet,
       );
     }
 
@@ -167,26 +165,21 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     // claude-code SDK consumes it through its `model` option; the ACP protocol
     // has no model field, so its rows only record that the value is unused.
     const model = config.model !== undefined ? resolveModelRef(this.ctx.config, config.model) : undefined;
-    // Host prompt injection (issue #120): every third-party worker gets the
-    // same `thirdParty` entry as its outermost prompt layer. The row's own
-    // `prompt` field and the user's role-level tuning are read by the worker.
-    const promptInjection = this.hostPrompts?.thirdParty;
-
     switch (config.type) {
       case 'claude-code':
-        return new ClaudeCodeWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, model, promptInjection);
+        return new ClaudeCodeWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, model);
       // ACP workers: same constructor shape as ClaudeCodeWorker (freeze §7 ①).
       // Construction never spawns — a missing CLI fails fast in run() (C1
       // preflight), so the createWorker stage cannot crash on it.
       case 'acp':
         this.noteUnconsumedWorkerModel(type, model);
-        return new GenericAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, promptInjection);
+        return new GenericAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
       case 'codebuddy':
         this.noteUnconsumedWorkerModel(type, model);
-        return new CodebuddyAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, promptInjection);
+        return new CodebuddyAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
       case 'opencode':
         this.noteUnconsumedWorkerModel(type, model);
-        return new OpenCodeAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, promptInjection);
+        return new OpenCodeAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
       default: {
         // Exhaustiveness: a new WORKER_TYPES entry without a case above fails
         // lint here (05 §1). The runtime guard stays for configs that never

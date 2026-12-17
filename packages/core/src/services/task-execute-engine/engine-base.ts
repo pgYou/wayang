@@ -4,7 +4,7 @@
 import type { SystemContext } from '../../infra/system-context';
 import type { SignalQueue } from '../signal/signal-queue';
 import type { Logger } from '../../infra/logger';
-import type { ActiveWorkerInfo, PromptInjections, WorkerConfig } from '@wayang-ai/protocol';
+import type { ActiveWorkerInfo, WorkerConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { IWorkerInstance } from '../agents/worker-instance';
 import { TaskPoolState } from '../task/task-pool-state';
@@ -97,8 +97,6 @@ export class TaskEngineBase implements Subscribable {
   protected readonly permission?: PermissionConfig;
   /** Session-side hook: remember every workspace a task is accepted for. */
   protected readonly onTaskWorkspace?: (workspace: WorkspaceRef) => void;
-  /** Host prompt injection (issue #120), handed to workers as their outermost prompt layer. */
-  protected readonly hostPrompts?: PromptInjections;
   /**
    * Task-scoped approval grants (#46): one store per engine (= per session),
    * handed to every worker's permission middleware so a grant approved in one
@@ -117,7 +115,6 @@ export class TaskEngineBase implements Subscribable {
     this.userHome = options.userHome ?? homedir();
     this.permission = options.permission ?? ctx.config.permission;
     this.onTaskWorkspace = options.onTaskWorkspace;
-    this.hostPrompts = options.prompts;
     this.workerConfigs = ctx.config.workers;
     this.skills = skills;
     this.idleTimeoutMs = ctx.config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;

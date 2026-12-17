@@ -9,7 +9,7 @@ import { resolveSkillDirs } from './skills/skill-dir';
 import { readSessionUnfinishedTasks } from '../infra/session-helpers';
 import { SessionLock } from '../infra/session-lock';
 import { join } from 'node:path';
-import type { ConversationIndex, TurnView, PromptInjections, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ConversationIndex, TurnView, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
 import type { ControllerReadLimit } from './agents/utils/turn-read-budget';
 
 /** Parameters for Supervisor initialization. */
@@ -58,12 +58,6 @@ export interface SupervisorOptions {
    * assembly point. Host-injected (desktop pins 5), never user-config.
    */
   controllerReadLimit?: ControllerReadLimit;
-  /**
-   * Host prompt injection (issue #120): forwarded verbatim — the controller
-   * assembly takes its `controller` entry, the engine hands `puppet` /
-   * `thirdParty` to the workers it builds. Unset → no host layer.
-   */
-  prompts?: PromptInjections;
 }
 
 /**
@@ -199,8 +193,6 @@ export class Supervisor {
       onTaskWorkspace: (workspace) => {
         this.sessionManager.addWorkspace(workspace);
       },
-      // Host prompt injection (issue #120): the workers read their roles.
-      prompts: options.prompts,
     });
     this.controllerAgent = ControllerAgent.create({
       ctx: this.ctx,
@@ -212,8 +204,6 @@ export class Supervisor {
       // Read budget contract (issue #122 §2.5): verbatim pass-through; unset
       // lets the agent assembly apply core's default.
       controllerReadLimit: options.controllerReadLimit,
-      // Host prompt injection (issue #120): the controller's own role.
-      promptInjection: options.prompts?.controller,
     });
 
     this.controllerLoop = new ControllerLoop(

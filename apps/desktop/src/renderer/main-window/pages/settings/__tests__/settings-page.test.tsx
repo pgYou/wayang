@@ -378,7 +378,7 @@ describe('SettingsPage', () => {
     expect(allByTestId('save-bar-save')).toHaveLength(0);
   });
 
-  it('a prompt is append-only: typing shows the save bar, saving writes prompts.<role>.append, clearing removes it', async () => {
+  it('a prompt is appended: typing shows the save bar, saving writes controller.prompt, clearing removes it', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
@@ -388,11 +388,11 @@ describe('SettingsPage', () => {
     // 字节数跟着草稿走，按 UTF-8 计（一个汉字三个字节；首尾空格也算，保存时才去掉）。
     expect(byTestId('prompt-controller-bytes', container!).textContent).toBe('25 / 8192 字节');
     click(button('save-bar-save'));
-    // 去掉首尾空白后写入；配置里原来没有 prompts 节，这次新建。
-    expect(await lastSaved()).toEqual({ ...config, prompts: { controller: { append: '汇报先给结论。' } } });
+    // 去掉首尾空白后写进 controller.prompt；同一节里的其他字段不动。
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。' } });
     expect(allByTestId('save-bar-save')).toHaveLength(0);
 
-    // 清空后保存 = 恢复默认：append 删掉，角色没有别的字段时整节删掉。
+    // 清空后保存 = 恢复默认：这个键删掉。
     typeIntoTextarea(promptArea('controller'), '');
     click(button('save-bar-save'));
     expect(await lastSaved()).toEqual(config);
@@ -416,7 +416,7 @@ describe('SettingsPage', () => {
     click(byTestId('prompt-puppet-zoom', container!));
     typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '改完跑一遍相关测试再 done。');
     click(button('dialog-submit'));
-    expect(await lastSaved()).toEqual({ ...config, prompts: { puppet: { append: '改完跑一遍相关测试再 done。' } } });
+    expect(await lastSaved()).toEqual({ ...config, worker: { ...config.worker, prompt: '改完跑一遍相关测试再 done。' } });
     expect(openDialog()).toBeNull();
   });
 
@@ -429,20 +429,6 @@ describe('SettingsPage', () => {
     expect(byTestId('save-bar-error').textContent).toBe(`提示词 ${PROMPT_MAX_BYTES + 1} 字节，超过 ${PROMPT_MAX_BYTES} 字节的上限`);
     expect(button('save-bar-save').disabled).toBe(true);
     expect(byTestId('prompt-controller-bytes', container!).textContent).toBe(`${PROMPT_MAX_BYTES + 1} / ${PROMPT_MAX_BYTES} 字节`);
-  });
-
-  it('a hand-written override on a role is kept: the page only edits append and says the append does not apply', async () => {
-    const tuned: WayangConfig = { ...config, prompts: { controller: { override: '我的整段提示词', append: '旧的追加' } } };
-    hoisted.readConfig.mockResolvedValue({ config: tuned, desktop: {} });
-    await act(async () => {
-      root!.render(<SettingsPage onClose={() => undefined} />);
-    });
-    act(() => navButton('agent').click());
-    expect(byTestId('agent-prompt-controller', container!).textContent).toContain('追加不生效');
-    expect(promptArea('controller').value).toBe('旧的追加');
-    typeIntoTextarea(promptArea('controller'), '新的追加');
-    click(button('save-bar-save'));
-    expect(await lastSaved()).toEqual({ ...tuned, prompts: { controller: { override: '我的整段提示词', append: '新的追加' } } });
   });
 
   it('a third-party worker has its own prompt in its form; a collapsed card says so', async () => {

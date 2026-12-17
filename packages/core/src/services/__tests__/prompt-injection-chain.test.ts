@@ -1,66 +1,65 @@
 /**
- * The prompt-injection chain end to end (issue #120):
- *   Supervisor → controller agent   — the user's layer, then the host's;
- *   Supervisor → engine → workers   — the host layer is handed over, and the
- *   worker reads the user's tuning and (third-party) the row's own `prompt`.
- * Observed through the private seams (context manager, stored injection).
+ * The prompt injection end to end (issue #120): what a host puts into the
+ * three config fields (`controller.prompt`, `worker.prompt`,
+ * `workers.<id>.prompt`) — the user's text, then the host's own line, as
+ * protocol `withHostPrompts` writes it — reaches each agent's prompt once,
+ * ahead of the runtime context. Core adds nothing of its own: the text is
+ * read from the agent's own config field and nowhere else.
+ * Observed through the private seams (context manager, worker config).
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type { PromptInjection, PromptInjections, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import { withHostPrompts, type HostPromptText, type WayangConfig, type WorkerConfig } from '@wayang-ai/protocol';
 import { Supervisor } from '@/services/supervisor';
 import { buildThirdPartyRowPrefix } from '@/services/agents/prompts/third-party-prompt';
 import type { Logger } from '@/infra/logger';
 import type { SkillRegistry } from '@/services/skills/registry';
 import { makeTask } from '@/__tests__/helpers';
 
-const baseConfig: WayangConfig = {
+/** The config as the user wrote it — no prompt on any agent. */
+const plainConfig: WayangConfig = {
   providers: { default: { baseURL: 'http://localhost:1234/v1', apiKey: 'test-key' } },
   models: { default: { provider: 'default', name: 'test-model' } },
   controller: { model: 'default' },
   worker: { model: 'default', maxConcurrency: 3 },
-  workers: { cc: { type: 'claude-code', description: 'coding', prompt: 'ROW-P' } },
-};
-
-/** The user's role-level tuning, as the settings page would write it. */
-const userTuning: WayangConfig = {
-  ...baseConfig,
-  prompts: {
-    controller: { append: 'USER-C' },
-    puppet: { append: 'USER-P' },
-    thirdParty: { append: 'USER-T' },
+  workers: {
+    cc: { type: 'claude-code', description: 'coding' },
+    other: { type: 'claude-code', description: 'another row' },
   },
 };
 
-/** What the host hands to `serverMain`. */
-const hostPrompts: PromptInjections = {
-  controller: { append: 'HOST-C' },
-  puppet: { append: 'HOST-P' },
-  thirdParty: { append: 'HOST-T' },
+/** The user's prompts, as the settings page and a worker form would write them. */
+const userConfig: WayangConfig = {
+  ...plainConfig,
+  controller: { model: 'default', prompt: 'USER-C' },
+  worker: { model: 'default', maxConcurrency: 3, prompt: 'USER-P' },
+  workers: { ...plainConfig.workers, cc: { type: 'claude-code', description: 'coding', prompt: 'ROW-P' } },
 };
 
+/** What the host itself has to say. */
+const hostLines: HostPromptText = { controller: 'HOST-C', puppet: 'HOST-P', thirdParty: 'HOST-T' };
+
 type WithSystemPrompt = { contextManager: { getSystemPrompt(): string } };
-type ThirdPartyWorker = {
-  promptInjection?: PromptInjection;
-  config: WorkerConfig;
-  skills: SkillRegistry;
-  logger: Logger;
-};
+type ThirdPartyWorker = { config: WorkerConfig; skills: SkillRegistry; logger: Logger };
 type EngineInternals = { createWorker(type: string, task: ReturnType<typeof makeTask>): unknown };
 
 const systemPromptOf = (agent: unknown): string => (agent as WithSystemPrompt).contextManager.getSystemPrompt();
 const createWorker = (sup: Supervisor, type: string, id: string): unknown =>
   (sup.engine as unknown as EngineInternals).createWorker(type, makeTask(id));
+const prefixOf = (sup: Supervisor, type: string): string => {
+  const worker = createWorker(sup, type, `t-${type}`) as ThirdPartyWorker;
+  return buildThirdPartyRowPrefix(worker.config, worker.skills, worker.logger);
+};
 
 let dataDir: string;
 let workspaceDir: string;
 const created: Supervisor[] = [];
 
-const makeSupervisor = (config: WayangConfig, prompts?: PromptInjections): Supervisor => {
-  const sup = new Supervisor({ config, dataDir, workspaceDir, logLevel: 'silent', prompts });
+const makeSupervisor = (config: WayangConfig): Supervisor => {
+  const sup = new Supervisor({ config, dataDir, workspaceDir, logLevel: 'silent' });
   created.push(sup);
   return sup;
 };
@@ -76,42 +75,38 @@ afterEach(async () => {
   rmSync(workspaceDir, { recursive: true, force: true });
 });
 
-describe('prompt injection chain', () => {
-  it('the controller gets the user layer inside the host layer, both ahead of the runtime context', () => {
-    const sup = makeSupervisor(userTuning, hostPrompts);
+describe('prompt injection', () => {
+  it("the controller gets its config field once — the user's text, then the host's line — ahead of the runtime context", () => {
+    const sup = makeSupervisor(withHostPrompts(userConfig, hostLines));
     expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Hard constraints[\s\S]*\n\nUSER-C\n\nHOST-C\n\n# Available workers/);
   });
 
-  it('a puppet worker gets the host layer from the engine and reads the user tuning itself', () => {
-    const sup = makeSupervisor(userTuning, hostPrompts);
+  it('a puppet worker reads `worker.prompt` the same way', () => {
+    const sup = makeSupervisor(withHostPrompts(userConfig, hostLines));
     expect(systemPromptOf(createWorker(sup, 'puppet', 't-puppet'))).toMatch(
       /# Progress reporting[\s\S]*\n\nUSER-P\n\nHOST-P\n\n# Environment/,
     );
   });
 
-  it('a third-party worker gets the host layer from the engine and keeps the row for its own prompt', () => {
-    const sup = makeSupervisor(userTuning, hostPrompts);
-    const worker = createWorker(sup, 'cc', 't-cc') as ThirdPartyWorker;
-    expect(worker.promptInjection).toEqual({ append: 'HOST-T' });
-    expect(worker.config.prompt).toBe('ROW-P');
-
-    // What the worker builds from those at run time: user → row → host.
-    const prefix = buildThirdPartyRowPrefix(sup.ctx.config, worker.config, worker.promptInjection, worker.skills, worker.logger);
-    expect(prefix.endsWith('</Rules>\n\nUSER-T\n\nROW-P\n\nHOST-T\n\n---\n\n')).toBe(true);
+  it('a third-party worker reads its own row, and only its own row', () => {
+    const sup = makeSupervisor(withHostPrompts(userConfig, hostLines));
+    expect(prefixOf(sup, 'cc').endsWith('</Rules>\n\nROW-P\n\nHOST-T\n\n---\n\n')).toBe(true);
+    expect(prefixOf(sup, 'other').endsWith('</Rules>\n\nHOST-T\n\n---\n\n')).toBe(true);
   });
 
-  it('with nothing injected and nothing configured, every prompt is the built-in one', () => {
-    const sup = makeSupervisor(baseConfig);
+  it("the user's text alone is enough when the host says nothing", () => {
+    const sup = makeSupervisor(withHostPrompts(userConfig, {}));
+    expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Hard constraints[\s\S]*\n\nUSER-C\n\n# Available workers/);
+    expect(prefixOf(sup, 'cc').endsWith('</Rules>\n\nROW-P\n\n---\n\n')).toBe(true);
+    // The row without a prompt of its own stays the built-in rules.
+    expect(prefixOf(sup, 'other').endsWith('</Rules>\n\n---\n\n')).toBe(true);
+  });
+
+  it('with no prompt on any agent, every prompt is the built-in one', () => {
+    const sup = makeSupervisor(withHostPrompts(plainConfig, {}));
     const controller = systemPromptOf(sup.controllerAgent);
     const puppet = systemPromptOf(createWorker(sup, 'puppet', 't-plain'));
-    const claude = createWorker(sup, 'cc', 't-cc-plain') as ThirdPartyWorker;
-    for (const prompt of [controller, puppet]) {
-      expect(prompt).not.toContain('USER-');
-      expect(prompt).not.toContain('HOST-');
-    }
-    expect(claude.promptInjection).toBeUndefined();
-    // The row's own prompt is still read — it is config, not host injection.
-    const prefix = buildThirdPartyRowPrefix(sup.ctx.config, claude.config, claude.promptInjection, claude.skills, claude.logger);
-    expect(prefix.endsWith('</Rules>\n\nROW-P\n\n---\n\n')).toBe(true);
+    for (const prompt of [controller, puppet, prefixOf(sup, 'cc')]) expect(prompt).not.toContain('HOST-');
+    expect(prefixOf(sup, 'cc')).toMatch(/^<Rules>\n[\s\S]*<\/Rules>\n\n---\n\n$/);
   });
 });

@@ -258,7 +258,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
         // Step 7: guard-driven turn loop (#56). One session/prompt per turn;
         // queued controller messages are delivered all at once at a turn
         // boundary (ACP has no mid-turn injection, 01 §2.4).
-        const prefix = buildThirdPartyRowPrefix(this.ctx.config, this.config, this.promptInjection, this.skills, this.logger, { workerId: this.id });
+        const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
         let promptText = `${prefix}${task.description}`;
         const initialQueued = this._messageQueue.splice(0, this._messageQueue.length);
         if (initialQueued.length > 0) promptText += `\n\n${joinControllerMessages(initialQueued)}`;

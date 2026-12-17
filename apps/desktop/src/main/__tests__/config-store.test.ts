@@ -70,11 +70,12 @@ describe('ConfigStore envelope roundtrip', () => {
     expect(loaded!.desktop).toEqual({ theme: 'light' });
   });
 
-  it('roundtrips the prompt tuning keys: prompts.<role> and workers.<id>.prompt', async () => {
+  it('roundtrips the prompt fields: controller.prompt, worker.prompt and workers.<id>.prompt', async () => {
     const store = new ConfigStore(configPath);
     const tuned: WayangConfig = {
       ...translatedConfig,
-      prompts: { controller: { append: '汇报先给结论。' }, thirdParty: { override: '整段替换' } },
+      controller: { ...translatedConfig.controller, prompt: '汇报先给结论。' },
+      worker: { ...translatedConfig.worker, prompt: '改完跑一遍测试。' },
       workers: { cc: { type: 'claude-code', description: 'coding', prompt: '提交前先跑 lint。' } },
     };
     await store.save(makeEnvelope(tuned));

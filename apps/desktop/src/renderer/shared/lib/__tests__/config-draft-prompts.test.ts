@@ -1,48 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import type { WayangConfig } from '@wayang-ai/protocol';
-import { setPromptAppend } from '../config-draft';
+import { agentPrompt, setAgentPrompt } from '../config-draft';
 import { PROMPT_MAX_BYTES, promptBytesProblem } from '@/renderer/main-window/components/settings';
 
 /**
- * `setPromptAppend`（issue 120，提示词注入）：设置页的提示词行只改
- * `prompts.<role>.append`——别的字段不碰，空了就删，整节空了连节一起删。
- * 配置对象不原地修改（config-draft.ts 的约定）。
+ * `setAgentPrompt` / `agentPrompt`（issue 120，提示词注入）：设置页的提示词行只改
+ * `controller.prompt` 或 `worker.prompt`（puppet）——同一节里的别的字段不碰，空了就删
+ * 这个键。配置对象不原地修改（config-draft.ts 的约定）。
  */
 
-const base: WayangConfig = { providers: {}, models: {}, controller: {}, worker: { maxConcurrency: 3 } };
+const base: WayangConfig = { providers: {}, models: {}, controller: { model: 'c' }, worker: { model: 'w', maxConcurrency: 3 } };
 
-const persisted = (config: WayangConfig): unknown => JSON.parse(JSON.stringify(config));
-
-describe('setPromptAppend', () => {
-  it('writes the trimmed text as append, creating the prompts section when there was none', () => {
-    const next = setPromptAppend(base, 'controller', '  汇报先给结论。  ');
-    expect(next.prompts).toEqual({ controller: { append: '汇报先给结论。' } });
-    expect(base.prompts).toBeUndefined();
-    expect(base).toEqual({ providers: {}, models: {}, controller: {}, worker: { maxConcurrency: 3 } });
-  });
-
-  it('leaves the other roles and the other fields of the same role alone', () => {
-    const tuned: WayangConfig = {
-      ...base,
-      prompts: { puppet: { append: 'P' }, controller: { override: 'O', prepend: 'PRE', append: 'old' } },
-    };
-    const next = setPromptAppend(tuned, 'controller', 'new');
-    expect(next.prompts).toEqual({ puppet: { append: 'P' }, controller: { override: 'O', prepend: 'PRE', append: 'new' } });
+describe('setAgentPrompt / agentPrompt', () => {
+  it('writes the trimmed text into controller.prompt and leaves the rest of the section alone', () => {
+    const next = setAgentPrompt(base, 'controller', '  汇报先给结论。  ');
+    expect(next.controller).toEqual({ model: 'c', prompt: '汇报先给结论。' });
+    expect(agentPrompt(next, 'controller')).toBe('汇报先给结论。');
     // 输入的配置对象没有被改动。
-    expect(tuned.prompts?.controller?.append).toBe('old');
+    expect(base.controller).toEqual({ model: 'c' });
   });
 
-  it('blank text removes append; the role goes with it when nothing else is set, and so does an empty section', () => {
-    const withAppend = setPromptAppend(base, 'puppet', 'x');
-    const cleared = setPromptAppend(withAppend, 'puppet', '   ');
-    expect(cleared.prompts).toBeUndefined();
-    expect('prompts' in cleared).toBe(false);
-    expect(persisted(cleared)).toEqual(persisted(base));
+  it("the puppet's prompt is worker.prompt; the controller section is not touched", () => {
+    const next = setAgentPrompt(base, 'puppet', '改完跑一遍测试。');
+    expect(next.worker).toEqual({ model: 'w', maxConcurrency: 3, prompt: '改完跑一遍测试。' });
+    expect(agentPrompt(next, 'puppet')).toBe('改完跑一遍测试。');
+    expect(next.controller).toEqual(base.controller);
   });
 
-  it('blank text removes only append when the role still has a hand-written override or prepend', () => {
-    const tuned: WayangConfig = { ...base, prompts: { controller: { override: 'O', append: 'a' } } };
-    expect(setPromptAppend(tuned, 'controller', '').prompts).toEqual({ controller: { override: 'O' } });
+  it('blank text removes the key', () => {
+    const withPrompt = setAgentPrompt(base, 'puppet', 'x');
+    const cleared = setAgentPrompt(withPrompt, 'puppet', '   ');
+    expect('prompt' in cleared.worker).toBe(false);
+    expect(cleared).toEqual(base);
+  });
+
+  it('reads an absent prompt as an empty string', () => {
+    expect(agentPrompt(base, 'controller')).toBe('');
+    expect(agentPrompt(base, 'puppet')).toBe('');
   });
 
   it('the byte check counts UTF-8 bytes: exactly at the limit passes, one byte over does not; blank is fine', () => {

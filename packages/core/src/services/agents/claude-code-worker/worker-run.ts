@@ -263,7 +263,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
               sentInitial = true;
               const leftovers = this._messageQueue.splice(0, this._messageQueue.length);
               const leftoverText = leftovers.map(m => `[Controller message] ${m}`).join('\n\n');
-              const prefix = buildThirdPartyRowPrefix(this.ctx.config, this.config, this.promptInjection, this.skills, this.logger, { workerId: this.id });
+              const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
               const content = leftoverText
                 ? `${prefix}${initialPrompt}\n\n${leftoverText}`
                 : `${prefix}${initialPrompt}`;

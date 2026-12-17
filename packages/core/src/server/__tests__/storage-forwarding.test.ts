@@ -10,7 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type { PromptInjections, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
 
 const supervisorOptions: unknown[] = [];
 
@@ -113,46 +113,20 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
     })).rejects.toThrow(/positive integer or null/);
   });
 
-  // --- Host prompt injection (issue #120) -----------------------------------
+  // --- Prompt fields (issue #120): part of the config, checked at the entry like the rest ---
 
-  it('passes prompts through verbatim; omitted stays undefined for the Supervisor', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'wayang-fwd-prompts-'));
-    const prompts: PromptInjections = { controller: { append: 'plain text only' }, thirdParty: { append: 'same' } };
-    const before = supervisorOptions.length;
-    await serverMain({
-      config,
-      dataDir: root,
-      workspaceDir: join(root, 'launch-ws'),
-      session: 'new',
-      injectPreviousTasks: false,
-      logLevel: 'silent',
-      prompts,
-    }).then(async (runPromise) => {
-      await new Promise((resolve) => setImmediate(resolve));
-      void runPromise;
-    }).catch(() => undefined);
-
-    expect(supervisorOptions).toHaveLength(before + 1);
-    const forwarded = supervisorOptions.slice(0, before + 1) as { prompts?: PromptInjections }[];
-    // The constructions before this one carried no prompts option at all.
-    for (const earlier of forwarded.slice(0, -1)) expect(earlier.prompts).toBeUndefined();
-    expect(forwarded.at(-1)?.prompts).toBe(prompts);
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  it('rejects a malformed prompts option at the serverMain entry — before anything boots', async () => {
+  it('rejects a malformed prompt field at the serverMain entry — before anything boots', async () => {
     const before = supervisorOptions.length;
     await expect(serverMain({
-      config,
+      config: { ...config, controller: { ...config.controller, prompt: 5 } } as unknown as WayangConfig,
       dataDir: '/tmp/wayang-fwd-bad',
       workspaceDir: '/tmp/wayang-fwd-bad',
       session: 'new',
       injectPreviousTasks: false,
-      prompts: { worker: { append: 'x' } } as unknown as PromptInjections,
     })).rejects.toMatchObject({
       name: 'ServerBootError',
       code: 'CONFIG_INVALID',
-      message: expect.stringContaining('prompts.worker is not a known role'),
+      message: expect.stringContaining('controller.prompt must be a string (got 5)'),
     });
     expect(supervisorOptions).toHaveLength(before);
   });

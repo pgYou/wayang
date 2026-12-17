@@ -43,7 +43,8 @@ import * as path from 'node:path';
 import { parseCliArgs, resolveWayangRoot } from './cli-args';
 import { bootstrap } from './bootstrap';
 import { loadConfig } from './config-loader';
-import { HOST_PROMPTS } from './host-prompts';
+import { HOST_PROMPT_TEXT } from './host-prompts';
+import { withHostPrompts } from '@wayang-ai/protocol';
 import { normalizeWorkspacePath } from '@wayang-ai/core/infra/workspace-registry';
 import { SessionLockedError, formatSessionLockHint } from '@wayang-ai/core/infra/session-lock';
 import { serverMain, parseSessionArg } from '@wayang-ai/core/server/main';
@@ -121,11 +122,11 @@ if (input[0] === 'server') {
   loadConfig(configPath, { nonInteractive: true })
     .then((config) =>
       serverMain({
-        config,
+        // The terminal's own prompt lines (issue #120) go into the agents'
+        // `prompt` fields here, after the user's; core reads one field per agent.
+        config: withHostPrompts(config, HOST_PROMPT_TEXT),
         dataDir: path.join(wayangRoot, '.wayang'),
         workspaceDir,
-        // Host prompt injection (issue #120): the terminal's plain-text rule.
-        prompts: HOST_PROMPTS,
         session: flags.session ?? 'new',
         injectPreviousTasks: flags.injectPreviousTasks,
         logLevel: flags.logLevel ?? (flags.verbose ? 'debug' : 'info'),

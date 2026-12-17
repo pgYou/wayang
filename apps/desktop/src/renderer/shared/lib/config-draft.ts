@@ -6,7 +6,7 @@
  */
 
 import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { LoggingConfig, ModelRef, PermissionConfig, PromptRole, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import type { LoggingConfig, ModelRef, PermissionConfig, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /** The wizard's starting point: an empty-but-shaped draft. */
 export function emptyDraft(): WayangConfig {
@@ -235,27 +235,31 @@ export function setWorkspacePref(desktop: Record<string, unknown>, path: string 
 
 /* ------------------------------ 提示词 ------------------------------ */
 
+/** The two built-in agents whose prompt the settings page edits. */
+export type PromptAgent = 'controller' | 'puppet';
+
+/** The `prompt` of a built-in agent's config section: `controller.prompt` or `worker.prompt`. */
+export function agentPrompt(config: WayangConfig, agent: PromptAgent): string {
+  return (agent === 'puppet' ? config.worker.prompt : config.controller.prompt) ?? '';
+}
+
 /**
- * 写一个角色的追加提示词（`prompts.<role>.append`，issue #120）。`text` 去掉首尾
- * 空白后为空就删掉 `append`；该角色没有别的字段时连角色一起删，整节空了也删。
- * 只动 `append`：配置文件里手写的 `override` / `prepend` 原样保留。
+ * 写一个内置 agent 的提示词（`controller.prompt` / `worker.prompt`，issue #120）。`text` 去掉
+ * 首尾空白后为空就删掉这个键。只动这一个键，同一节里的其他字段原样保留；配置对象不
+ * 原地修改。
  */
-export function setPromptAppend(config: WayangConfig, role: PromptRole, text: string): WayangConfig {
-  const next: WayangConfig = { ...config, prompts: { ...config.prompts } };
-  const { override, prepend } = next.prompts?.[role] ?? {};
-  const rest: NonNullable<WayangConfig['prompts']>[PromptRole] = {
-    ...(override !== undefined && { override }),
-    ...(prepend !== undefined && { prepend }),
-  };
+export function setAgentPrompt(config: WayangConfig, agent: PromptAgent, text: string): WayangConfig {
   const trimmed = text.trim();
-  if (trimmed.length === 0) {
-    if (Object.keys(rest).length === 0) delete next.prompts![role];
-    else next.prompts![role] = rest;
-  } else {
-    next.prompts![role] = { ...rest, append: trimmed };
+  if (agent !== 'puppet') {
+    const controller = { ...config.controller };
+    if (trimmed.length === 0) delete controller.prompt;
+    else controller.prompt = trimmed;
+    return { ...config, controller };
   }
-  if (Object.keys(next.prompts!).length === 0) delete next.prompts;
-  return next;
+  const worker = { ...config.worker };
+  if (trimmed.length === 0) delete worker.prompt;
+  else worker.prompt = trimmed;
+  return { ...config, worker };
 }
 
 /** Parse a textarea (one dir per line) into the allowedDirs list. */

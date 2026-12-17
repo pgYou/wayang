@@ -11,14 +11,14 @@ import { ToolCallRecorder } from './utils/tool-call-recorder';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
 import { join } from 'node:path';
-import type { TaskDetail, PromptInjection, WayangConfig } from '@wayang-ai/protocol';
+import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import type { StateEvent } from '../../infra/state/base-state';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 
-import { loadControllerRules, rolePromptLayers } from './prompts/index';
+import { loadControllerRules } from './prompts/index';
 import { createControllerTools } from '../tools/index';
 import { readWorkerTranscript, readWorkerTranscriptWindow } from '../worker-transcript';
 import { ensureGeneralWorkspace, resolveGeneralWorkspace } from '../../infra/general-workspace';
@@ -49,12 +49,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
      * Host-injected, never user-config.
      */
     controllerReadLimit?: ControllerReadLimit;
-    /**
-     * The host's controller prompt injection (issue #120) — the outermost of
-     * the controller's prompt layers. Unset → no host layer; the user's
-     * role-level tuning (`config.prompts.controller`) is read here either way.
-     */
-    promptInjection?: PromptInjection;
   }): ControllerAgent {
     const { ctx, model, engine, signalQueue, skills } = opts;
     // The budget object; undefined when the limit is null (§2.5: 上限为 null
@@ -175,10 +169,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       undeclaredWorkspace: ctx.workspacePolicy?.undeclaredTaskWorkspace,
     });
 
-    // Prompt layers (issue #120), innermost first: the user's role-level
-    // tuning from the config, then the host's injection.
-    const promptLayers = rolePromptLayers(opts.config, 'controller', opts.promptInjection);
-
     return new ControllerAgent(
       ctx,
       state,
@@ -189,7 +179,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       controllerRules,
       readBudget,
       titleRepairTracker,
-      promptLayers,
     );
   }
 

@@ -203,8 +203,9 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   if (!sameJson(prev.signalWindowSize, next.signalWindowSize)) restartRequired.push('signalWindowSize（需重启生效）');
   if (!sameJson(prev.permission, next.permission)) restartRequired.push('permission（权限配置）');
   if (!sameJson(prev.logging, next.logging)) restartRequired.push('logging（日志配置）');
-  // 提示词在 agent 构造时读取（issue #120），没有热更通道。
-  if (!sameJson(prev.prompts, next.prompts)) restartRequired.push('prompts（提示词）');
+  // 提示词在 agent 构造时读取（issue #120），没有热更通道。第三方 worker 行的提示词随上面的 workers 一起算。
+  if (!sameJson(prev.controller?.prompt, next.controller?.prompt)) restartRequired.push('controller.prompt（提示词）');
+  if (!sameJson(prev.worker?.prompt, next.worker?.prompt)) restartRequired.push('worker.prompt（提示词）');
 
   /* --- removals: only what the running server will no longer reference --- */
   // The server's bindings after the ops above: the two global ones as sent (or

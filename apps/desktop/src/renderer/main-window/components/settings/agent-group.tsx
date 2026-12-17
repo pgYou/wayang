@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
-import { setControllerModel, setPromptAppend, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
+import { agentPrompt, setAgentPrompt, setControllerModel, setWorkerModel } from '@/renderer/shared/lib/config-draft';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
@@ -179,7 +180,8 @@ function ModelRow({
 }
 
 /**
- * 一个角色的「提示词」行（issue #120）：只做追加，写的是 `prompts.<role>.append`。
+ * 一个内置 agent 的「提示词」行（issue #120）：写的是它配置里的 `prompt`
+ * （`controller.prompt` / `worker.prompt`），core 把这段文本追加在内置提示词之后。
  * 保存走设置页对输入类字段的既有做法——草稿加有改动才出现的保存 / 取消；清空
  * 后保存就是恢复默认。
  */
@@ -191,23 +193,21 @@ function PromptAppendRow({
 }: {
   config: WayangConfig;
   commit: ConfigCommit;
-  role: 'controller' | 'puppet';
+  role: PromptAgent;
   title: string;
 }) {
-  const section = useDraftSection(config.prompts?.[role]?.append ?? '', async (text) => {
-    await commit(setPromptAppend(config, role, text));
+  const section = useDraftSection(agentPrompt(config, role), async (text) => {
+    await commit(setAgentPrompt(config, role, text));
   });
   // 保存会去掉首尾空白；草稿若还带着空白，保存成功后仍算「有改动」，保存条不消失。
   // 所以已提交值一到，就把只差首尾空白的草稿对齐过去。
-  const committed = config.prompts?.[role]?.append ?? '';
+  const committed = agentPrompt(config, role);
   const { value: draft, setValue: setDraft } = section;
   useEffect(() => {
     if (draft !== committed && draft.trim() === committed) setDraft(committed);
   }, [draft, committed, setDraft]);
   // 有改动但不合法时就近说明原因（保存条同时不出现为可点）。
   const liveProblem = section.dirty ? promptBytesProblem(section.value) : null;
-  // 页面只改 append；配置文件里手写了 override 的角色，追加不生效。
-  const overridden = (config.prompts?.[role]?.override ?? '').trim().length > 0;
   const error = section.error ?? liveProblem;
 
   return (
@@ -231,7 +231,6 @@ function PromptAppendRow({
         onSave={section.save}
         onCancel={section.cancel}
       />
-      {overridden && <p className="text-xs text-muted-foreground">配置文件里这个角色设了 override，追加不生效。</p>}
     </SettingsRow>
   );
 }

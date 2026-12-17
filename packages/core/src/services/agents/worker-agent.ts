@@ -8,7 +8,7 @@ import { ToolCallRecorder, recordToolCalls } from './utils/tool-call-recorder';
 import { controllerMessageContent, createInboxInjection } from './utils/inbox-injection';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
-import type { WorkerResult, TaskDetail, ToolChoice, WorkerLiveStatus, ContextUsage, ContextLastUsage, PromptInjection } from '@wayang-ai/protocol';
+import type { WorkerResult, TaskDetail, ToolChoice, WorkerLiveStatus, ContextUsage, ContextLastUsage } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { IWorkerInstance } from './worker-instance';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
@@ -20,7 +20,7 @@ import { resolveMaxTurns } from './max-turns';
 import { checkControllerMessagesTool } from '../tools/check-messages';
 import { ProgressFallbackTracker } from './progress-fallback';
 
-import { buildWorkerSystemPrompt, logPromptLayers, rolePromptLayers } from './prompts/index';
+import { buildWorkerSystemPrompt, logPromptInjection, promptInjectionOf } from './prompts/index';
 import { MIN_RESIDUE_TURN_TEXT_CHARS } from './acp/turn-attribution';
 import { SystemContext } from '../../infra/system-context';
 import type { SkillRegistry } from '../skills/registry';
@@ -126,12 +126,6 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
      *  resolved by the engine (canonical). Falls back to `ctx.workspaceDir`
      *  for callers without a task context (legacy tasks, direct construction). */
     workspaceDir?: string,
-    /**
-     * The host's prompt injection (issue #120) — the outermost of this
-     * worker's prompt layers. Unset → no host layer; the user's role-level
-     * tuning (`config.prompts.puppet`) is read either way.
-     */
-    promptInjection?: PromptInjection,
   ) {
     super(model);
     this.ctx = ctx;
@@ -153,11 +147,10 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     // local estimate. The prompt is built for THIS worker's workspace, not
     // the process workspace: project rules (AGENTS.md) and the Environment
     // section must describe the directory the worker's tools actually run in.
-    // Prompt layers (issue #120), innermost first: the user's role-level
-    // tuning from the config, then the host's injection.
-    const promptLayers = rolePromptLayers(ctx.config, 'puppet', promptInjection);
-    const systemPrompt = buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir, { layers: promptLayers });
-    logPromptLayers(this.logger, 'puppet', promptLayers, systemPrompt, { workerId: this.id });
+    // The worker's one prompt injection (issue #120): `config.worker.prompt`.
+    const injection = promptInjectionOf(ctx.config.worker?.prompt);
+    const systemPrompt = buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir, { injection });
+    logPromptInjection(this.logger, 'puppet', injection, systemPrompt, { workerId: this.id });
     this.contextManager = new ContextManager(
       this.state,
       systemPrompt,

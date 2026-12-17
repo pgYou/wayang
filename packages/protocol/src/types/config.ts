@@ -1,7 +1,7 @@
 // --- Config ---
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
-import { promptTextProblem, validatePromptInjections, WORKER_PROMPT_MAX_BYTES, type PromptInjections } from './prompts';
+import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -174,8 +174,9 @@ export interface WorkerConfig {
   /**
    * Extra instructions for this worker only (issue #120): appended after
    * Wayang's built-in rules in the prefix of its first message, ahead of the
-   * task description. Blank counts as unset. The cap keeps the prefix bounded —
-   * it is re-sent on every run.
+   * task description. The user's text, plus the line the host adds at its
+   * config entry (`withHostPrompts`). Blank counts as unset. The cap keeps
+   * the prefix bounded — it is re-sent on every run.
    */
   prompt?: string;
   // --- `*-acp` rows (05 §2). Rejected for `claude-code` (validateConfig rule 4). ---
@@ -311,11 +312,20 @@ export interface WayangConfig {
   controller: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
+    /**
+     * Extra instructions for the controller (issue #120): appended after
+     * Wayang's built-in prompt. The user's text, plus the line the host adds
+     * at its config entry (`withHostPrompts`). Read when the agent is built,
+     * so it takes effect on the next start. Blank counts as unset.
+     */
+    prompt?: string;
   };
   worker: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
     maxConcurrency: number;
+    /** Extra instructions for every puppet worker (issue #120) — same contract as `controller.prompt`. */
+    prompt?: string;
     /**
      * Tool-choice mode for puppet workers. Defaults to 'required' — the worker
      * is forced to call tools each step so it must terminate via done/fail.
@@ -349,14 +359,6 @@ export interface WayangConfig {
   permission?: PermissionConfig;
   /** Session log rotation policy. Optional — the defaults apply when omitted. */
   logging?: LoggingConfig;
-  /**
-   * Per-role prompt tuning (issue #120): `append` / `prepend` wrap the built-in
-   * prompt, `override` replaces its body. `thirdParty` covers every
-   * `workers.<id>` row; a single row is tuned with `workers.<id>.prompt`. Read
-   * by core when it builds an agent's prompt, so it takes effect on the next
-   * start — it is not hot-updated.
-   */
-  prompts?: PromptInjections;
 }
 
 /** Whether `type` is one of the ACP worker rows (generic + the two providers). */
@@ -408,7 +410,7 @@ function validateWorkerEntry(id: string, worker: WorkerConfig | undefined): stri
   if (worker.emoji !== undefined && typeof worker.emoji !== 'string') {
     return `${at}.emoji must be a string (got ${JSON.stringify(worker.emoji)})`;
   }
-  const promptProblem = promptTextProblem(worker.prompt, `${at}.prompt`, WORKER_PROMPT_MAX_BYTES);
+  const promptProblem = promptTextProblem(worker.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
   if (promptProblem) return promptProblem;
 
   // Rule 4: claude-code must not mix in the ACP launch semantics.
@@ -621,8 +623,15 @@ export function validateConfig(config: WayangConfig): string | null {
       return `logging.maxFiles must be a positive integer (got ${JSON.stringify(files)})`;
     }
   }
-  const promptsProblem = validatePromptInjections(config.prompts);
-  if (promptsProblem) return promptsProblem;
+  // The prompt fields (issue #120): each is the text core appends to an
+  // agent's built-in prompt.
+  for (const [section, at] of [
+    [config.controller, 'controller'],
+    [config.worker, 'worker'],
+  ] as const) {
+    const promptProblem = promptTextProblem(section.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
+    if (promptProblem) return promptProblem;
+  }
   return null;
 }
 

@@ -7,15 +7,15 @@
  * The section text is the one fixed in
  * docs/develop/desktop-v1.1.0/prompt-injection-worker-prompt.md (issue
  * #120): what is common to the system and to every host. What only one host
- * needs said — the CLI's "output plain text", for one — is that host's
- * injection, and the user's tuning is config.prompts.puppet; both arrive as
- * `layers`.
+ * needs said — the CLI's "output plain text", for one — and the user's own
+ * tuning both sit in `config.worker.prompt` by the time core reads it, and
+ * arrive here as the one `injection` (prompt-injection.ts).
  */
 
+import { applyPromptInjection, type PromptInjection } from '@wayang-ai/protocol';
 import { SystemContext } from '../../../infra/system-context';
 import type { SkillRegistry } from '../../skills/registry';
 import { assemble, buildEnvironment, buildSkillCatalog, section } from './prompt-utils';
-import { applyPromptLayers, type PromptLayers } from './prompt-layers';
 import { buildProjectRulesSection, findProjectRules } from './project-rules';
 import { WORK_DISCIPLINE_SECTION } from './work-discipline';
 
@@ -154,11 +154,12 @@ Good: "Failed: npm install timed out after 30s, network may be unreachable"`);
 
 export interface WorkerPromptOptions {
   /**
-   * Prompt layers wrapped around the built-in body, innermost first (issue
-   * #120). Omitted → the built-in prompt alone. The runtime context (project
-   * rules, skills, environment) is not part of the body and is never replaced.
+   * The worker's one prompt injection (issue #120): `config.worker.prompt` as
+   * an `append`. Omitted → the built-in prompt alone. The runtime context
+   * (project rules, skills, environment) is not part of the body and is never
+   * replaced.
    */
-  layers?: PromptLayers;
+  injection?: PromptInjection;
 }
 
 /**
@@ -179,12 +180,12 @@ export function buildWorkerSystemPrompt(
   opts?: WorkerPromptOptions,
 ): string {
   const workspaceRoot = workspaceDir ?? ctx.workspaceDir;
-  // The body is what the prompt layers act on. What follows it is runtime
+  // The body is what the injection acts on. What follows it is runtime
   // context — facts only core knows at run time — and is appended as is:
   // project rules discovered near the task workspace (AGENTS.md, falling back
   // to CLAUDE.md; empty when no rules file exists, so no empty paragraph
   // leaks into the prompt), then the skill catalog and the environment.
-  const body = applyPromptLayers(
+  const body = applyPromptInjection(
     assemble(
       IDENTITY,
       LANGUAGE_RULES,
@@ -196,7 +197,7 @@ export function buildWorkerSystemPrompt(
       CONTROLLER_COMMUNICATION,
       PROGRESS_REPORTING,
     ),
-    opts?.layers ?? [],
+    opts?.injection,
   );
   return assemble(
     body,

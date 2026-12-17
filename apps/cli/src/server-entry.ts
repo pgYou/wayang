@@ -20,8 +20,8 @@ import { normalizeWorkspacePath } from '@wayang-ai/core/infra/workspace-registry
 import { serverMain, parseSessionArg } from '@wayang-ai/core/server/main';
 import { loadConfig } from './config-loader';
 import { CONFIG_OBJECT_ENV } from './config-env';
-import { HOST_PROMPTS } from './host-prompts';
-import type { WayangConfig } from '@wayang-ai/protocol';
+import { HOST_PROMPT_TEXT } from './host-prompts';
+import { withHostPrompts, type WayangConfig } from '@wayang-ai/protocol';
 
 const result = parseCliArgs(process.argv.slice(2));
 
@@ -81,7 +81,9 @@ try {
 resolveServerConfig()
   .then((config) =>
     serverMain({
-      config,
+      // The terminal's own prompt lines (issue #120) go into the agents'
+      // `prompt` fields here, after the user's; core reads one field per agent.
+      config: withHostPrompts(config, HOST_PROMPT_TEXT),
       dataDir,
       workspaceDir,
       // Host-constructed workspace anchors (monorepo-design 4.2 改造二): the
@@ -95,8 +97,6 @@ resolveServerConfig()
         controllerWorkspace: workspaceDir,
         defaultWorkerWorkspace: path.join(dataDir, 'workspace'),
       },
-      // Host prompt injection (issue #120): the terminal's plain-text rule.
-      prompts: HOST_PROMPTS,
       session: flags.session ?? 'new',
       injectPreviousTasks: flags.injectPreviousTasks,
       logLevel: flags.logLevel ?? (flags.verbose ? 'debug' : 'info'),

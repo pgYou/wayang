@@ -1,7 +1,7 @@
 // ClaudeWorkerBase: the ClaudeCodeWorker fields (original declaration order),
 // constructor, turn-envelope builder and base state / messaging surface.
 
-import type { WorkerConfig, WorkerResult, TaskDetail, PromptInjection } from '@wayang-ai/protocol';
+import type { WorkerConfig, WorkerResult, TaskDetail } from '@wayang-ai/protocol';
 import type { WorkerLiveStatus } from '@wayang-ai/protocol/types/worker';
 import type { Logger } from '../../../infra/logger';
 import type { StateEvent } from '../../../infra/state/base-state';
@@ -166,12 +166,6 @@ export class ClaudeWorkerBase {
    */
   protected readonly resolvedModel?: ResolvedModel;
   /**
-   * The host's prompt injection (issue #120) — the outermost of this
-   * worker's prompt layers. Unset → no host layer; the user's role-level
-   * tuning and the row's own `prompt` are read at each run.
-   */
-  protected readonly promptInjection?: PromptInjection;
-  /**
    * Registry identity of the workspace this worker executes in, resolved once
    * at construction. Feeds the `workspaceSlug` on turn envelopes (and the
    * runtime-state stamp) so entries stay attributable to a directory.
@@ -204,7 +198,6 @@ export class ClaudeWorkerBase {
     ctx: SystemContext,
     skills: SkillRegistry,
     model?: ResolvedModel,
-    promptInjection?: PromptInjection,
   ) {
     this.id = generateId('cw');
     this.ctx = ctx;
@@ -214,7 +207,6 @@ export class ClaudeWorkerBase {
     this.logger = ctx.logger;
     this.skills = skills;
     this.resolvedModel = model;
-    this.promptInjection = promptInjection;
     // Workspace identity is stamped into runtime-state (see WorkerState) and
     // reused for the turn envelope's `workspaceSlug`.
     this.workspaceRef = resolveWorkspaceRef(ctx.storagePaths.dataDir, workspaceDir);

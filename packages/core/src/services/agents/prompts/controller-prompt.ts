@@ -7,15 +7,15 @@
  * The section text is the one fixed in
  * docs/develop/desktop-v1.1.0/prompt-injection-controller-prompt.md (issue
  * #120): what is common to the system and to every host. What only one host
- * needs said — the CLI's "output plain text", for one — is that host's
- * injection (serverMain({ prompts })), and the user's tuning is
- * config.prompts.controller; both arrive as `layers`.
+ * needs said — the CLI's "output plain text", for one — and the user's own
+ * tuning both sit in `config.controller.prompt` by the time core reads it,
+ * and arrive here as the one `injection` (prompt-injection.ts).
  */
 
 import type { WorkerConfig } from '@wayang-ai/protocol/types/config';
+import { applyPromptInjection, type PromptInjection } from '@wayang-ai/protocol';
 import { PUPPET_DEFAULTS } from '../worker-defaults';
 import { assemble, buildEnvironment, buildSkillCatalog, section } from './prompt-utils';
-import { applyPromptLayers, type PromptLayers } from './prompt-layers';
 import { SystemContext } from '../../../infra/system-context';
 import { resolveGeneralWorkspace } from '../../../infra/general-workspace';
 import type { SkillRegistry } from '../../skills/registry';
@@ -371,12 +371,12 @@ export interface ControllerPromptOptions {
    */
   rules?: string;
   /**
-   * Prompt layers wrapped around the built-in body, innermost first (issue
-   * #120). Omitted → the built-in prompt alone, byte for byte. The runtime
-   * context (worker list, skills, environment, rules) is not part of the body
-   * and is never replaced.
+   * The controller's one prompt injection (issue #120): its `config.controller.prompt`
+   * as an `append`. Omitted → the built-in prompt alone, byte for byte. The
+   * runtime context (worker list, skills, environment, rules) is not part of
+   * the body and is never replaced.
    */
-  layers?: PromptLayers;
+  injection?: PromptInjection;
 }
 
 /** Build the full Controller system prompt. */
@@ -385,9 +385,9 @@ export function buildControllerSystemPrompt(
   skills: SkillRegistry,
   opts?: ControllerPromptOptions,
 ): string {
-  // The body is what the prompt layers act on. What follows it is runtime
+  // The body is what the injection acts on. What follows it is runtime
   // context — facts only core knows at run time — and is appended as is.
-  const body = applyPromptLayers(
+  const body = applyPromptInjection(
     assemble(
       IDENTITY,
       RESPONSE_STYLE,
@@ -397,7 +397,7 @@ export function buildControllerSystemPrompt(
       WORKING_PRINCIPLES,
       HARD_CONSTRAINTS,
     ),
-    opts?.layers ?? [],
+    opts?.injection,
   );
   return assemble(
     body,

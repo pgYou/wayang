@@ -1,15 +1,17 @@
 // Behavioural lock for the prompt-injection contract (issue #120): the merge
-// rule `applyPromptInjection`, its validator, and the two config keys that
-// carry an injection — `WayangConfig.prompts` and `workers.<id>.prompt`.
+// rule `applyPromptInjection`, the three config fields that carry an agent's
+// prompt (`controller.prompt`, `worker.prompt`, `workers.<id>.prompt`), and
+// the host's config-entry merge `withHostPrompts`.
 
 import { describe, it, expect } from 'vitest';
 import {
   applyPromptInjection,
   promptTextProblem,
-  validatePromptInjections,
+  withHostPrompts,
   utf8ByteLength,
-  WORKER_PROMPT_MAX_BYTES,
-} from '../prompts';
+  PROMPT_MAX_BYTES,
+  type HostPromptText,
+} from '../index';
 import { normalizeConfig } from '../config-normalize';
 import { validateConfig, workerEntryProblem, type WayangConfig } from '../config';
 
@@ -57,12 +59,19 @@ describe('applyPromptInjection', () => {
     expect(applyPromptInjection('BODY', { append: '\n  after  \n' })).toBe('BODY\n\nafter');
   });
 
-  it('override leaves only the replacement text', () => {
+  it('override replaces the body with the text alone', () => {
     expect(applyPromptInjection('BODY', { override: ' mine ' })).toBe('mine');
   });
 
-  it('override wins over append and prepend — they are ignored, not wrapped around it', () => {
-    expect(applyPromptInjection('BODY', { override: 'mine', prepend: 'before', append: 'after' })).toBe('mine');
+  it('override replaces the body only — prepend and append still wrap around it', () => {
+    expect(applyPromptInjection('BODY', { override: 'mine', prepend: 'before', append: 'after' })).toBe(
+      'before\n\nmine\n\nafter',
+    );
+  });
+
+  it('override with one fragment: that fragment still applies', () => {
+    expect(applyPromptInjection('BODY', { override: 'mine', prepend: 'before' })).toBe('before\n\nmine');
+    expect(applyPromptInjection('BODY', { override: 'mine', append: 'after' })).toBe('mine\n\nafter');
   });
 
   it('a blank override does not count — the fragments still apply', () => {
@@ -88,109 +97,110 @@ describe('promptTextProblem', () => {
   });
 });
 
-describe('validatePromptInjections', () => {
-  it('accepts an absent section', () => {
-    expect(validatePromptInjections(undefined)).toBeNull();
-    expect(validatePromptInjections(null)).toBeNull();
+describe('withHostPrompts', () => {
+  const host: HostPromptText = { controller: 'HOST-C', puppet: 'HOST-P', thirdParty: 'HOST-T' };
+
+  it("puts the host's line after the user's text on every agent", () => {
+    const config = raw({
+      ...valid,
+      controller: { prompt: '用户给 controller 的' },
+      worker: { maxConcurrency: 2, prompt: '用户给 puppet 的' },
+      workers: { cc: { type: 'claude-code', description: 'coding', prompt: '用户给这一行的' } },
+    });
+    const merged = withHostPrompts(config, host);
+    expect(merged.controller.prompt).toBe('用户给 controller 的\n\nHOST-C');
+    expect(merged.worker.prompt).toBe('用户给 puppet 的\n\nHOST-P');
+    expect(merged.workers?.cc.prompt).toBe('用户给这一行的\n\nHOST-T');
   });
 
-  it('accepts every role with every field, blank fields included', () => {
-    expect(
-      validatePromptInjections({
-        controller: { override: 'x', prepend: 'y', append: 'z' },
-        puppet: { append: '' },
-        thirdParty: {},
-      }),
-    ).toBeNull();
+  it("is the host's line alone when the user wrote nothing, and nothing at all when neither did", () => {
+    const merged = withHostPrompts(valid, { ...host, puppet: undefined });
+    expect(merged.controller.prompt).toBe('HOST-C');
+    expect(merged.workers?.cc.prompt).toBe('HOST-T');
+    expect('prompt' in merged.worker).toBe(false);
+    expect(merged.worker).toEqual({ maxConcurrency: 2 });
   });
 
-  it('refuses a section that is not an object', () => {
-    expect(validatePromptInjections('nope')).toBe('prompts must be an object (got "nope")');
-    expect(validatePromptInjections([])).toBe('prompts must be an object (got [])');
+  it("leaves the user's text alone where the host says nothing, and drops a blank one", () => {
+    const config = raw({
+      ...valid,
+      controller: { prompt: '  只有用户的  ' },
+      worker: { maxConcurrency: 2, prompt: '   ' },
+      workers: { cc: { type: 'claude-code', description: 'coding', prompt: '行自己的' } },
+    });
+    const merged = withHostPrompts(config, {});
+    expect(merged.controller.prompt).toBe('只有用户的');
+    expect('prompt' in merged.worker).toBe(false);
+    expect(merged.workers?.cc.prompt).toBe('行自己的');
   });
 
-  it('refuses an unknown role, listing the allowed ones', () => {
-    expect(validatePromptInjections({ worker: { append: 'x' } })).toBe(
-      'prompts.worker is not a known role (allowed: controller, puppet, thirdParty)',
-    );
+  it('is a copy: the config the host loaded stays as the user wrote it', () => {
+    const config = raw({ ...valid, controller: { prompt: '用户的' } });
+    const before = JSON.stringify(config);
+    withHostPrompts(config, host);
+    expect(JSON.stringify(config)).toBe(before);
+    expect(config.controller.prompt).toBe('用户的');
+    expect(config.workers?.cc.prompt).toBeUndefined();
   });
 
-  it('refuses a role whose value is not an object', () => {
-    expect(validatePromptInjections({ controller: 'just text' })).toBe('prompts.controller must be an object (got "just text")');
-  });
-
-  it('refuses an unknown field, listing the allowed ones', () => {
-    expect(validatePromptInjections({ puppet: { system: 'x' } })).toBe(
-      'prompts.puppet.system is not a known field (allowed: override, prepend, append)',
-    );
-  });
-
-  it('refuses a non-string field', () => {
-    expect(validatePromptInjections({ puppet: { append: 5 } })).toBe('prompts.puppet.append must be a string (got 5)');
-  });
-
-  it('caps override at 32KB and prepend / append at 8KB, in UTF-8 bytes', () => {
-    const cjk = '字'.repeat(3000); // 9000 bytes
-    expect(validatePromptInjections({ controller: { override: cjk } })).toBeNull();
-    expect(validatePromptInjections({ controller: { append: cjk } })).toBe(
-      'prompts.controller.append is 9000 bytes, over the 8192-byte limit',
-    );
-    expect(validatePromptInjections({ controller: { prepend: cjk } })).toBe(
-      'prompts.controller.prepend is 9000 bytes, over the 8192-byte limit',
-    );
-    const big = 'a'.repeat(32 * 1024 + 1);
-    expect(validatePromptInjections({ controller: { override: big } })).toBe(
-      'prompts.controller.override is 32769 bytes, over the 32768-byte limit',
-    );
+  it('leaves a disabled worker row untouched', () => {
+    const config = raw({
+      ...valid,
+      workers: { cc: { type: 'claude-code', description: 'coding', enable: false, prompt: 3 } },
+    });
+    expect(withHostPrompts(config, host).workers?.cc.prompt).toBe(3);
   });
 });
 
-describe('validateConfig: the prompts section and workers.<id>.prompt', () => {
-  it('a valid section and a valid worker prompt pass', () => {
-    const config: WayangConfig = {
-      ...valid,
-      prompts: { controller: { append: '汇报先给结论。' } },
-      workers: { cc: { type: 'claude-code', description: 'coding', prompt: '提交前先跑 lint。' } },
-    };
+describe('validateConfig: the three prompt fields', () => {
+  const configured = (): WayangConfig => ({
+    ...valid,
+    controller: { prompt: '汇报先给结论。' },
+    worker: { maxConcurrency: 2, prompt: '改完跑一遍测试。' },
+    workers: { cc: { type: 'claude-code', description: 'coding', prompt: '提交前先跑 lint。' } },
+  });
+
+  it('valid texts pass', () => {
+    expect(validateConfig(configured())).toBeNull();
+  });
+
+  it('blank counts as unset', () => {
+    const config = raw({ ...configured(), controller: { prompt: '   ' }, worker: { maxConcurrency: 2, prompt: '' } });
     expect(validateConfig(config)).toBeNull();
   });
 
-  it('a blank worker prompt passes — it counts as unset', () => {
-    const config = raw({ ...valid, workers: { cc: { type: 'claude-code', description: 'coding', prompt: '   ' } } });
-    expect(validateConfig(config)).toBeNull();
-  });
-
-  it('a malformed prompts section fails validation with the section problem', () => {
-    expect(validateConfig(raw({ ...valid, prompts: { puppet: { append: {} } } }))).toBe(
-      'prompts.puppet.append must be a string (got {})',
-    );
-  });
-
-  it('a non-string workers.<id>.prompt is reported through workerEntryProblem', () => {
-    const config = raw({ ...valid, workers: { cc: { type: 'claude-code', description: 'coding', prompt: ['a'] } } });
+  it('a non-string is reported where it sits', () => {
+    expect(validateConfig(raw({ ...configured(), controller: { prompt: {} } }))).toBe('controller.prompt must be a string (got {})');
+    expect(validateConfig(raw({ ...configured(), worker: { maxConcurrency: 2, prompt: 7 } }))).toBe('worker.prompt must be a string (got 7)');
+    const config = raw({ ...configured(), workers: { cc: { type: 'claude-code', description: 'coding', prompt: ['a'] } } });
     expect(workerEntryProblem(config, 'cc')).toBe('workers.cc.prompt must be a string (got ["a"])');
     expect(validateConfig(config)).toBe('workers.cc.prompt must be a string (got ["a"])');
   });
 
-  it(`a workers.<id>.prompt over ${WORKER_PROMPT_MAX_BYTES} bytes is refused, not cut`, () => {
-    const config = raw({ ...valid, workers: { cc: { type: 'claude-code', description: 'coding', prompt: 'x'.repeat(WORKER_PROMPT_MAX_BYTES + 1) } } });
-    expect(workerEntryProblem(config, 'cc')).toBe(`workers.cc.prompt is ${WORKER_PROMPT_MAX_BYTES + 1} bytes, over the ${WORKER_PROMPT_MAX_BYTES}-byte limit`);
+  it(`caps every field at ${PROMPT_MAX_BYTES} bytes — the user's text plus the host's line — and never cuts`, () => {
+    const over = 'x'.repeat(PROMPT_MAX_BYTES + 1);
+    expect(validateConfig(raw({ ...configured(), controller: { prompt: over } }))).toBe(
+      `controller.prompt is ${PROMPT_MAX_BYTES + 1} bytes, over the ${PROMPT_MAX_BYTES}-byte limit`,
+    );
+    expect(validateConfig(raw({ ...configured(), worker: { maxConcurrency: 2, prompt: over } }))).toBe(
+      `worker.prompt is ${PROMPT_MAX_BYTES + 1} bytes, over the ${PROMPT_MAX_BYTES}-byte limit`,
+    );
+    const config = raw({ ...configured(), workers: { cc: { type: 'claude-code', description: 'coding', prompt: over } } });
+    expect(workerEntryProblem(config, 'cc')).toBe(`workers.cc.prompt is ${PROMPT_MAX_BYTES + 1} bytes, over the ${PROMPT_MAX_BYTES}-byte limit`);
   });
 
   it('a disabled row is not checked, like its other fields', () => {
     const config = raw({
-      ...valid,
+      ...configured(),
       workers: { cc: { type: 'claude-code', description: 'coding', enable: false, prompt: 3 } },
     });
     expect(validateConfig(config)).toBeNull();
   });
 
-  it('normalizeConfig carries both keys through untouched', () => {
-    const prompts = { controller: { append: 'a' }, thirdParty: { override: 'b' } };
-    const worker = { type: 'claude-code', description: 'coding', prompt: 'p' };
-    const result = normalizeConfig(raw({ ...valid, prompts, workers: { cc: worker } }));
-    expect(result.config.prompts).toEqual(prompts);
-    expect(result.config.workers?.cc.prompt).toBe('p');
-    expect(result.notes).toEqual([]);
+  it('normalizeConfig carries the three fields through untouched', () => {
+    const result = normalizeConfig(configured());
+    expect(result.config.controller.prompt).toBe('汇报先给结论。');
+    expect(result.config.worker.prompt).toBe('改完跑一遍测试。');
+    expect(result.config.workers?.cc.prompt).toBe('提交前先跑 lint。');
   });
 });

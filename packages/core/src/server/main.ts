@@ -13,8 +13,6 @@ import type { Readable, Writable } from 'node:stream';
 import { runWayangServer } from './wayang-server';
 import {
   validateCanonicalConfig,
-  validatePromptInjections,
-  type PromptInjections,
   type StoragePaths,
   type WayangConfig,
   type WorkspacePolicy,
@@ -89,15 +87,6 @@ export interface ServerMainOptions {
    * value fails boot here at the entry.
    */
   controllerReadLimit?: ControllerReadLimit;
-  /**
-   * Host prompt injection (issue #120): what only THIS host needs said to an
-   * agent, one `{ override, prepend, append }` per role (controller / puppet /
-   * thirdParty). Host-injected, never user-config — e.g. the CLI's "output
-   * plain text" rule. Applied outside the user's tuning
-   * (`WayangConfig.prompts`), so it survives a user `override`. Omitted → no
-   * host layer. A malformed value fails boot here at the entry.
-   */
-  prompts?: PromptInjections;
   /** `'new'` or `'resume:<sessionId>'`. */
   session: string;
   injectPreviousTasks: boolean;
@@ -141,16 +130,6 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
   if (options.controllerReadLimit !== undefined) {
     assertValidControllerReadLimit(options.controllerReadLimit);
   }
-  // Host prompt injection (issue #120): the same check validateConfig runs on
-  // the config's `prompts` section, so a malformed option fails here rather
-  // than surfacing as a half-applied prompt.
-  if (options.prompts !== undefined) {
-    const promptsProblem = validatePromptInjections(options.prompts);
-    if (promptsProblem) {
-      throw new ServerBootError('CONFIG_INVALID', `serverMain received an unusable prompts option: ${promptsProblem}`);
-    }
-  }
-
   await runWayangServer({
     config: options.config,
     dataDir: options.dataDir,
@@ -158,7 +137,6 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
     storagePaths: options.storagePaths,
     workspacePolicy: options.workspacePolicy,
     controllerReadLimit: options.controllerReadLimit,
-    prompts: options.prompts,
     session,
     injectPreviousTasks: options.injectPreviousTasks,
     logLevel: options.logLevel,
