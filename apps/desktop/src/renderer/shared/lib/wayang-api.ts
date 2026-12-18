@@ -16,6 +16,7 @@ import type {
   ConnectionStatus,
   InitialStateSnapshot,
   ImportCliConfigResult,
+  ListSkillsResult,
   OnboardState,
   ReadConfigResult,
   RendererLogEntry,
@@ -65,6 +66,8 @@ export const wayang = {
   restartServer: (): Promise<{ sessionId: string }> => bridge().restartServer(),
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
   getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
+  listSkills: (): Promise<ListSkillsResult> => bridge().listSkills(),
+  performCompaction: (): Promise<void> => bridge().performCompaction(),
 };
 
 /** Bridge surface subset the store boot needs (DI seam for tests). */

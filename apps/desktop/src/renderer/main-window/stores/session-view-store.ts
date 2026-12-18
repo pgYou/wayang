@@ -18,15 +18,20 @@ import { action, makeObservable, observable } from 'mobx';
  * `stores/` 里定义，组件里不出现 `makeObservable`、`runInAction`。
  */
 export class SessionViewStore {
-  /** composer 草稿：输入框里的原始文本（提交时才 trim）。 */
-  composerDraft = '';
+  /**
+   * composer 草稿分两份存（issue 128）：发送文本（提交时才 trim），和编辑器状态的 JSON——
+   * 引用块靠后者在重挂载时原样恢复；没有内容时为 `null`。两个都是字符串，整份替换。
+   */
+  composerText = '';
+  composerState: string | null = null;
 
   /** 上一次进入的会话身份；`undefined` = 还没进入过任何会话。只用于判重，不参与渲染。 */
   private sessionId: string | undefined;
 
   constructor() {
     makeObservable(this, {
-      composerDraft: observable,
+      composerText: observable,
+      composerState: observable,
       setComposerDraft: action,
       clearComposerDraft: action,
       enterSession: action,
@@ -34,12 +39,14 @@ export class SessionViewStore {
     });
   }
 
-  setComposerDraft(text: string): void {
-    this.composerDraft = text;
+  setComposerDraft(next: { text: string; state: string | null }): void {
+    this.composerText = next.text;
+    this.composerState = next.state;
   }
 
   clearComposerDraft(): void {
-    this.composerDraft = '';
+    this.composerText = '';
+    this.composerState = null;
   }
 
   /**
@@ -55,6 +62,7 @@ export class SessionViewStore {
 
   /** 整组视图状态回到初始值。 */
   reset(): void {
-    this.composerDraft = '';
+    this.composerText = '';
+    this.composerState = null;
   }
 }

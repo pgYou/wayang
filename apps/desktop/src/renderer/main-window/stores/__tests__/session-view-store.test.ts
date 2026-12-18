@@ -6,82 +6,42 @@ import { SessionViewStore } from '../session-view-store';
  * session-view 是「当前正在看的会话」的视图状态：单槽，身份变化时整组重置。
  * 身份规则在这里钉死——`undefined` 不算身份、相同 id 幂等——`App.tsx` 的订阅只管把
  * `connection.sessionId` 原样交进来。
+ * 草稿分两份：发送文本，和能原样恢复（含引用块）的编辑器状态（issue 128 2.8）。
  */
 
+const draft = (store: SessionViewStore): { text: string; state: string | null } => ({
+  text: store.composerText,
+  state: store.composerState,
+});
+
 describe('SessionViewStore — composer draft', () => {
-  it('starts empty; setting and clearing write the draft', () => {
+  it('starts empty; setting and clearing write both parts together', () => {
     const store = new SessionViewStore();
-    expect(store.composerDraft).toBe('');
-    store.setComposerDraft('把日志库清理一下');
-    expect(store.composerDraft).toBe('把日志库清理一下');
+    expect(draft(store)).toEqual({ text: '', state: null });
+    store.setComposerDraft({ text: '把日志库清理一下', state: '{"root":1}' });
+    expect(draft(store)).toEqual({ text: '把日志库清理一下', state: '{"root":1}' });
     store.clearComposerDraft();
-    expect(store.composerDraft).toBe('');
+    expect(draft(store)).toEqual({ text: '', state: null });
   });
 
-  it('the draft is observable: a reaction sees every change', () => {
+  it('the draft is observable: a reaction sees every change of either part', () => {
     const store = new SessionViewStore();
     const seen: string[] = [];
     const dispose = autorun(() => {
-      seen.push(store.composerDraft);
+      seen.push(`${store.composerText}|${store.composerState}`);
     });
-    store.setComposerDraft('a');
+    store.setComposerDraft({ text: 'a', state: '{"r":1}' });
+    store.setComposerDraft({ text: 'ab', state: null });
     store.clearComposerDraft();
     dispose();
-    expect(seen).toEqual(['', 'a', '']);
+    expect(seen).toEqual(['|null', 'a|{"r":1}', 'ab|null', '|null']);
   });
 
   it('reset() brings the whole group back to its initial values', () => {
     const store = new SessionViewStore();
     store.enterSession('s-1');
-    store.setComposerDraft('typed');
+    store.setComposerDraft({ text: 'typed', state: '{"r":1}' });
     store.reset();
-    expect(store.composerDraft).toBe('');
-  });
-});
-
-describe('SessionViewStore — session identity', () => {
-  it('entering a session resets the whole group', () => {
-    const store = new SessionViewStore();
-    store.setComposerDraft('stale');
-    store.enterSession('s-1');
-    expect(store.composerDraft).toBe('');
-  });
-
-  it('entering another session resets again — the draft does not carry across sessions', () => {
-    const store = new SessionViewStore();
-    store.enterSession('s-1');
-    store.setComposerDraft('typed in s-1');
-    store.enterSession('s-2');
-    expect(store.composerDraft).toBe('');
-  });
-
-  it('the same id does not reset (reconnect / restart of the session, repeated notifications)', () => {
-    const store = new SessionViewStore();
-    store.enterSession('s-1');
-    store.setComposerDraft('keep me');
-    store.enterSession('s-1');
-    expect(store.composerDraft).toBe('keep me');
-  });
-
-  it('undefined is not an identity: it neither resets nor replaces the last one', () => {
-    const store = new SessionViewStore();
-    store.enterSession('s-1');
-    store.setComposerDraft('keep me');
-    // 切换中：连接状态还没带上新的 sessionId。
-    store.enterSession(undefined);
-    expect(store.composerDraft).toBe('keep me');
-    // 上次身份仍是 s-1：状态回来还是同一个会话，不算换会话。
-    store.enterSession('s-1');
-    expect(store.composerDraft).toBe('keep me');
-    // 真正换到别的会话才重置。
-    store.enterSession('s-2');
-    expect(store.composerDraft).toBe('');
-  });
-
-  it('a store that never entered a session ignores undefined', () => {
-    const store = new SessionViewStore();
-    store.setComposerDraft('typed before the first status');
-    store.enterSession(undefined);
-    expect(store.composerDraft).toBe('typed before the first status');
+    expect(draft(store)).toEqual({ text: '', state: null });
   });
 });

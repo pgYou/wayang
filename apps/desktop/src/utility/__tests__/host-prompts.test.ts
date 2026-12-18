@@ -3,16 +3,23 @@ import { withHostPrompts, type WayangConfig } from '@wayang-ai/protocol';
 import { HOST_PROMPT_TEXT } from '../host-prompts';
 
 /**
- * The desktop's own prompt line (issue #120): how the controller's output may
- * be formatted. The desktop renders the controller's text as Markdown, so it
- * allows basic formatting, used with restraint. Pinned word for word: this
- * wording is the product decision. Workers get nothing from the desktop.
+ * The desktop's own prompt line (issues #120 and #128): how the controller's
+ * output may be formatted, and what an `@skill name` reference means. Pinned
+ * word for word: this wording is the product decision. Workers get nothing
+ * from the desktop.
  */
-describe('HOST_PROMPT_TEXT (issue #120)', () => {
+describe('HOST_PROMPT_TEXT (issues #120 and #128)', () => {
   it('controller: basic Markdown allowed, sparingly, no headings — the output is rendered as Markdown', () => {
-    expect(HOST_PROMPT_TEXT.controller).toBe(
+    expect(HOST_PROMPT_TEXT.controller).toContain(
       'Your output is rendered as Markdown. You may use basic Markdown formatting (bold, inline code, code blocks, short lists) ' +
         'where it makes the text easier to read, but use it sparingly and keep replies brief. Do not use headings (`#`).',
+    );
+  });
+
+  it('controller: an "@skill name" reference is explained — the composer writes it, use_skill loads it', () => {
+    expect(HOST_PROMPT_TEXT.controller).toContain(
+      'An `@skill name` reference in a user message names a skill: call use_skill with that name before acting on the message, ' +
+        'and name the skill the same way in any task you delegate so the worker loads it too.',
     );
   });
 

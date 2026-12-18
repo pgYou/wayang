@@ -13,6 +13,7 @@ import { Button } from '@/renderer/shared/components/ui/button';
 import { WorkerIndicator } from './workers/worker-indicator';
 import { WorkerPanel } from './workers/worker-panel';
 import { WorkerSidePage } from './workers/worker-side-page';
+import { SkillCatalogProvider } from './prompt-editor/use-skill-catalog';
 import { useWorkerPanel } from './workers/use-worker-panel';
 import './chat-page.scss';
 
@@ -46,6 +47,8 @@ export function ChatPage() {
   }, [reset, connection.sessionId]);
 
   return (
+    // skill 列表：composer 的 `/` 候选面板和用户气泡里的引用块共用（issue 128 2.6）。
+    <SkillCatalogProvider sessionKey={connection.sessionId}>
     <div className="flex h-full bg-background">
       {/* 左块：header + 对话区。worker 侧边页在它右边通到窗口顶，所以 header 只包住这一块。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
@@ -95,7 +98,8 @@ export function ChatPage() {
                         onClick={scrollToBottom}
                         aria-label="滚动到底部"
                         title="回到底部"
-                        className="pointer-events-auto rounded-full shadow-sm"
+                        // 下外边距自己带：浮层容器没有 gap，空的面板容器才不会把它顶起来。
+                        className="pointer-events-auto mb-2 rounded-full shadow-sm"
                       >
                         <ArrowDownIcon />
                       </Button>
@@ -112,5 +116,6 @@ export function ChatPage() {
       {/* 右块：worker 会话侧边页，一个 worker 一个 tab。 */}
       <WorkerSidePage panel={panel} workers={activeWorkers} tasks={allTasks} />
     </div>
+    </SkillCatalogProvider>
   );
 }

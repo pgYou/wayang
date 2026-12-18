@@ -36,8 +36,10 @@ export function useUiStore(): UiStore {
 }
 
 /**
- * composer 草稿。取值的 accessor：必须在 `observer` 组件内调用，草稿变化才会触发重渲染。
+ * composer 草稿（发送文本 + 编辑器状态）。取值的 accessor：必须在 `observer` 组件内调用，
+ * 草稿变化才会触发重渲染。
  */
-export function useComposerDraft(): string {
-  return useUiStore().sessionView.composerDraft;
+export function useComposerDraft(): { text: string; state: string | null } {
+  const { composerState, composerText } = useUiStore().sessionView;
+  return { text: composerText, state: composerState };
 }

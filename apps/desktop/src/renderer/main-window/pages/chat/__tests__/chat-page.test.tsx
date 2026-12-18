@@ -8,6 +8,7 @@ import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { ChatPage } from '../chat-page';
 import { StoreProvider, createUiStore } from '@/renderer/main-window/stores/ui-store';
+import { editorOf, sendText, type as typeInto } from '../prompt-editor/__tests__/editor-harness';
 
 /**
  * worker 面板在 chat 页上的接线。整页左右两块：左块 = header + 对话区（对话列表 → 卡片面板，
@@ -254,17 +255,9 @@ describe('ChatPage — worker panel', () => {
   });
 
   it('the draft outlives the composer: text typed before a pending inquiry is still there once it is gone', () => {
-    const composerTextarea = (): HTMLTextAreaElement =>
-      container.querySelector('.wayang-composer-float .wayang-sender-textarea') as HTMLTextAreaElement;
-    const type = (text: string): void => {
-      const el = composerTextarea();
-      // React 的 onChange 监听 input 事件；值要先经原生 setter 写进去（绕开 React 的值跟踪），
-      // React 才认得出「值变了」。
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    };
-    act(() => type('等它问完我接着写'));
-    expect(composerTextarea().value).toBe('等它问完我接着写');
+    const composerText = (): string => sendText(editorOf(container));
+    act(() => typeInto(editorOf(container), '等它问完我接着写'));
+    expect(composerText()).toBe('等它问完我接着写');
 
     // ask_user_question 到来：回答面板顶替输入栏，Composer 被卸载。
     act(() => {
@@ -282,7 +275,7 @@ describe('ChatPage — worker panel', () => {
       wayangStore.applyState({ target: 'controllerAgent', path: 'runtimeState.pendingInquiry', data: null });
     });
     expect(queryByTestId('ask-panel', container)).toBeNull();
-    expect(composerTextarea().value).toBe('等它问完我接着写');
+    expect(composerText()).toBe('等它问完我接着写');
 
     // 收尾：草稿不留给后面的测试。
     act(() => uiStore.sessionView.clearComposerDraft());

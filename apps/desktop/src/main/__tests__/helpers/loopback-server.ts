@@ -36,6 +36,8 @@ export class LoopbackServer {
   /** Config hot-update RPCs (§2.4 eight fine-grained methods) as received. */
   readonly updateRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   shutdownRequests = 0;
+  /** Manual compaction requests (issue 128), as received. */
+  compactionRequests = 0;
   private readonly serverListeners = new Set<(event: { data: unknown }) => void>();
   private readonly childListeners = new Set<(message: unknown) => void>();
   private readonly exitListeners: Array<(code: number | null) => void> = [];
@@ -89,6 +91,10 @@ export class LoopbackServer {
     this.rpc.register(METHOD.WORKER_CONVERSATION, (params) => {
       this.workerConversationRequests.push({ workerId: String(params.workerId), offset: Number(params.offset), taskId: params.taskId as string | undefined });
       return { entries: [], total: Number(params.offset), head: null, found: true };
+    });
+    this.rpc.register(METHOD.PERFORM_COMPACTION, () => {
+      this.compactionRequests += 1;
+      return {};
     });
     this.rpc.register(METHOD.SHUTDOWN, () => {
       this.shutdownRequests += 1;

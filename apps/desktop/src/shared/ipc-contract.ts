@@ -134,6 +134,13 @@ export const IPC = {
    * it answers before the server is up.
    */
   getAppInfo: 'wayang:getAppInfo',
+  /**
+   * skill 列表（issue 128 2.6）：composer 的 `/` 候选面板与用户气泡用。主进程用 core 的
+   * SkillRegistry 现算，不经过 server——懒新会话在首条消息之前还没有对应的 server。
+   */
+  listSkills: 'wayang:listSkills',
+  /** 压缩上下文（issue 128 2.7）：上下文圆环悬浮面板里的按钮，转给 core 的 perform_compaction。 */
+  performCompaction: 'wayang:performCompaction',
 } as const;
 
 export const IPC_SUBSCRIBE = {
@@ -248,6 +255,17 @@ export interface AppInfo {
   workspace: { controllerWorkspace: string; defaultWorkerWorkspace: string; home: string };
 }
 
+/** 一个 skill 在列表里的样子：目录名 + SKILL.md 里的 description。 */
+export interface SkillSummaryDto {
+  name: string;
+  description: string;
+}
+
+/** `wayang:listSkills` payload：agent 能加载的 skill，按名字排序。 */
+export interface ListSkillsResult {
+  skills: SkillSummaryDto[];
+}
+
 /**
  * `wayang:windowControl` action — the custom header's traffic-light dots.
  * `toggleZoom` is the green button: macOS system fullscreen, maximize on the
@@ -295,6 +313,8 @@ export interface IpcInvokeContract {
   [IPC.restartServer]: { args: []; result: { sessionId: string } };
   [IPC.windowControl]: { args: [action: WindowControlAction]; result: void };
   [IPC.getAppInfo]: { args: []; result: AppInfo };
+  [IPC.listSkills]: { args: []; result: ListSkillsResult };
+  [IPC.performCompaction]: { args: []; result: void };
 }
 
 /** Snapshot payload of `wayang:getInitialState` (§2.7). */
@@ -407,6 +427,8 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
     return null;
   },
   [IPC.getAppInfo]: (args) => (args.length === 0 ? null : 'getAppInfo takes no arguments'),
+  [IPC.listSkills]: (args) => (args.length === 0 ? null : 'listSkills takes no arguments'),
+  [IPC.performCompaction]: (args) => (args.length === 0 ? null : 'performCompaction takes no arguments'),
 };
 
 /* ------------------------------------------------------------------ *
@@ -423,6 +445,8 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 15_000;
  */
 export const INVOKE_TIMEOUT_OVERRIDES_MS: Partial<Record<InvokeChannel, number>> = {
   [IPC.newSession]: 60_000,
+  // 压缩要跑一次摘要模型调用，比默认的 15 秒长。
+  [IPC.performCompaction]: 120_000,
   [IPC.switchSession]: 60_000,
   // A save may boot the server (30s ready timeout) before resolving.
   [IPC.saveConfig]: 60_000,

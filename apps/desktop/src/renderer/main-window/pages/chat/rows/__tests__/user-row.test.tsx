@@ -5,6 +5,7 @@ import { act } from 'react';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { UserRow } from '../user-row';
+import { SkillCatalogProvider } from '../../prompt-editor/use-skill-catalog';
 
 /**
  * 用户消息行的两种形态：controller 会话里的用户气泡（右对齐、灰蓝底、>300px 折叠成 4 行），和
@@ -147,5 +148,73 @@ describe('UserRow', () => {
     // The user bubble never rewrites its text.
     render('迁移订单库\n\n全量导出后导入新实例。');
     expect(text()).toBe('迁移订单库\n\n全量导出后导入新实例。');
+  });
+});
+
+/** 气泡里的 skill 引用（issue 128 2.11）：`@skill 名字` 且名字认识才画成块，和 composer 里的外观一致。 */
+describe('UserRow — skill chips', () => {
+  let root: Root;
+  let container: HTMLElement;
+  const skills = [{ name: 'release-check', description: '发布前检查' }];
+  const chipNames = (): (string | null)[] =>
+    [...container.querySelectorAll('.wayang-mention')].map((element) => element.getAttribute('data-mention-skill'));
+
+  const renderWithSkills = (content: string, variant?: 'user' | 'prompt'): void => {
+    act(() => {
+      root.render(
+        <SkillCatalogProvider initialSkills={skills}>
+          <UserRow item={item(content)} variant={variant} />
+        </SkillCatalogProvider>,
+      );
+    });
+  };
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('a known "@skill name" becomes a chip; the text around it stays, in order', () => {
+    renderWithSkills('按 @skill release-check 检查');
+    expect(chipNames()).toEqual(['release-check']);
+    const chip = container.querySelector('.wayang-mention') as HTMLElement;
+    expect(chip.textContent).toBe('release-check');
+    // 气泡里的块用白底变体（气泡底色比输入框深）；和编辑器里的块是同一组类名。
+    expect(chip.classList.contains('wayang-mention--on-bubble')).toBe(true);
+    expect(byTestId('user-row-bubble', container).textContent).toBe('按 release-check 检查');
+  });
+
+  it('an unknown name is left as plain text — no chip', () => {
+    renderWithSkills('按 @skill no-such-skill 检查');
+    expect(chipNames()).toEqual([]);
+    expect(byTestId('user-row-bubble', container).textContent).toBe('按 @skill no-such-skill 检查');
+  });
+
+  it('without a skill list nothing is drawn as a chip', () => {
+    renderWithSkills('@skill release-check');
+    expect(chipNames()).toEqual(['release-check']);
+  });
+
+  it('the worker task brief (prompt variant) draws the chip the same way', () => {
+    renderWithSkills('跑 @skill release-check，然后汇报', 'prompt');
+    expect(chipNames()).toEqual(['release-check']);
+  });
+
+  it('copy still copies the raw message, "@skill name" included', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderWithSkills('按 @skill release-check 检查');
+    const copy = container.querySelector('[aria-label="复制消息"]') as HTMLElement;
+    act(() => {
+      copy.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(writeText).toHaveBeenCalledWith('按 @skill release-check 检查');
   });
 });
