@@ -10,8 +10,8 @@
 
 #### 问题修复
 
-- **会话查看改走独立全量通路**：会话查看改走独立全量通路、分页拉取渲染，修复 compaction 截断页面历史的问题 (#124)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-124-session-view-paginated-disk-path.md
+- **对话改成活满会话的持久化对象**：持久化按形状分成追加列表和快照对象两种接口，由 ctx.persistence 管实例；对话是一份活满会话的追加列表，页面和 LLM 都从它读、按游标取，待转正的一条原地转正，state 只留运行时状态。修复 compaction 截断页面历史、worker 页轮询延迟的问题 (#124)
+  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-124-conversation-store.md
 - **并行 worker 时 core 卡顿**：并行 worker 时 core 卡顿、消息完成后不立刻出现在列表——先定位瓶颈，再定方案 (#121)
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-121-parallel-worker-lag-investigation.md
 - **文本与 skip_reply 混合输出**：混合条目正文照常展示并进入回放上下文，不再闪没、不再重复作答；skip_reply 仍是终止工具，纯 skip_reply 条目维持隐藏与剥离不变 (#96)
