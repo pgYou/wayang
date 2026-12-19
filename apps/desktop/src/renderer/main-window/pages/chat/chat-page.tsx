@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { ArrowDownIcon, Settings2Icon } from 'lucide-react';
-import { useConnectionStatus, useBusy, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
+import { useConnectionStatus, useBusy, useCompacting, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
 import { router } from '@/renderer/shared/lib/router';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { submitInput } from '@/renderer/shared/lib/session-lazy';
@@ -32,6 +32,7 @@ import './chat-page.scss';
  */
 export function ChatPage() {
   const busy = useBusy();
+  const compacting = useCompacting();
   const pendingInquiry = usePendingInquiry();
   const contextUsage = useContextUsage();
   const activeWorkers = useActiveWorkers();
@@ -82,6 +83,7 @@ export function ChatPage() {
               ) : (
                 <Composer
                   busy={busy}
+                  compacting={compacting}
                   connection={connection}
                   activeWorkers={activeWorkers}
                   tasks={tasks}

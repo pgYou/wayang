@@ -27,6 +27,8 @@
  *   --resume, -r                 Resume a previous session
  *   --all                        Show all sessions (with --resume)
  *   --verbose                    Enable debug logging (long-only)
+ *   --ready-timeout <ms>         Wait this long for the server to become ready
+ *                                (default 30000; env WAYANG_READY_TIMEOUT_MS)
  *   --help, -h                   Show help
  *   --version, -v                Show version
  *
@@ -146,5 +148,6 @@ if (input[0] === 'server') {
     new: flags.new,
     resume: resumeFlag ? (resumeId ?? '') : undefined,
     showAll: flags.all,
+    readyTimeout: flags.readyTimeout,
   }).catch(fatal);
 }

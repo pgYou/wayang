@@ -52,6 +52,15 @@ export class ControllerAgentBase extends BaseAgent {
    */
   private compactionsSinceRestore = 0;
   /**
+   * The compaction in flight, if any. `performCompaction()` has three callers
+   * that can overlap — the controller loop at the top of an iteration, the
+   * `perform_compaction` RPC (the desktop's context ring) and the CLI's
+   * /compact — and without this each one started its own summarizer over the
+   * same history, and whichever finished first cleared `compacting` while the
+   * others were still running. Concurrent callers now wait for the one run.
+   */
+  private compactionInFlight: Promise<void> | null = null;
+  /**
    * Registry slug of the workspace this controller executes in (the process
    * workspace). Stamped on every controller turn envelope so its entries are
    * attributable to a directory, matching worker entries. Resolved once at
@@ -203,8 +212,20 @@ export class ControllerAgentBase extends BaseAgent {
    * the compaction degrades to half-truncation with a warn. When even a
    * successful compaction leaves the context above the threshold (window too
    * small for the session), a warn carries the estimate and the window.
+   *
+   * Re-entrant: while one compaction is running, every call waits for that
+   * one (see `compactionInFlight`) instead of starting another.
    */
-  async performCompaction(): Promise<void> {
+  performCompaction(): Promise<void> {
+    if (this.compactionInFlight !== null) return this.compactionInFlight;
+    const run = this.runCompaction().finally(() => {
+      this.compactionInFlight = null;
+    });
+    this.compactionInFlight = run;
+    return run;
+  }
+
+  private async runCompaction(): Promise<void> {
     // Ephemeral UI state: the TUI shows "compacting…" and turns ESC into a
     // no-op. Reset in finally so a summarizer failure cannot leave the flag
     // stuck on after the truncation fallback returns.

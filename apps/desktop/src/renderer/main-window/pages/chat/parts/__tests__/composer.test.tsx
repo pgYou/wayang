@@ -248,3 +248,71 @@ describe('Composer — the draft lives in the UI store', () => {
     expect(sendText(editor())).toBe('');
   });
 });
+
+// --- issue #101: the controller compacting is not "busy", but the reader must see it ---
+
+describe('Composer — the status line while the controller compacts its context', () => {
+  let root: Root;
+  let container: HTMLElement;
+  let store: UiStore;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    store = createUiStore();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const render = (props: { busy: boolean; compacting?: boolean }): void => {
+    act(() => {
+      root.render(
+        <StoreProvider store={store}>
+          <div className="wayang-chat-column">
+            <Composer
+              busy={props.busy}
+              compacting={props.compacting}
+              connection={{ phase: 'ready' }}
+              activeWorkers={[]}
+              tasks={{ pending: [], running: [], completed: [] }}
+              contextUsage={null}
+              onSubmit={() => {}}
+              onAbort={() => {}}
+            />
+          </div>
+        </StoreProvider>,
+      );
+    });
+  };
+  /** The status chip: the dot plus its label ("思考中" / "压缩中" / "已连接"). */
+  const statusChip = (): HTMLElement => container.querySelector('.wayang-composer-float .rounded-md.bg-grey-2') as HTMLElement;
+
+  it('idle: the connection label, a steady dot', () => {
+    render({ busy: false });
+    expect(statusChip().textContent).toBe('已连接');
+    expect(statusChip().querySelector('.animate-pulse')).toBeNull();
+    expect(container.textContent).not.toContain('controller 正忙');
+  });
+
+  it('compacting: 压缩中 with the pulsing dot; input stays open and says messages queue', () => {
+    render({ busy: false, compacting: true });
+    expect(statusChip().textContent).toBe('压缩中');
+    expect(statusChip().querySelector('.animate-pulse')).not.toBeNull();
+    // Not "busy": the editor is still there and messages are queued, not blocked.
+    const editor = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    expect(editor).not.toBeNull();
+    expect(editor.getAttribute('contenteditable')).toBe('true');
+    expect(editor.getAttribute('aria-placeholder')).toContain('Enter 发送的消息会先排进待处理区');
+    expect(container.querySelector('.wayang-prompt-editor-placeholder')?.textContent).toContain('controller 正忙');
+  });
+
+  it('busy wins over compacting in the label', () => {
+    render({ busy: true, compacting: true });
+    expect(statusChip().textContent).toBe('思考中');
+  });
+});

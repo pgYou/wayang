@@ -130,6 +130,19 @@ describe('WayangStore boot sequence', () => {
     expect(store.getSlice(SLICE.busy)).toBe(true);
   });
 
+  it('the compacting slice follows the controller: seeded from the snapshot, then live (issue #101)', async () => {
+    // A session that needs a cold-start compaction is already compacting when
+    // it becomes ready — the first snapshot carries it.
+    const bridge = new FakeBridge();
+    bridge.snapshot = readySnapshot({ [SLICE.compacting]: true });
+    const store = new WayangStore(bridge);
+    await store.boot();
+    expect(store.getSlice(SLICE.compacting)).toBe(true);
+    expect(SLICE.compacting).toBe('controllerAgent:dynamicState.compacting');
+    bridge.pushState(update('controllerAgent', 'dynamicState.compacting', false));
+    expect(store.getSlice(SLICE.compacting)).toBe(false);
+  });
+
   it('a failed pull is retried until it succeeds', async () => {
     const bridge = new FakeBridge();
     bridge.snapshot = readySnapshot({ [SLICE.busy]: true });

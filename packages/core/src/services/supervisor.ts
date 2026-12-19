@@ -292,16 +292,17 @@ export class Supervisor {
       startedAt: this.ctx.startedAt,
     });
 
-    // Cold-start compaction: when resuming (notably the sessionless default),
-    // the inherited conversation tail may already exceed the context window.
-    // Compact once before the loop starts so the first signal isn't processed
-    // against an overflowing context. No-op when already within budget.
-    if (this.controllerAgent.needsCompaction()) {
-      this.ctx.logger.info('Cold-start: inherited context exceeds budget, compacting');
-      await this.controllerAgent.performCompaction();
-    }
-
-    // Start controller loop (fire-and-forget, runs until abort)
+    // Start controller loop (fire-and-forget, runs until abort).
+    //
+    // A cold-start compaction — the inherited conversation already over the
+    // context budget — runs in the loop's first iteration, not here. The loop
+    // checks before it dequeues any signal, so no signal is ever processed
+    // against an overflowing context; and that check sets `compacting` and
+    // sends the summarizer request before its first await, then yields.
+    // Awaiting it here held NOTIFY.READY (and with it the whole RPC channel)
+    // for the length of an LLM call: the clients' 30s ready timeout killed the
+    // server mid-summary, every time, over the same unchanged history — the
+    // session could never be resumed (issue #101).
     this.controllerLoop.start().catch((err) => {
       this.ctx.logger.error({ error: err.message }, 'Controller loop crashed');
     });

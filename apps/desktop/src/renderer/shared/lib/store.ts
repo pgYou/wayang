@@ -253,6 +253,14 @@ export function useBusy(): boolean {
   return useSliceValue<boolean>(SLICE.busy) ?? false;
 }
 
+/**
+ * True while the controller compacts its context — whichever side started it:
+ * the loop on its own, or the context ring's button (issue #101).
+ */
+export function useCompacting(): boolean {
+  return useSliceValue<boolean>(SLICE.compacting) ?? false;
+}
+
 export function usePendingInquiry(): PendingInquiry | null {
   const value: unknown = useSliceValue<unknown>(SLICE.pendingInquiry);
   return isPendingInquiry(value) ? value : null;
@@ -297,6 +305,9 @@ export const selectConversation = (s: SliceStore): ConversationStream =>
 
 export const selectBusy = (s: SliceStore): boolean =>
   (s[SLICE.busy] as boolean | undefined) ?? false;
+
+export const selectCompacting = (s: SliceStore): boolean =>
+  (s[SLICE.compacting] as boolean | undefined) ?? false;
 
 /**
  * The pending ask_user_question call. Runtime state is persisted, so a session

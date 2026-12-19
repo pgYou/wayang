@@ -42,8 +42,32 @@ export interface RemoteConnection {
   stop: () => Promise<void>;
 }
 
-const DEFAULT_READY_TIMEOUT_MS = 30_000;
+export const DEFAULT_READY_TIMEOUT_MS = 30_000;
 const SHUTDOWN_GRACE_MS = 5_000;
+
+/**
+ * The ready timeout to use: `--ready-timeout <ms>` wins, then the
+ * `WAYANG_READY_TIMEOUT_MS` environment variable, then the default.
+ *
+ * Startup does not wait on an LLM call (a session that needs a cold-start
+ * compaction gets it after the ready notice — issue #101), so the default
+ * covers an ordinary startup. The override is for the rest: a huge session on
+ * a slow disk, a loaded machine.
+ *
+ * A value that is not a positive number of milliseconds is a usage error.
+ * Falling back silently would hide a typo the user meant to rely on.
+ */
+export function resolveReadyTimeoutMs(flag?: string, env?: string): number {
+  const raw = flag ?? env;
+  if (raw === undefined || raw === '') return DEFAULT_READY_TIMEOUT_MS;
+  const ms = Number(raw);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    throw new Error(
+      `Ready timeout must be a positive number of milliseconds, got "${raw}" (--ready-timeout / WAYANG_READY_TIMEOUT_MS).`,
+    );
+  }
+  return Math.round(ms);
+}
 
 export async function connectRemoteServer(options: ConnectOptions): Promise<RemoteConnection> {
   // Spawn the slim server host that ships next to this bundle. Resolved from

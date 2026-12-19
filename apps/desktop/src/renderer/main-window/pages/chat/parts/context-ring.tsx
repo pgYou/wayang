@@ -73,21 +73,28 @@ const RING_LINE_WIDTH = 2;
  *   不放解释性文案；
  * - usage 为 null（未就绪）时不可点、仅占位。
  * - 悬浮面板底部是「压缩上下文」（issue 128 2.7）：CLI 的 /compact 在桌面上由它承载。
- *   controller 忙碌时禁用——压缩会改写历史，不在一轮进行到一半时做；进行中按钮显示
- *   「压缩中…」，完成或失败各弹一次提示。
+ *   controller 忙碌时禁用——压缩会改写历史，不在一轮进行到一半时做。server 在压缩时
+ *   （不论是循环自己触发的，还是这个按钮触发的）按钮同样禁用并显示「压缩中…」（issue
+ *   101）。压缩完不弹提示：列表里多出的那一行「上下文已压缩」就是提示，两种触发一样；
+ *   调用本身失败才弹一次。
  */
 export function ContextRing({
   usage,
   busy = false,
+  compacting = false,
   className,
 }: {
   usage: ContextUsage | null;
   /** controller 正在处理一轮：这时不能压缩。 */
   busy?: boolean;
+  /** server 正在压缩上下文——循环自己触发的，或这个按钮触发的。 */
+  compacting?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [compacting, setCompacting] = useState(false);
+  // 这个按钮发出的那次调用还没返回：补上 server 的 compacting 到达之前的空档，
+  // 也挡住连点。
+  const [requesting, setRequesting] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = (): void => setOpen(false);
 
@@ -159,16 +166,17 @@ export function ContextRing({
       : '上下文窗口就绪';
 
   const compact = async (): Promise<void> => {
-    setCompacting(true);
+    setRequesting(true);
     try {
+      // 不弹成功提示：列表里多出的那一行「上下文已压缩」就是提示，和自动触发的一样。
       await wayang.performCompaction();
-      toast.success('上下文已压缩');
     } catch (error) {
       toast.error('压缩上下文失败', { description: error instanceof Error ? error.message : undefined });
     } finally {
-      setCompacting(false);
+      setRequesting(false);
     }
   };
+  const compactingNow = compacting || requesting;
 
   const breakdownRows: Array<[string, number]> = usage?.breakdown
     ? [
@@ -240,10 +248,10 @@ export function ContextRing({
               size="xs"
               className="w-full"
               data-testid="context-compact"
-              disabled={busy || compacting}
+              disabled={busy || compactingNow}
               onClick={() => void compact()}
             >
-              {compacting ? '压缩中…' : '压缩上下文'}
+              {compactingNow ? '压缩中…' : '压缩上下文'}
             </Button>
           </div>,
           document.body,
