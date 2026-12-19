@@ -46,8 +46,13 @@ describe('e2e: multi-stage worker reuse', () => {
 
     await setup.submit('continue with stage 2');
 
-    // Stage 2 completes on the SAME worker instance.
+    // Stage 2 completes on the SAME worker instance. The task landing in
+    // `tasks.history` and its `completed` signal are two state events the
+    // server sends one after the other: wait for the signal too, or the
+    // assertions below can read the moment in between.
     await setup.waitFor('stage 2 completed', (s) => s.history.length === 2);
+    await setup.waitFor('two completed signals', (s) =>
+      s.signals.filter((sig) => sig.type === 'completed').length >= 2);
     expect(setup.state.history.every((t) => t.status === 'completed')).toBe(true);
     expect(setup.state.history[1].result).toBe('stage 2 done');
     const completedWorkerIds = setup.state.signals
