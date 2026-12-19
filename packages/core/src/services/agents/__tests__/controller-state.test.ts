@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { createMockCtx } from '@/__tests__/helpers';
 import { ControllerAgentState } from '@/services/agents/controller-state';
 import { ContextManager } from '@/services/agents/context-manager';
+import { lastCompactSummary } from '@/services/agents/utils/compaction-summary';
 import type { SystemContext } from '@/infra/system-context';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
@@ -86,7 +87,6 @@ describe('ControllerAgentState', () => {
     expect(runtime.notebook).toBe('');
     expect(runtime.pendingInquiry).toBeNull();
     expect(state.readConversation()).toEqual([]);
-    expect(state.get('compactSummary')).toBeNull();
   });
 
   it('should set runtime state', () => {
@@ -136,7 +136,7 @@ describe('ControllerAgentState', () => {
     expect((state2.readConversation()[0] as any).message.content).toBe('hello');
   });
 
-  it('should window around a real compact marker and expose its summary', async () => {
+  it('should window around a real compact marker and keep it, summary included, in the zone', async () => {
     // Old entries + marker with compactMeta + new entries, all within budget
     writeConversationJsonl(tempDir, [
       makeUser('old-1', 'old message one'),
@@ -152,8 +152,10 @@ describe('ControllerAgentState', () => {
     // Within budget → start = 1 → the whole history (marker included) is the zone
     expect(zoneUuids(state2)).toEqual(['old-1', 'old-2', 'm-1', 'new-1', 'new-2']);
     expect(state2.contextStart).toBe(1);
-    // The marker's content is exposed as the in-memory summary
-    expect(state2.get('compactSummary')).toBe('SUMMARY: everything before the marker');
+    // The marker's content is the summary the request is built from; nothing
+    // is copied onto the state.
+    expect(lastCompactSummary(zone(state2))).toEqual({ text: 'SUMMARY: everything before the marker' });
+    expect(state2.get('compactSummary')).toBeUndefined();
   });
 
   it('should not recognize a subtype=compact entry without compactMeta', async () => {
@@ -166,9 +168,9 @@ describe('ControllerAgentState', () => {
     const state2 = new ControllerAgentState(ctx);
     await state2.restore();
 
-    // No windowing — the zone starts at entry 1, no summary exposed
+    // No windowing — the zone starts at entry 1, no summary to build from
     expect(zoneUuids(state2)).toEqual(['u-1', 'legacy-1', 'u-2']);
-    expect(state2.get('compactSummary')).toBeNull();
+    expect(lastCompactSummary(zone(state2))).toBeNull();
   });
 
   it('should use the last marker when multiple markers exist', async () => {
@@ -183,14 +185,14 @@ describe('ControllerAgentState', () => {
     const state2 = new ControllerAgentState(ctx);
     await state2.restore();
 
-    expect(state2.get('compactSummary')).toBe('second summary');
+    expect(lastCompactSummary(zone(state2))).toEqual({ text: 'second summary' });
   });
 
-  it('should not expose a system-prompt summary for a current-format marker', async () => {
-    // New format: the summary is a user entry right after the marker, so the
-    // marker carries a summaryEntryUuid instead of the summary text. Restore
-    // must leave compactSummary null (nothing to inject into the system
-    // prompt) and keep the summary entry inside the windowed conversation.
+  it('should keep a 0.9.9 marker and its summary entry inside the zone', async () => {
+    // 0.9.9 – 1.0.1: the summary is a user entry right after the marker, so
+    // the marker carries a summaryEntryUuid instead of the summary text.
+    // Restore keeps both inside the windowed conversation; the request is
+    // built from the linked entry.
     const marker = {
       ...makeCompactMarker('m-new', '[Context compacted] ...'),
       compactMeta: { summarizedTokenCount: 100, summaryEntryUuid: 'sum-1' },
@@ -205,7 +207,6 @@ describe('ControllerAgentState', () => {
     const state2 = new ControllerAgentState(ctx);
     await state2.restore();
 
-    expect(state2.get('compactSummary')).toBeNull();
     const conversation = zone(state2);
     expect(conversation.map((e) => e.uuid)).toContain('sum-1');
     expect(conversation.find((e) => e.uuid === 'sum-1').message.content)
@@ -230,7 +231,6 @@ describe('ControllerAgentState', () => {
     const uuids = zoneUuids(state2);
     expect(uuids).toEqual(['light-1', 'm-1', 'new-1']);
     expect(state2.readConversation().map((e) => e.uuid)).toEqual(['heavy-1', 'light-1', 'm-1', 'new-1']);
-    expect(state2.get('compactSummary')).toBe('SUMMARY: heavy context dropped');
   });
 
   it('scales the restore budget to the model window: a 32k window restores below the threshold', async () => {

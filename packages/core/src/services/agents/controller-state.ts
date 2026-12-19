@@ -8,8 +8,6 @@ import { ConversationIndexBuilder } from '../conversation/conversation-index';
 
 interface ControllerStateData {
   runtimeState: ControllerRuntimeState;
-  /** 旧格式会话恢复出来的摘要，只在内存里（见 resolveContextStart）。 */
-  compactSummary: string | null;
   /** Transient UI state — not persisted. */
   dynamicState: AgentDynamicState;
 }
@@ -32,7 +30,6 @@ export class ControllerAgentState extends AgentState<ControllerStateData> {
           notebook: '',
           pendingInquiry: null,
         },
-        compactSummary: null,
         dynamicState: {
           busy: false,
           currentTurn: null,
@@ -84,8 +81,8 @@ export class ControllerAgentState extends AgentState<ControllerStateData> {
     // single-question shape). Drop it rather than show a dead prompt.
     this.data.runtimeState.pendingInquiry = null;
 
-    // 旧格式的会话把摘要交还给上层：ControllerAgent.restore 把它交给 ContextManager.restoreCompact。
-    this.data.compactSummary = this.resolveContext(windowTokens).legacySummary;
+    // 恢复出来的那一段从最后一次压缩标记往前算；摘要就在标记上，跟着这一段走。
+    this.resolveContext(windowTokens);
 
     const totalEntries = this.conversation.count();
     this.logger.info(

@@ -29,22 +29,7 @@ import { SystemContext } from '../../infra/system-context';
 import type { SkillRegistry } from '../skills/registry';
 import { resolveWorkspaceRef } from '../../infra/workspace-registry';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
-
-/**
- * Request-only turn seeded after a compaction leaves nothing verbatim: the
- * provider rejects an empty messages array, and the model still needs a turn
- * to answer. It is never written to the conversation. The wording names the
- * summary's location and tells the model to re-inspect state instead of
- * re-running finished work from memory — the verbatim zone may be empty, so
- * "don't repeat" alone would leave the model guessing what is already done.
- *
- * Kept identical to COMPACTION_CONTINUATION in conversation-to-sdk-messages.ts;
- * change both together.
- */
-const COMPACTION_CONTINUATION =
-  '[Conversation compacted] The context has just been compacted: the summary of completed work is the user message that begins with [Conversation Summary]. '
-  + 'If that summary is not enough to continue safely, re-inspect the necessary state first — '
-  + 'do not re-run an operation that already succeeded just because you do not remember its result.';
+import { COMPACTION_CONTINUATION } from './utils/conversation-to-sdk-messages';
 
 /** Facts of one completed LLM step, as recorded by WorkerAgent's onStep (issue #131). */
 interface StepFacts {
@@ -492,22 +477,23 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   /** Messages + system prompt for a step served from the compacted context. */
   private rebuiltStep(): { messages: ModelMessage[]; system: string } {
     const messages = this.contextManager.getMessages();
-    // A compaction between two steps leaves the verbatim zone empty (the
-    // summary lives in the system prompt) — providers reject an empty messages
-    // array, and a truncated window may start mid-turn. Seed a request-only
-    // continuation turn in that case; it is not persisted, so the next rebuild
-    // is driven by the reply alone.
-    const needsSeed = messages.length === 0 || messages[0]?.role !== 'user';
+    // Providers reject an empty messages array, and the GLM MaaS gateway
+    // rejects a request without a single `user` message — the same rule the
+    // controller's ensureUserTurn applies. A summarizing compaction always
+    // leaves the summary as the first message, so this only hits after a
+    // half-truncation (or a restored zone) left nothing but assistant / tool
+    // steps. Seed a request-only continuation turn then; it is not persisted,
+    // so the next rebuild is driven by the reply alone.
+    const needsSeed = messages.length === 0 || !messages.some((message) => message.role === 'user');
     if (needsSeed) {
       return {
         messages: [{ role: 'user', content: this.seedContent() }, ...messages],
         system: this.contextManager.getSystemPrompt(),
       };
     }
-    // The verbatim zone starts with a user turn (e.g. after a truncation that
-    // kept the task prompt). If the CURRENT task description was still cut,
-    // re-inject it ahead of the surviving history so the model always knows
-    // what it is working on.
+    // The zone carries a user turn (the summary, or a surviving task prompt).
+    // If the CURRENT task description was cut, re-inject it ahead of the
+    // surviving history so the model always knows what it is working on.
     if (this.currentTaskDescription !== undefined && !this.messagesContainTask(messages)) {
       return {
         messages: [{ role: 'user', content: `[Current task]\n${this.currentTaskDescription}` }, ...messages],

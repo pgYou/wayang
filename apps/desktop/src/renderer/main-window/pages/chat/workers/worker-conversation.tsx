@@ -4,7 +4,7 @@ import type { ConversationEntry } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
-import { entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
+import { attachCompactionSummaries, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { renderRow } from '../rows/render-row';
 import { WorkspaceRootContext } from '../rows/tool-renderers';
 import { useScrollLock } from '../use-scroll-lock';
@@ -36,7 +36,8 @@ function useDisplayItems(entries: ConversationEntry[]): DisplayItem[] {
     });
     // 整份被换过（压缩）之后，旧条目的缓存就没有意义了。
     for (const uuid of cache.current.keys()) if (!seen.has(uuid)) cache.current.delete(uuid);
-    return next;
+    // 压缩摘要挂到它的标记上（worker 也会压缩）；只有标记那一项会被换成带摘要的新对象。
+    return attachCompactionSummaries(next, entries).filter((item): item is DisplayItem => item !== null);
   }, [entries]);
 }
 

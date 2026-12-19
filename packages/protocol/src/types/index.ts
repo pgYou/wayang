@@ -60,7 +60,7 @@ export type {
   /** @deprecated Alias of TurnUsage. */
   TurnViewUsage,
 } from './conversation';
-export { EEntryType, ESystemSubtype, ESignalSubtype, isSystemEntry, isSignalEntry, isCompactMarker, getEntryContent } from './conversation';
+export { EEntryType, ESystemSubtype, ESignalSubtype, isSystemEntry, isSignalEntry, isCompactMarker, isCompactionSummary, getEntryContent } from './conversation';
 
 export type { TaskDetail } from './task';
 

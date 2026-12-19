@@ -119,6 +119,9 @@ export function useWorkerConversation(workerId: string | null): WorkerConversati
     }
     let disposed = false;
     setLoading(true);
+    // 换了 worker：上一次读取的结果（找没找到、为什么失败）不属于这一个。
+    setFound(undefined);
+    setError(null);
     void wayang
       .subscribeWorkerConversation({ workerId, limit: CONVERSATION_PAGE_LIMIT })
       .then(({ page }) => {
@@ -131,7 +134,7 @@ export function useWorkerConversation(workerId: string | null): WorkerConversati
         setLandedFor(workerId);
       })
       .catch((err: unknown) => {
-        if (disposed) setError(describe(err));
+        if (!disposed) setError(describe(err));
       })
       .finally(() => {
         if (!disposed) setLoading(false);
@@ -145,8 +148,10 @@ export function useWorkerConversation(workerId: string | null): WorkerConversati
   }, [workerId, sessionId]);
 
   // 换 worker（切 tab）时，新 worker 的第一页落地之前，列表还显示上一个 worker 的条目——不让
-  // 列表闪成空白。WorkerConversation 不随切换重挂载，读者停在哪儿就还在哪儿。
-  const landed = landedFor === workerId || live.entries.length > 0;
+  // 列表闪成空白。读取失败也算到头：这时显示的是当前 worker 自己的（可能为空的）列表和失败原因，
+  // 不能一直停在别人的对话上。订阅本身还活着，开头那一页晚些经推送到了，条目照常接上。
+  // WorkerConversation 不随切换重挂载，读者停在哪儿就还在哪儿。
+  const landed = landedFor === workerId || error !== null || live.entries.length > 0;
   /** 最近一个「第一页已落地」的 worker，和它当时显示的内容。 */
   const lastShown = useRef<{ workerId: string | null; stream: ConversationStream }>({ workerId: null, stream: EMPTY_CONVERSATION_STREAM });
   useEffect(() => {

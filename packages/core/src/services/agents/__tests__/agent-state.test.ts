@@ -341,23 +341,26 @@ describe('AgentState (through ControllerAgentState)', () => {
 
   // --- restore ---
 
-  it('restore computes the LLM start and hands back a legacy summary', async () => {
-    // An older session's marker: compactMeta without summaryEntryUuid, the summary in its content.
-    state.appendEntries([user('u1', 'x'.repeat(80_000)), user('u2'), { ...marker('m1'), compactMeta: { summarizedTokenCount: 10 }, content: 'LEGACY SUMMARY' }]);
+  it('restore computes the LLM start and leaves the marker, summary included, in the zone', async () => {
+    // A marker whose content is the summary (before 0.9.9, and the current format).
+    state.appendEntries([user('u1', 'x'.repeat(80_000)), user('u2'), { ...marker('m1'), compactMeta: { summarizedTokenCount: 10 }, content: 'THE SUMMARY' }]);
     const restored = new ControllerAgentState(createMockCtx({ sessionDir: tempDir } as any));
     await restored.restore();
 
     expect(restored.contextStart).toBe(2);
-    expect(restored.get('compactSummary')).toBe('LEGACY SUMMARY');
     expect(restored.conversation.readFrom(restored.contextStart).map((e) => e.uuid)).toEqual(['u2', 'm1']);
+    // Nothing is copied onto the state: the summary travels with the marker.
+    expect((restored.conversation.readFrom(2)[1] as SystemEntry).content).toBe('THE SUMMARY');
+    expect(restored.get('compactSummary')).toBeUndefined();
   });
 
-  it('restore of a current-format marker leaves no system-prompt summary', async () => {
+  it('restore of a 0.9.9 marker keeps its pair inside the zone', async () => {
     state.appendEntries([user('u1'), marker('m1'), user('sum-1', '[Conversation Summary]')]);
     const restored = new ControllerAgentState(createMockCtx({ sessionDir: tempDir } as any));
     await restored.restore();
-    expect(restored.get('compactSummary')).toBeNull();
     expect(restored.contextStart).toBe(1);
+    expect(restored.conversation.readFrom(1).map((e) => e.uuid)).toEqual(['u1', 'm1', 'sum-1']);
+    expect(restored.get('compactSummary')).toBeUndefined();
   });
 
   it('compaction marker and summary land in the list through appendEntries, and the page sees both at once', async () => {

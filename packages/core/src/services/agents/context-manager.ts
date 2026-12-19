@@ -1,4 +1,5 @@
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+import { COMPACT_SUMMARY_PREFIX, lastCompactSummary, type CompactSummaryRef } from './utils/compaction-summary';
 import { conversationToSdkMessages } from './utils/conversation-to-sdk-messages';
 import { estimateTokens, estimateConversationTokens, estimateEntryTokens, extractContentText } from './utils/estimate-tokens';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
@@ -32,16 +33,6 @@ export function retainedMaxTokens(windowTokens: number): number {
 export function retainedMinTokens(windowTokens: number): number {
   return retainedMaxTokens(windowTokens) / 2;
 }
-
-/**
- * Replay text for the compact marker. It sits between the retained history
- * and the summary entry in the message flow, so the model knows the entries
- * above are recent verbatim history and the user message below summarizes
- * everything older.
- */
-export const COMPACT_MARKER_TEXT =
-  '[Context compacted] The entries above are the retained recent history. '
-  + 'A summary of everything before them follows as the next user message.';
 
 /**
  * Start index of the retained verbatim zone: the newest whole entries whose
@@ -108,14 +99,6 @@ export class ContextManager {
   private readonly contextWindowTokens: number;
 
   /**
-   * Legacy restore summary — set only by restoreCompact() for sessions whose
-   * compaction predates the summary-entry format. Null for every compaction
-   * made by the current code (the summary is a conversation entry instead),
-   * which keeps it out of the system prompt.
-   */
-  private compactSummary: string | null = null;
-
-  /**
    * 起点（issue #124）：列表里从第几条到最后一条是给模型的（「起点 → 最后一条正式记录」）。
    * ContextManager 不持有记录，只记这一个位置。
    *
@@ -160,22 +143,12 @@ export class ContextManager {
   // --- Public API ---
 
   /**
-   * System prompt: the static prompt, plus the legacy compaction summary
-   * section when a pre-summary-entry-format session was restored. Current
-   * compactions put the summary in a `user` entry inside getMessages(), so the
-   * system prompt carries no summary for them.
+   * System prompt: the static prompt only. A compaction summary is never part
+   * of it — it rides on the conversation's compact marker and is shaped into
+   * the first message of the request by the converter (compaction-summary.ts).
    */
   getSystemPrompt(): string {
-    return this.staticPrompt + this.summarySection();
-  }
-
-  /**
-   * The text getSystemPrompt() appends for a legacy restored summary (''
-   * otherwise). Only the restore path sets compactSummary; compact() leaves it
-   * null so the summary is never duplicated between prompt and messages.
-   */
-  private summarySection(): string {
-    return this.compactSummary ? `\n\n[Conversation Summary]\n${this.compactSummary}` : '';
+    return this.staticPrompt;
   }
 
   /** 这份对话。 */
@@ -184,10 +157,10 @@ export class ContextManager {
   }
 
   /**
-   * Build messages for the LLM: the conversation from the start position on —
-   * the retained recent entries, followed (after a compaction) by the compact
-   * marker and the summary entry. Everything before the start is covered by
-   * the summary.
+   * Build messages for the LLM from the start position on: the summary of the
+   * last compaction in that range comes first (it rides on the marker), then
+   * every entry in order. Everything before the start is covered by the
+   * summary.
    *
    * 现读现转，不留缓存：读的动作是列表内存里的一次数组切片，拿到的是那一刻的引用数组，
    * 不碰文件、不复制记录。
@@ -269,17 +242,12 @@ export class ContextManager {
   }
 
   /**
-   * Estimate the current context size: system prompt (static part + summary
-   * section) + the messages getMessages() would send. Counted the same way as
-   * getContextBreakdown(), so the two always agree. Read-only — never trims
-   * or mutates history.
+   * Estimate the current context size: system prompt + the messages
+   * getMessages() would send. Counted the same way as getContextBreakdown(),
+   * so the two always agree. Read-only — never trims or mutates history.
    */
   getEstimatedTokens(): number {
-    return (
-      estimateTokens(this.staticPrompt) +
-      estimateTokens(this.summarySection()) +
-      estimateConversationTokens(this.getMessages())
-    );
+    return estimateTokens(this.staticPrompt) + estimateConversationTokens(this.getMessages());
   }
 
   /**
@@ -293,10 +261,10 @@ export class ContextManager {
    * conversion. Groups are mutually exclusive, so `total` equals their sum:
    *
    * - user messages (including replayed worker signals) share the user group
+   * - the compaction summary is counted on its own: it is the first message of
+   *   the request, shaped from the compact marker (compaction-summary.ts)
    * - assistant text/reasoning never absorbs tool payloads
    * - tool call arguments and tool results are counted on their own
-   * - the compaction summary is counted from the section the system prompt
-   *   carries (it is not repeated in the messages)
    *
    * Read-only — never trims, mutates or appends anything.
    */
@@ -309,18 +277,22 @@ export class ContextManager {
       assistant: 0,
       toolCalls: 0,
       toolResults: 0,
-      compactSummary: estimateTokens(this.summarySection()),
+      compactSummary: 0,
       total: 0,
     };
 
-    for (const message of messages) {
+    for (const [index, message] of messages.entries()) {
       switch (message.role) {
         case 'user':
         case 'system':
           // Replayed worker signals are inbound context — same group as user
-          // input.
+          // input. The compaction summary (always the first message) is not.
           for (const text of extractContentText(message.content).texts) {
-            breakdown.user += estimateTokens(text);
+            if (index === 0 && message.role === 'user' && text.startsWith(COMPACT_SUMMARY_PREFIX)) {
+              breakdown.compactSummary += estimateTokens(text);
+            } else {
+              breakdown.user += estimateTokens(text);
+            }
           }
           break;
 
@@ -356,32 +328,27 @@ export class ContextManager {
   }
 
   /**
-   * Restore the compaction state of a legacy session (the format that kept the
-   * summary only in the system prompt): the state layer hands the summary back
-   * and it goes into the system prompt.
+   * The summary of the last compaction inside the window — what the next
+   * summarization folds in as `[Previous Summary]`. Null when the window holds
+   * no marker with a summary (fresh conversation, or a truncation dropped it).
    *
-   * Current-format sessions never call this — their summary already sits inside
-   * the LLM zone as a `user` entry and is replayed as-is.
+   * Only the last marker counts: its summary was produced with the previous
+   * one folded in. Both marker formats are read (compaction-summary.ts).
    */
-  restoreCompact(summary: string): void {
-    this.compactSummary = summary;
-  }
-
-  /** Get the cached compaction summary, or null if no compaction is active. */
-  getCompactSummary(): string | null {
-    return this.compactSummary;
+  lastSummary(): CompactSummaryRef | null {
+    return lastCompactSummary(this.windowEntries());
   }
 
   /**
    * Compact the conversation: summarize ALL entries, keep the newest ones as
-   * the verbatim zone, and append a compact marker followed by the summary as
-   * a `user` entry (issue #95 redesign).
+   * the verbatim zone, and append ONE record — the compact marker, whose
+   * content is the summary.
    *
    * Storage stays append-only — nothing is modified or removed. The summary is
-   * deliberately NOT put in the system prompt: it travels through the message
-   * flow, so providers that reject requests without a `user` message stay
-   * happy and the model reads the summary right after the retained history it
-   * summarizes.
+   * a fact about the conversation (what happened before the retained zone), so
+   * it lives on the marker that records the compaction; how it reaches the
+   * model is decided when the request is built (compaction-summary.ts). It is
+   * deliberately NOT put in the system prompt.
    *
    * Skipped (no marker, no state change) when the retained zone would cover the
    * whole conversation: nothing would be discarded, and the summary would only
@@ -409,8 +376,8 @@ export class ContextManager {
     // repeat what is already sent verbatim, so leave everything untouched.
     if (keepStartIdx === 0) return { skipped: true, keptEntries: window.length };
 
-    // Range of entries covered by the summary. Captured before the
-    // marker/summary appends below.
+    // Range of entries covered by the summary. Captured before the marker
+    // append below.
     const fromEntryId = window[0]?.uuid;
     const toEntryId = window[window.length - 1]?.uuid;
     const summarizedTokenCount = estimateConversationTokens(window);
@@ -420,30 +387,25 @@ export class ContextManager {
 
     const summary = await summarizer(window);
 
-    // A legacy restored summary is folded into the new summary by the
-    // summarizer input (compactContext passes it in), so it must not stay in
-    // the system prompt as well.
-    this.compactSummary = null;
     // The pre-compaction real usage is stale — the next call sends the summary
     // instead. Let the next real usage re-arm it.
     this.lastReportedTokens = null;
 
     const markerTs = nowISO();
-    const sessionId = this.source.sessionId;
-    const summaryEntryUuid = generateId('u');
 
-    // Append the compact marker — a normal system entry persisted to JSONL.
+    // Append the compact marker — a system entry persisted to JSONL, and the
+    // only record a compaction writes. Its content is the summary; the
+    // request turns it into the first message (compaction-summary.ts).
     // The marker is a chain boundary: parentId stays null (the shared
-    // applyAppendEnvelope in the state layer) and the summary entry anchors to
-    // null too.
+    // applyAppendEnvelope in the state layer), and so does the next entry's.
     const marker: ConversationEntry = {
       type: EEntryType.System,
       uuid: generateId('compact'),
       parentUuid: null,
-      sessionId,
+      sessionId: this.source.sessionId,
       timestamp: markerTs,
       subtype: ESystemSubtype.Compact,
-      content: COMPACT_MARKER_TEXT,
+      content: summary,
       // System entries are point-in-time events: startedAt/endedAt share the
       // marker's creation moment.
       startedAt: markerTs,
@@ -454,28 +416,12 @@ export class ContextManager {
         ...(toEntryId !== undefined && { toEntryId }),
         ...(meta?.model !== undefined && { model: meta.model }),
         createdAt: markerTs,
-        summaryEntryUuid,
       },
     };
-    // The summary rides as a user entry so the message flow itself carries a
-    // user turn — the constraint the GLM MaaS gateway enforces (issue #95).
-    // Its text starts with [Conversation Summary] so readers can identify it.
-    const summaryEntry: ConversationEntry = {
-      type: EEntryType.User,
-      uuid: summaryEntryUuid,
-      parentUuid: null,
-      sessionId,
-      timestamp: markerTs,
-      actor: { kind: 'system', id: 'compaction' },
-      startedAt: markerTs,
-      endedAt: markerTs,
-      message: { role: 'user', content: `[Conversation Summary]\n${summary}` },
-    };
-    // 标记和摘要一次写完，只发一条变更。
-    this.source.appendEntries([marker, summaryEntry]);
+    this.source.appendEntries([marker]);
 
     // The retained zone: from its first entry to the end of the list (the
-    // marker and the summary were appended right behind it).
+    // marker was appended right behind it).
     this.start = windowStart + keepStartIdx;
 
     return { skipped: false, keptEntries };

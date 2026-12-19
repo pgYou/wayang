@@ -190,14 +190,9 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
 
   // --- 恢复 ---
 
-  /**
-   * 恢复对话这一半：整读一遍，算一次 LLM 上下文的起点。
-   * 旧格式的会话（摘要只在标记里）把摘要交还给上层。
-   */
-  protected resolveContext(windowTokens?: number): { legacySummary: string | null } {
-    const { start, legacySummary } = resolveContextStart(this.conversation.readAll(), windowTokens);
-    this.contextStart = start;
-    return { legacySummary };
+  /** 恢复对话这一半：整读一遍，算一次 LLM 上下文的起点。压缩过的会话，摘要跟着那一段里的标记走。 */
+  protected resolveContext(windowTokens?: number): void {
+    this.contextStart = resolveContextStart(this.conversation.readAll(), windowTokens).start;
   }
 
   // --- 内部 ---

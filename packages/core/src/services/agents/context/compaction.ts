@@ -1,10 +1,11 @@
 // Context compaction — the agent-type-agnostic layer shared by the controller
 // and puppet workers (issue #90). It owns the whole compaction step: build the
 // summarizer input (folding the previous summary in), call the summarizer with
-// retries, let ContextManager append the compact marker (compactMeta.
-// summarizedTokenCount) and move the verbatim-zone start index, and degrade to
-// a half-history truncation when the summarizer fails. Callers only supply the
-// state, the context manager, the model and a logger.
+// retries, let ContextManager append the compact marker (its content is the
+// summary, compactMeta.summarizedTokenCount the provenance) and move the
+// verbatim-zone start index, and degrade to a half-history truncation when the
+// summarizer fails. Callers only supply the state, the context manager, the
+// model and a logger.
 
 import { generateText, type LanguageModel } from 'ai';
 import type { Logger } from '../../../infra/logger';
@@ -36,7 +37,7 @@ export const MAX_COMPACTIONS_PER_RUN = 5;
 export const SUMMARIZER_TIMEOUT_MS = 60_000;
 
 export interface ContextCompactionDeps {
-  /** Owns the start of the LLM zone and the compaction window; the marker and the summary are appended through it. */
+  /** Owns the start of the LLM zone and the compaction window; the marker (which carries the summary) is appended through it. */
   contextManager: ContextManager;
   /** Model used for the summarizer call. */
   model: LanguageModel;
@@ -77,9 +78,9 @@ export async function compactContext(deps: ContextCompactionDeps): Promise<Compa
   const entryCount = contextManager.windowLength();
   if (entryCount < 4) return { outcome: 'skipped' };
   try {
-    // Capture the previous summary before compact() replaces it — the
-    // summarizer folds it in so repeated compactions stay incremental.
-    const previousSummary = contextManager.getCompactSummary();
+    // Capture the previous summary before compact() appends the new marker —
+    // the summarizer folds it in so repeated compactions stay incremental.
+    const previous = contextManager.lastSummary();
 
     const result = await contextManager.compact(
       async (entries) => {
@@ -87,14 +88,20 @@ export async function compactContext(deps: ContextCompactionDeps): Promise<Compa
         // window: CJK text runs close to one token per character, so a
         // character budget never underestimates the request size.
         const budget = Math.floor(contextManager.getContextWindowTokens() * SUMMARIZER_INPUT_RATIO)
-          - (previousSummary?.length ?? 0);
-        const excluded = new Set(deps.excludeEntryUuids ?? []);
+          - (previous?.text.length ?? 0);
+        // 0.9.9 – 1.0.1 kept the previous summary on a `user` entry of its
+        // own: that entry goes in whole as [Previous Summary] below, so it
+        // must not also be summarized as an ordinary line.
+        const excluded = new Set([
+          ...(deps.excludeEntryUuids ?? []),
+          ...(previous?.entryUuid !== undefined ? [previous.entryUuid] : []),
+        ]);
         const summaryEntries = excluded.size > 0
           ? entries.filter((entry) => !excluded.has((entry as ConversationEntry).uuid))
           : entries;
         const entryTexts = buildSummaryInput(summaryEntries, Math.max(budget, 0));
-        if (previousSummary) {
-          entryTexts.unshift(`[Previous Summary]\n${previousSummary}`);
+        if (previous) {
+          entryTexts.unshift(`[Previous Summary]\n${previous.text}`);
         }
 
         let lastError: unknown;

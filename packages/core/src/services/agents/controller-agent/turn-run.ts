@@ -100,10 +100,11 @@ export class ControllerTurnRun extends ControllerAgentBase {
 
     const gen = this.streamLoop({
       system: this.contextManager.getSystemPrompt(),
-      // A compacted verbatim zone can open with a non-user entry (retained
-      // assistant/system originals) — gateways validate the message sequence
-      // strictly (issue #95), so the request must open with a user turn.
-      // Seeding is request-only and never touches the persisted conversation.
+      // The GLM MaaS gateway rejects a request without a single `user` message
+      // (issue #95). After a summarizing compaction the summary is the first
+      // message; the seed only covers a zone with no user message at all (e.g.
+      // after a half-truncation). Seeding is request-only and never touches
+      // the persisted conversation.
       messages: ensureUserTurn(this.contextManager.getMessages()),
       tools: this.tools,
       maxSteps: 50,

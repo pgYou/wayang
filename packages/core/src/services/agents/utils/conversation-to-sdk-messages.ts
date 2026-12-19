@@ -1,7 +1,8 @@
 import type { ModelMessage } from 'ai';
 import type { ConversationEntry, AssistantEntry } from '@wayang-ai/protocol';
-import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
+import { EEntryType, ESystemSubtype, isCompactionSummary } from '@wayang-ai/protocol';
 import type { SignalEntry } from '@wayang-ai/protocol';
+import { compactSummaryMessage, lastCompactSummary } from './compaction-summary';
 
 /**
  * Replay text for `interrupted` system markers: the next turn must know the
@@ -29,42 +30,42 @@ const GENERATION_INTERRUPTED_REPLAY =
   + 'answer or instructions.';
 
 /**
- * Request-only seed for a request whose first message is not a `user` turn
- * (issue #95).
+ * Request-only seed for a request whose message list carries no `user` message
+ * at all (issue #95).
  *
- * The summary is a normal `user` entry in the message flow, but a compacted
- * replay can still OPEN with a retained assistant/system entry — and some
- * OpenAI-compatible gateways (notably the GLM MaaS endpoint) validate the
- * message sequence strictly and reject a request whose first message is not
- * `user`. This mirrors the worker's own continuation seed (WorkerAgent
- * rebuiltStep / COMPACTION_CONTINUATION); keep the two paths in sync.
+ * The GLM MaaS gateway rejects a request without a single `user` message
+ * (`1214 messages 参数非法`); where it sits does not matter. A summarizing
+ * compaction always leaves the summary as the first message, so the seed is
+ * only needed when a half-truncation (or a restored zone) left nothing but
+ * assistant / tool / signal entries — which is also why the text does not
+ * point at a summary: there is none in the request.
  *
+ * The worker's own seeding (WorkerAgent.rebuiltStep) imports this constant.
  * The seed is request-only — it is never appended to the conversation and
  * therefore never persisted or re-summarized.
  */
 export const COMPACTION_CONTINUATION =
-  '[Conversation compacted] The context has just been compacted: the summary of completed work is the user message that begins with [Conversation Summary]. '
-  + 'If that summary is not enough to continue safely, re-inspect the necessary state first — '
-  + 'do not re-run an operation that already succeeded just because you do not remember its result.';
+  '[Context reduced] Part of the earlier history is no longer in the request: it was summarized or cut. '
+  + 'Do not re-run an operation that already succeeded just because you do not remember its result; '
+  + 're-inspect the necessary state first.';
 
 /**
- * Guarantee the replayed message list OPENS with a `user` turn.
+ * Guarantee the replayed message list carries a `user` message.
  *
- * Pure: returns `messages` unchanged when the first message already has the
- * `user` role; otherwise (empty list, or a leading assistant/tool/system
- * message — e.g. a compacted replay of retained originals) returns a new
- * array with the seed prepended. The seed is request-only — it is never
- * appended to the conversation and therefore never persisted or
- * re-summarized.
+ * Pure: returns `messages` unchanged when any message has the `user` role —
+ * first, last or anywhere between, which is all the gateway checks. Otherwise
+ * (empty list, or only assistant/tool/system messages) returns a new array
+ * with the seed prepended. The seed is request-only — it is never appended to
+ * the conversation and therefore never persisted or re-summarized.
  *
- * Same contract as the worker's rebuiltStep seeding (messages[0] must be
- * user), so the two agent paths cannot drift apart on gateway validation.
+ * Same contract as the worker's rebuiltStep seeding, so the two agent paths
+ * cannot drift apart on gateway validation.
  */
 export function ensureUserTurn(
   messages: ModelMessage[],
   seed: string = COMPACTION_CONTINUATION,
 ): ModelMessage[] {
-  if (messages.length > 0 && messages[0]?.role === 'user') {
+  if (messages.some((message) => message.role === 'user')) {
     return messages;
   }
   return [{ role: 'user' as const, content: seed }, ...messages];
@@ -87,9 +88,18 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
 
   const messages: ModelMessage[] = [];
 
+  // 摘要在最前面（见 compaction-summary.ts）：这一段里最后一次压缩的摘要拼成第一条
+  // user 消息。它是最后一条时模型会去回复它，所以不放回标记原来的位置。
+  const summary = lastCompactSummary(entries);
+  if (summary !== null) {
+    messages.push({ role: 'user' as const, content: compactSummaryMessage(summary.text) });
+  }
+
   for (const entry of entries) {
     switch (entry.type) {
       case EEntryType.User:
+        // 0.9.9 – 1.0.1 把摘要存成一条 user 记录：它已经拼在最前面了。
+        if (summary !== null && isCompactionSummary(entry)) break;
         messages.push({ role: 'user' as const, content: entry.message.content });
         break;
 
@@ -184,20 +194,13 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
       case EEntryType.System:
         // Interrupt markers are one system entry the LLM must see: the turn
         // was cut by the user, and the next turn must not mistake the partial
-        // before it for a finished answer. Compact markers of the current
-        // format are replayed too — the summary is a user entry right after
-        // them, and the marker tells the model that the entries above are the
-        // retained recent history. Legacy markers (no summaryEntryUuid) carry
-        // the whole summary in `content` and are injected via the system
-        // prompt on restore, so replaying them here would duplicate it.
+        // before it for a finished answer.
         if (entry.subtype === ESystemSubtype.Interrupted) {
           messages.push({ role: 'system' as const, content: USER_INTERRUPT_REPLAY });
-        } else if (
-          entry.subtype === ESystemSubtype.Compact
-          && entry.compactMeta?.summaryEntryUuid !== undefined
-        ) {
-          messages.push({ role: 'system' as const, content: entry.content });
         }
+        // Compaction records are never messages: a real marker's summary is
+        // the first message of the request (see above), and the old
+        // subtype='compact' records without compactMeta are not markers.
         break;
 
       case EEntryType.Signal: {

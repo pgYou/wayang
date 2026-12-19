@@ -6,7 +6,7 @@ import {
   useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
-import { entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
+import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { useConversationStream } from './use-conversation-stream';
 import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
@@ -104,7 +104,8 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const anchors = useWorkspaceAnchors();
 
   const conversationItems = useMemo<DisplayItem[]>(
-    () => conversation.entries.map(entryToDisplayItem).filter((d): d is DisplayItem => d !== null),
+    // 整份一起转：压缩摘要要挂到它的标记上（单条转不出这层关系）。
+    () => entriesToDisplayItems(conversation.entries).filter((d): d is DisplayItem => d !== null),
     [conversation.entries],
   );
   // The streaming row is the list's pending entry; it is not in `entries`

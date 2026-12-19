@@ -7,6 +7,7 @@ import { resolveContextStart } from '@/services/conversation/resolve-context-sta
 import { createMockCtx } from '@/__tests__/helpers';
 import { MemoryPersistenceManager } from '@/__tests__/helpers/memory-persistence';
 import { WorkerState } from '@/services/agents/worker-state';
+import { lastCompactSummary } from '@/services/agents/utils/compaction-summary';
 
 const ts = (n: number) => `2026-01-0${n}T00:00:00.000Z`;
 
@@ -230,14 +231,14 @@ describe('turn-index', () => {
 });
 
 describe('resolveContextStart', () => {
-  it('starts at 1 with no summary when there is no compaction marker', () => {
-    expect(resolveContextStart([user('u1'), assistant('a1', 'r')])).toEqual({ start: 1, legacySummary: null });
-    expect(resolveContextStart([])).toEqual({ start: 1, legacySummary: null });
+  it('starts at 1 when there is no compaction marker', () => {
+    expect(resolveContextStart([user('u1'), assistant('a1', 'r')])).toEqual({ start: 1 });
+    expect(resolveContextStart([])).toEqual({ start: 1 });
   });
 
   it('ignores legacy subtype=compact records that carry no compactMeta', () => {
     const legacy = { ...system('old', ESystemSubtype.Compact), content: 'old success record' };
-    expect(resolveContextStart([user('u1'), legacy, user('u2')])).toEqual({ start: 1, legacySummary: null });
+    expect(resolveContextStart([user('u1'), legacy, user('u2')])).toEqual({ start: 1 });
   });
 
   it('keeps the newest pre-marker entries that fit the budget', () => {
@@ -250,9 +251,9 @@ describe('resolveContextStart', () => {
       user('new-1'),
     ];
     // Walking back from the marker: light fits (~4 tokens), big-2 (~20k) blows the budget.
-    expect(resolveContextStart(entries)).toEqual({ start: 3, legacySummary: null });
+    expect(resolveContextStart(entries)).toEqual({ start: 3 });
     // A 32k window scales the budget to 8k — same cut here, since one big entry blows either budget.
-    expect(resolveContextStart(entries, 32_000)).toEqual({ start: 3, legacySummary: null });
+    expect(resolveContextStart(entries, 32_000)).toEqual({ start: 3 });
   });
 
   it('scales the budget with the window: 32k keeps fewer pre-marker entries than the default', () => {
@@ -268,8 +269,12 @@ describe('resolveContextStart', () => {
     expect(resolveContextStart(entries, 32_000).start).toBe(8);
   });
 
-  it('hands back the summary of an older marker that carries it in its content', () => {
-    const legacyMarker = { ...system('m1', ESystemSubtype.Compact), content: 'LEGACY SUMMARY', compactMeta: { summarizedTokenCount: 1 } };
-    expect(resolveContextStart([user('u1'), legacyMarker, user('new-1')])).toEqual({ start: 1, legacySummary: 'LEGACY SUMMARY' });
+  it('tells both marker formats apart the same way: the start is the same, the summary stays with the marker', () => {
+    const big = (uuid: string) => user(uuid, `${uuid} ${'x'.repeat(80_001)}`);
+    // The marker's content is the summary (before 0.9.9 and now)…
+    const contentMarker = { ...system('m1', ESystemSubtype.Compact), content: 'THE SUMMARY', compactMeta: { summarizedTokenCount: 1 } };
+    const entries = [big('old-1'), big('old-2'), user('light', 'light'), contentMarker, user('new-1')];
+    expect(resolveContextStart(entries)).toEqual({ start: 3 });
+    expect(lastCompactSummary(entries.slice(2))).toEqual({ text: 'THE SUMMARY' });
   });
 });

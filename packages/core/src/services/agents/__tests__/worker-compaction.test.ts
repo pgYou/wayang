@@ -200,22 +200,20 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     expect(jsonl).toContain('"subtype":"compact"');
     expect(jsonl).toContain('summarizedTokenCount');
 
-    // Step 3 runs on the compacted context. The summary is a user entry in
-    // the message flow (never the system prompt), right after the retained
-    // history; the request still opens with the seeded continuation turn
-    // carrying the CURRENT task description.
+    // Step 3 runs on the compacted context. The summary is the first message
+    // (never in the system prompt). The task description was cut out of the
+    // retained zone, so [Current task] is re-injected ahead of it. The marker
+    // itself is not a message.
     expect(captured.systems[3]).not.toContain('[Conversation Summary]');
     const request = captured.requests[3]!;
     expect(request[0]).toMatchObject({ role: 'user' });
-    expect((request[0] as any).content).toContain('[Conversation compacted]');
     expect((request[0] as any).content).toContain('[Current task]');
     expect((request[0] as any).content).toContain('the task prompt');
-    expect((request[0] as any).content).toContain('summary of completed work is the user message that begins with [Conversation Summary]');
-    expect((request[0] as any).content).toContain('do not re-run an operation that already succeeded');
-    expect(request[request.length - 2]).toMatchObject({ role: 'system' });
-    expect((request[request.length - 2] as any).content).toContain('[Context compacted]');
-    expect(request[request.length - 1]).toMatchObject({ role: 'user' });
-    expect((request[request.length - 1] as any).content).toContain('SUMMARY: half of the task is done');
+    expect(request[1]).toMatchObject({ role: 'user' });
+    expect((request[1] as any).content).toContain('[Conversation Summary]');
+    expect((request[1] as any).content).toContain('do not re-run an operation that already succeeded');
+    expect((request[1] as any).content).toContain('SUMMARY: half of the task is done');
+    expect(request.slice(2).map((m) => m.role)).toEqual(['assistant', 'assistant']);
 
     // The summary was built from the pre-compaction conversation — minus the
     // current task description, which is re-injected verbatim instead.
@@ -330,13 +328,25 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     const result = await worker.run(task('stage2', 'SECOND stage task: write the report'), {});
 
     expect(result).toEqual({ status: 'completed', summary: 'stage 2 done' });
-    const request = JSON.stringify(captured.requests[0]);
-    expect(request).toContain('SECOND stage task: write the report');
-    expect(request).toContain('[Current task]');
-    // The description was excluded from the summarizer input (it is re-injected
-    // instead), so the summary cannot paraphrase it away.
+    const request = captured.requests[0]!;
+    const serialized = JSON.stringify(request);
+    expect(serialized).toContain('SECOND stage task: write the report');
+    // The description is the newest record, so it survives the compaction
+    // verbatim as the last message — ahead of it the new summary, which folds
+    // in the first one. No [Current task] copy and no seed are needed.
+    expect((request.at(-1) as any).content).toContain('SECOND stage task: write the report');
+    expect((request[0] as any).content).toContain('[Conversation Summary]');
+    expect(serialized).not.toContain('[Current task]');
+    expect(serialized).not.toContain('[Context reduced]');
+    // Only one compaction is in the request: the stage-1 marker's summary is
+    // folded into the new one and not replayed.
+    expect(request.filter((m) => m.role === 'user' && String(m.content).includes('[Conversation Summary]'))).toHaveLength(1);
+    // The description was excluded from the summarizer input (it is kept
+    // verbatim instead), so the summary cannot paraphrase it away.
     const prompt = (vi.mocked(generateText).mock.calls[0]![0] as any).prompt as string;
     expect(prompt).not.toContain('SECOND stage task: write the report');
+    // The stage-1 summary went in whole as the previous summary.
+    expect(prompt).toContain('[Previous Summary]\nSUMMARY');
   });
 
   it('g) a hung summarizer times out, degrades to half-truncation and the task still finishes', async () => {

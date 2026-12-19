@@ -138,14 +138,10 @@ export class ControllerAgentBase extends BaseAgent {
     await this.state.restore(this.contextManager.getContextWindowTokens());
     this.compactionsSinceRestore = 0;
     // The LLM zone starts where the restore put it — the records all stay in
-    // the list; the context manager only holds the start position.
+    // the list; the context manager only holds the start position. A restored
+    // compaction needs nothing else: its summary rides on the marker inside
+    // the zone and is shaped into the request by the converter.
     this.contextManager.adoptStart(this.state.contextStart);
-    // Backfill a legacy restored summary into the context manager so
-    // getSystemPrompt() prepends it.
-    const summary = this.state.get<string>('compactSummary');
-    if (summary) {
-      this.contextManager.restoreCompact(summary);
-    }
     // Seed the compaction check with the last real prompt size, so the cold
     // start check (supervisor) sees real usage instead of only the estimate.
     // Skipped when a compaction happened after that step — its usage

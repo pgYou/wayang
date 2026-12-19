@@ -43,13 +43,14 @@ function createMockState(): ControllerAgentState {
 }
 
 /**
- * An older session's compaction marker: the summary lives in the marker's own
- * content (no summaryEntryUuid), so restore hands it to the system prompt.
+ * A compaction marker as compact() writes it: the summary is the marker's own
+ * content. Sessions compacted before 0.9.9 and by the current code both look
+ * like this.
  */
-function legacyMarker(content: string): ConversationEntry {
+function summaryMarker(content: string, uuid = 'summary-compact'): ConversationEntry {
   return {
     type: EEntryType.System,
-    uuid: 'legacy-compact',
+    uuid,
     parentUuid: null,
     sessionId: 'test-session',
     timestamp: new Date().toISOString(),
@@ -57,6 +58,32 @@ function legacyMarker(content: string): ConversationEntry {
     content,
     compactMeta: { summarizedTokenCount: 100 },
   } as ConversationEntry;
+}
+
+/**
+ * A compaction as 0.9.9 – 1.0.1 wrote it: the marker points at a `user` entry
+ * that carries the summary.
+ */
+function summaryPair(summary: string, id = 'old'): ConversationEntry[] {
+  const ts = new Date().toISOString();
+  const base = { parentUuid: null, sessionId: 'test-session', timestamp: ts };
+  return [
+    {
+      ...base,
+      type: EEntryType.System,
+      uuid: `compact-${id}`,
+      subtype: ESystemSubtype.Compact,
+      content: '[Context compacted] The entries above are the retained recent history.',
+      compactMeta: { summarizedTokenCount: 100, summaryEntryUuid: `sum-${id}` },
+    },
+    {
+      ...base,
+      type: EEntryType.User,
+      uuid: `sum-${id}`,
+      actor: { kind: 'system', id: 'compaction' },
+      message: { role: 'user', content: `[Conversation Summary]\n${summary}` },
+    },
+  ] as ConversationEntry[];
 }
 
 /** Put entries into a state's conversation directly, as if an earlier run had written them. */
@@ -429,11 +456,11 @@ describe('ControllerAgent', () => {
     }
   });
 
-  it('should backfill the restored summary into the context manager on restore', async () => {
+  it("puts a restored marker's summary first in the request, never in the system prompt", async () => {
     mockStreamResponse('ok');
 
-    // An older session on disk: its compact marker carries the summary itself.
-    seed(state, [legacyMarker('restored summary text')]);
+    // A session compacted before 0.9.9: the marker's content is the summary.
+    seed(state, [summaryMarker('restored summary text')]);
     await agent.restore();
 
     const signals: ControllerSignal[] = [
@@ -449,11 +476,13 @@ describe('ControllerAgent', () => {
     await agent.run(signals);
 
     const call = vi.mocked(streamText).mock.calls.at(-1)![0] as any;
-    // System prompt carries the summary under [Conversation Summary] ...
-    expect(call.system).toContain('[Conversation Summary]');
-    expect(call.system).toContain('restored summary text');
-    // ... and the messages do not repeat it.
-    expect(JSON.stringify(call.messages)).not.toContain('restored summary text');
+    // The system prompt is static …
+    expect(call.system).not.toContain('restored summary text');
+    // … the summary is the first message, once.
+    expect(call.messages[0].role).toBe('user');
+    expect(call.messages[0].content).toContain('restored summary text');
+    expect(call.messages[0].content.startsWith('[Conversation Summary]')).toBe(true);
+    expect(JSON.stringify(call.messages).split('restored summary text')).toHaveLength(2);
   });
 
   // --- issue #95: a compacted verbatim zone can hold no user entry ---
@@ -544,9 +573,9 @@ describe('ControllerAgent', () => {
     expect(call.messages[0]).toMatchObject({ role: 'user', content: 'original question' });
   });
 
-  it('seeds a user turn on the first post-restore turn when the restore window has none', async () => {
+  it('a restored marker supplies the user turn itself: no seed on the first post-restore turn', async () => {
     mockStreamResponse('ok');
-    seed(state, [legacyMarker('restored summary text')]);
+    seed(state, [summaryMarker('restored summary text')]);
     await agent.restore();
     appendCompactedZoneWithoutUser();
     await agent.restore();
@@ -554,8 +583,53 @@ describe('ControllerAgent', () => {
     await agent.run([workerDoneSignal]);
 
     const call = vi.mocked(streamText).mock.calls.at(-1)![0] as any;
-    expect(call.system).toContain('[Conversation Summary]');
-    expect(call.messages[0]).toEqual({ role: 'user', content: COMPACTION_CONTINUATION });
+    // The summary is the first message and already satisfies the gateway.
+    expect(call.messages[0].content).toContain('restored summary text');
+    expect(call.messages.some((message: any) => message.content === COMPACTION_CONTINUATION)).toBe(false);
+    expect(call.system).not.toContain('restored summary text');
+  });
+
+  it('after a compaction the request opens with the summary and carries no seed', async () => {
+    mockStreamResponse('ok');
+    appendLargeUsers(4, 'u-front');
+    vi.mocked(generateText).mockResolvedValue({ text: 'the fresh summary' } as any);
+
+    await agent.performCompaction();
+    await agent.run([workerDoneSignal]);
+
+    const call = vi.mocked(streamText).mock.calls.at(-1)![0] as any;
+    expect(call.messages[0].role).toBe('user');
+    expect(call.messages[0].content).toContain('[Conversation Summary]');
+    expect(call.messages[0].content).toContain('the fresh summary');
+    expect(call.messages.some((message: any) => message.content === COMPACTION_CONTINUATION)).toBe(false);
+    // Storage gained exactly one record — the marker — and no user entry.
+    const entries = state.readConversation();
+    expect(entries.filter((e: any) => e.type === 'system' && e.subtype === 'compact')).toHaveLength(1);
+    expect(entries.filter((e: any) => e.type === 'user')).toHaveLength(4);
+  });
+
+  it('a 0.9.9 session keeps its summary: first in the request, folded in whole on the next compaction', async () => {
+    mockStreamResponse('ok');
+    const oldSummary = 'old detail '.repeat(200);
+    seed(state, summaryPair(oldSummary));
+    await agent.restore();
+
+    await agent.run([workerDoneSignal]);
+    const call = vi.mocked(streamText).mock.calls.at(-1)![0] as any;
+    // The linked entry supplies the first message and is not replayed again.
+    expect(call.messages[0].content).toContain('[Conversation Summary]');
+    expect(JSON.stringify(call.messages).split('old detail')).toHaveLength(201);
+
+    appendLargeUsers(4, 'u-second');
+    vi.mocked(generateText).mockClear();
+    vi.mocked(generateText).mockResolvedValue({ text: 'second summary' } as any);
+    await agent.performCompaction();
+
+    // The summarizer got the previous summary whole — not clipped to one
+    // entry's 600 characters — and exactly once.
+    const prompt = (vi.mocked(generateText).mock.calls[0]![0] as any).prompt as string;
+    expect(prompt).toContain('[Previous Summary]');
+    expect(prompt.split('old detail')).toHaveLength(201);
   });
 
   // --- issue #95: compaction UI state ---
@@ -585,7 +659,7 @@ describe('ControllerAgent', () => {
   });
 
   it('should fold the previous summary into the summarizer input on compaction', async () => {
-    seed(state, [legacyMarker('old summary to carry forward')]);
+    seed(state, [summaryMarker('old summary to carry forward')]);
     await agent.restore();
 
     // compact() requires at least 4 conversation entries, and the retained

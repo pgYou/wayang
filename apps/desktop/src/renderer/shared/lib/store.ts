@@ -34,7 +34,7 @@ import {
   prependConversationPage,
   type ConversationStream,
 } from '@wayang-ai/shared/conversation-stream';
-import { entryToDisplayItem, signalToDisplayItem, type DisplayItem } from './display';
+import { entriesToDisplayItems, signalToDisplayItem, type DisplayItem } from './display';
 import { wayang, type BridgeLike } from './wayang-api';
 
 // Single source moved to the shared IPC contract: the slice keys
@@ -330,9 +330,7 @@ export const selectTasks = (s: SliceStore): { pending: TaskDetail[]; running: Ta
 
 /** Conversation entries → display rows. */
 export function buildConversationItems(s: SliceStore): DisplayItem[] {
-  return selectConversation(s)
-    .entries.map(entryToDisplayItem)
-    .filter((d): d is DisplayItem => d !== null);
+  return entriesToDisplayItems(selectConversation(s).entries).filter((d): d is DisplayItem => d !== null);
 }
 
 export const selectSignals = (s: SliceStore): ControllerSignal[] =>

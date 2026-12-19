@@ -315,6 +315,46 @@ describe('WorkerSidePage', () => {
     expect(byTestId('worker-conversation-missing', container).textContent).toBe('没有这个 worker 的会话记录');
   });
 
+  it('a failed opening read says so for this worker instead of keeping the previous worker on screen; a late page still lands', async () => {
+    // Seen on a real device: the server is blocked while a worker runs a command, the read times out
+    // after 15s. Until then the page held worker 1's rows under worker 2's tab.
+    subscribeWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
+      workerId === 'w2'
+        ? Promise.reject(new Error('IPC invoke wayang:subscribeWorkerConversation timed out after 15000ms'))
+        : Promise.resolve(subscribed([userEntry, stepEntry])),
+    );
+    render();
+    await flush();
+    expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
+
+    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    await flush();
+    expect(byTestId('worker-conversation-error', container).textContent).toContain('timed out after 15000ms');
+    expect(byTestId('worker-conversation', container).textContent).not.toContain('先看源库大小。');
+
+    // The subscription itself is alive: its opening page arrives as a push and the rows show.
+    const w2Step = { ...stepEntry, uuid: 'a-w2', message: { role: 'assistant', content: 'w2 的第一步。' } } as AssistantEntry;
+    act(() => {
+      wayangStore.applyState({ target: 'worker:w2', path: 'conversation', data: page([userEntry, w2Step]) });
+    });
+    expect(queryByTestId('worker-conversation-error', container)).toBeNull();
+    expect(byTestId('worker-conversation', container).textContent).toContain('w2 的第一步。');
+  });
+
+  it('a failure belongs to the worker it happened on: the next worker starts clean', async () => {
+    subscribeWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
+      workerId === 'w1' ? Promise.reject(new Error('server gone')) : Promise.resolve(subscribed([userEntry, stepEntry])),
+    );
+    render();
+    await flush();
+    expect(byTestId('worker-conversation-error', container).textContent).toContain('server gone');
+
+    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    await flush();
+    expect(queryByTestId('worker-conversation-error', container)).toBeNull();
+    expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
+  });
+
   it('a tab whose task cannot be found still shows the conversation and says the task is missing', async () => {
     rootRender({ tabs: ['w1'], activeTab: 'w1' }, []);
     await flush();

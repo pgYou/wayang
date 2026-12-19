@@ -322,10 +322,10 @@ export interface SystemEntry extends ConversationEntryEnvelope {
     /** ISO timestamp of when the summary was created. */
     createdAt?: string;
     /**
-     * Uuid of the summary entry appended right after this marker. Present only
-     * in the current format, where the summary is a `user` entry in the
-     * message flow. Absent on legacy markers, whose `content` field IS the
-     * summary and is replayed through the system prompt on restore.
+     * Only on markers written by 0.9.9 – 1.0.1: uuid of the summary `user`
+     * entry appended right after this marker. Every other marker — before
+     * 0.9.9 and from the summary-on-marker format on — carries the summary
+     * as its own `content`.
      */
     summaryEntryUuid?: string;
   };
@@ -348,6 +348,18 @@ export function isCompactMarker(entry: ConversationEntry): entry is SystemEntry 
   return entry.type === EEntryType.System
     && entry.subtype === ESystemSubtype.Compact
     && entry.compactMeta !== undefined;
+}
+
+/**
+ * The `user` entry 0.9.9 – 1.0.1 appended after a compaction marker to carry
+ * the summary. It was written by the system, not said by anyone in the
+ * conversation: the summary now rides on the marker itself, and this entry is
+ * only read back from sessions compacted by those versions.
+ */
+export function isCompactionSummary(entry: ConversationEntry): boolean {
+  return entry.type === EEntryType.User
+    && entry.actor?.kind === 'system'
+    && entry.actor.id === 'compaction';
 }
 
 /** Check whether entry is a SignalEntry. */
