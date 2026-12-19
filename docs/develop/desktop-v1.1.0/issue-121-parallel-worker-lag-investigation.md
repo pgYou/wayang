@@ -1,41 +1,155 @@
-# issue #121 现状调研与瓶颈定位方案：并行 worker 时 core 卡顿、消息完成后不立刻上屏
+# issue #121 调研与方案：并行 worker 时 core 卡顿、消息完成后不立刻上屏
 
-基线与调研性质
-- 代码基线：main @ 7b4ae8a9dc27（tag desktop-v1.0.1），实测 git log -1。文中 file:line 相对仓库根、基于该基线。
-- 方式：只读代码走读 + issue 正文（#121/#124/#97）。未跑任何性能实验，一切量级与归因判断为推断，待第 3 节实验证实；代码结构事实为实测（已读相应行段），个别引用外部记载处单独标注。
-- 两个症状分开归因：S1「core 卡顿」（候选 a/b/c/e，都落在 core 单线程事件循环）；S2「turn 完成后条目不立刻上屏」（d 为主：轮询间隔 + 收尾整文件读）。
+> 状态：瓶颈已用数据定位，方案待确认。
+> 代码基线：`feat/124-conversation-store @ bf80a8e`，即 #124 之后的代码（#147 合入后本分支回到 release 线）。
+> 第一版调研方案（按桌面 1.0.1 写的代码走读和实验设计）在 git 历史里，本文替换它。
 
-## 1. 已知事实逐条复核
+## 0. 一句话结论
 
-F1 桌面 1s 轮询、仅 running 时轮询 —— 真（实测）。use-worker-conversation.ts:22（WORKER_CONVERSATION_POLL_MS=1000）、:124-128（setInterval 仅 running）。补充：:118-123 在 running→false 沿上立即补一次收尾 refresh；:67-95 增量 offset 读、:74-77 head 变化触发整份重读、:81 空结果不 emit。
-F2 jsonl 同步写 —— 真（实测）。jsonl-file.ts:39-42 appendFileSync；且 :40 每次 append 都先 mkdirSync recursive（热路径多余 syscall，见速赢 4）。
-F3 SignalQueue discarded 合并 —— 真（实测），修正：仅 source=worker && type=progress 的入队触发（signal-queue.ts:62）。触发时：全窗口扫描同 worker 未读 progress 标 discarded（:65-77）→ state.set('signals',[...allSigs])（:79，整组浅拷贝+notify）→ 再 state.append('signals',full)（:87，再一次 notify）→ appendFileSync 落盘。即每条 worker progress 入队 = O(window) 扫描 + 两次整组 notify + 一次同步写。窗口有界（:32 signalWindowSize，默认值待复核）。
-F4 controller 会话订阅按整路径值推送 —— 真（实测）。wayang-server.ts:95-106 SUBSCRIBE（快照+订阅），:103 每事件 rpc.notify(STATE_EVENT,{...,data:event.data})；event.data 即整路径现值（base-state.ts:134），祖先订阅拿到更大子树（:146）。桌面确实订阅 controller conversation（#124 实证）；桌面是否订阅 signals 路径待复核。
-F5 base-state append 浅拷贝整组数组 → 同步 persist → notify；事件 data 取整路径值 —— 真（实测）。base-state.ts:63-80：push 后 set(this.data,path,[...arr])（:77）、:78 persist、:79 notify。persist 双形态：append 模式只写单条（jsonl-file.ts:33-35，op!=='append' 直接 return——signals 的 set 不落盘）；snapshot 模式整文件重写。另发现：update() 每次对整路径值 cloneDeep（base-state.ts:52），高频路径走 update 同量级放大（哪些路径用 update 待复核）。
-F6 有界读已存在、WORKER_CONVERSATION 离线口仍用整文件版 —— 真（调用点实测）。窗口读 windowed-read.ts:82 readWorkerTranscriptWindow（stat+尾窗+倍增、MAX_TRANSCRIPT_WINDOW_BYTES 封顶）；离线口 wayang-server.ts:243 调的是 readWorkerTranscript（整文件实现，jsonl-file.ts:44-61 read() 封装——推断引用，待抽查）。
-F7 worker 结束后读取整文件 readFileSync+逐行 JSON.parse —— 真（实测）。wayang-server.ts:235-238 live 优先、:239-249 落盘读。桌面收尾 refresh 恰落在落盘分支 → 收尾读 = O(文件大小)，是 S2 的关键链路。
+并行 worker 时 core 卡顿的主因是 `bash` 工具同步执行命令：worker 每跑一条命令，server 的事件循环就整段停住，并行时几条命令串行叠加。8 个 worker 各跑一次 3 秒的命令，server 连续卡 18 秒。「消息完成后不立刻上屏」那半个症状已经被 #124 解决（一步输出完到页面看到是 8–33 毫秒）。
 
-## 2. 瓶颈假设清单（按可能性排序）
+## 1. 几个词
 
-H-a 事件循环被同步 IO 串行化（可能性最高，解释 S1）。机制：core 单线程；热路径同步 IO（每条 append 的 appendFileSync+mkdirSync 小而频繁；落盘整读大，发生在收尾/首屏/head 变化；snapshot set 整文件重写）与 JSON 序列化在同一事件循环排队，单 tick 拉长 → RPC 迟滞 → 桌面卡。验证：monitorEventLoopDelay 直方图、--cpu-prof 火焰图、jsonl read/append 分段打点。预期：N=1→8 tick p99 随 N 恶化；收尾读期间 tick 尖刺与 read 耗时同量级。
-H-b 整路径值推送的序列化/IPC 开销（解释 S1）。机制：notify 的 event.data 是整路径现值——conversation 每次 append 即整个会话数组序列化推送；signals 每条 progress 入队两次整组推送（前提是客户端订阅该路径，待复核）。序列化 CPU 在 core 主线程；payload 随会话长度线性膨胀、随 N 线性放大频率。验证：notify 层按 path 统计频率/payload 字节。预期：单条推送百 KB–MB 级、同路径每秒多次全量推、JSON.stringify 帧可见。
-H-c SignalQueue 合并扫描（次因或可排除）。机制：O(window) 扫描 + 两次整组浅拷贝 + 两次 notify；单条 progress payload 可达 capText 20000 字符。验证：enqueue 分段打点 + 火焰图占比。预期：merge 段 p99 > 5ms 或 signal-queue 帧 > 5% 则成立；否则排除。
-H-d 1s×N 轮询与结束后整文件重读（S2 直接机制）。机制：running 期间每 worker 每 1s 一次增量 poll；turn 完成后最长等 1s 才可见（子情形 i）；结束沿收尾 refresh 落整文件读分支（子情形 ii），长会话响应 O(文件)。验证：RPC 往返延迟按 offset 分桶 + 时间线对齐。预期：收尾请求延迟显著高于稳态轮询；turn 完成→可见 P95 ≈ 轮询周期+收尾读耗时。
-H-e 流式 set 频率（放大器，非独立根因）。机制：流式输出每个落盘粒度触发 append→persist→notify 全链路，无上游节流则单 worker 每秒数十次、N 并行 ×N。落盘粒度逐 chunk 还是逐消息待复核。验证：set/notify 按 path 频率统计 + chunk→append 间隔分布。预期：set 频率曲线与卡顿时间窗吻合。
+- **事件循环**：server 是单线程的，所有事情（收 RPC、推状态、处理模型的输出、执行工具）排一个队轮流做。一件事中途不让出，后面的事全得等——这就是「卡住」。
+- **卡住**：事件循环一次连续多久没轮到别的事。本文用两个数：最长的一次（「最长卡住」），和所有超过 50 毫秒的加起来（「卡住合计」）。
+- **puppet worker**：wayang 自己的 worker，工具由 server 进程执行。claude-code、ACP 这类第三方 worker 在各自的进程里跑，不走这条路。
+- **一步**：模型的一次输出到下一次输出之间。worker 的一步通常是「想一下、调一个工具」。
 
-## 3. 定位实验设计（核心）
+## 2. 基线更新：#124 之后原来的假设还剩什么
 
-3.1 压测脚本。形态：独立 node 脚本拉起 core RPC server，脚本扮演桌面客户端（SUBSCRIBE + 1s 轮询 WORKER_CONVERSATION，复刻 use-worker-conversation 行为），隔离桌面渲染变量；E2E 场景接真实桌面测「turn 完成→条目可见」。变量矩阵：N ∈ {1,2,4,8} + 16/20；会话长度 S ∈ {短 ≤20 条，长 ≥500 条}；controller 两档（C0 引擎压测档 LLM 关闭只压信号与状态路径；C1 真实档 + 小 maxTokens）；S3 收尾场景。LLM 省钱：首选 mock provider（80ms/chunk × 300 chunk/turn；progress 200-500ms/条）——model 实例化点是否支持注入待复核；不支持则最便宜真实模型 + maxTokens=32 校准。输出：每 run 落 ndjson 指标流 + 汇总 JSON，同一脚本同一机器可复跑对比。
-3.2 观测手段。node --cpu-prof 挂 core 进程（spawn 方式与 flag 透传待复核）；monitorEventLoopDelay 每 1s 采 p50/p95/p99/max 与 >50ms/>100ms tick 计数（直检 H-a）；performance.now 分段打点（env 门控 WAYANG_PERF=1 常驻）：jsonl append/read、base-state persist/notify、signal-queue enqueue 的 merge/set/append 段、WORKER_CONVERSATION handler 总耗时；RPC 往返：客户端每 method 记 t_send→t_recv 与响应字节，STATE_EVENT 单独口径；state 事件统计：notify 按 path 聚合 {次数/s、data 字节、峰值}；时间线四点一线：turn 完成→收尾 refresh→RPC 响应→客户端 emit。
-3.3 量化判定阈值（初版，首轮数据后校准；每假设必须有数据，不达标记「排除+数据」）。H-a：单 tick > 50ms 占比 > 0.5% 或 tick p99 > 50ms；jsonl read() 单次 p99 > 20ms 或随文件大小线性；appendFileSync p99 > 20ms。H-b：单条推送 payload > 1MB 频次 ≥ 1 次/min，或推送字节率 > 5MB/s 且 N 增大频率 ×N。H-c：merge 段 p99 > 5ms 或火焰图 signal-queue 帧 > 5%，否则排除。H-d：WORKER_CONVERSATION p99 往返 > 200ms 且响应字节随会话长度线性；turn 完成→可见 P95 > 1s 且延迟主要在收尾读段。H-e：单 worker set 频率 > 20/s、N=8 > 100/s 且与卡顿时间窗吻合。复合判据：N 1→8 某指标线性恶化且时间窗与感知卡顿重合 → 主瓶颈；多项成立按火焰图占比归因排序。
-3.4 速赢清单（只列方案不实施，落地关联 #121）。1) 收尾/离线读改窗口读：落盘分支对尾部对齐的读改调 readWorkerTranscriptWindow；注意 head 语义——窗口读需另取文件首行作 head 避免误触发客户端整读；offset 超窗口或首屏整读保留现状、归 #124 分页。2) 完成即推：worker done/fail 时服务端主动推最终窗口，消除「轮询停止+无推送」收尾盲区。3) 轮询错峰：1s interval 加 ±100-200ms jitter。4) mkdirSync 移出热路径（改首写/不存在时执行）。5) 打点先行（后续一切判定与前后对比的基础设施）。
+第一版按桌面 1.0.1 列了五个假设。#124 换掉了其中几个所针对的代码，逐条对一遍：
 
-## 4. 与 #124 / #97 的关系
-#124（分页数据口前置）：#121 的 H-b/H-d 终局解法正是分页/窗口数据口。顺序建议：#121 先跑压测拿数据 → 数据定 #124 分页参数（页大小、游标、窗口字节档位）→ #124 落数据口 → H-b/H-d 结构性消解，避免两边各造读取口。注意 #124 方向 C（snapshot 推全量）与 H-b 正面冲突，应回避；压测需区分 live/落盘两分支的响应来源再归因。
-#97（防抖聚合）：progress-only 信号 5-10s 聚合窗口。对 #121：入队频率下降 → H-c 扫描/双推送与 H-e 放大同频下降；capText 20000 字符是 signals 单条 payload 的放大因子。两者正交：#97 治频率、#124/窗口化治单条大小；若实测 signals 路径成本显著，#97 优先级上调。
-依赖图：#121 定位 → 数据 → {#124 分页数据口（大小维）、#97 防抖（频率维）、persist/读盘异步化（IO 维，若 H-a 成立）}。
+| 原假设 | #124 之后 | 数据上的结论（第 4 节） |
+| --- | --- | --- |
+| a 事件循环被同步 IO 串行化 | 对话追加、任务状态整文件重写都还在，都是小写入。真正的大头是走读时漏掉的一处：`bash` 工具用 `execSync` 同步执行命令 | **成立**，主因 |
+| b 整路径值推送的序列化开销 | 对话改成只推增量。正在输出的那一条每来一块文本推一次，每次带着整条 | 不成立：真实尺寸下量很小 |
+| c SignalQueue 合并扫描 | 没变 | 不成立：CPU profile 里看不到 |
+| d 1 秒轮询、结束后整文件重读 | worker 页改成订阅推送，读按游标取 | 已消失：一步到可见 8–33 毫秒 |
+| e 流式输出每块都走一遍落盘和推送 | 待转正的那条不落盘，只推事件 | 不成立 |
 
-## 5. 验收映射
-验收 1（复现脚本 + 四类指标）：3.1 脚本设计 + 3.2 采集口径即设计交付；脚本编写与跑数是下一步。验收 2（数据定位归属、被排除项也给数据）：3.3 阈值表 + 强制每假设一表的排除规则。验收 3（优化前后同脚本同机器对比）：3.1 可复跑输出即对比基线设计。验收 4（轮询设计改造方向）：3.4 速赢 2（完成即推）与 #124 分页为备选，取舍待数据。
+## 3. 压测脚本
 
-附：待复核点：signalWindowSize 默认值；readWorkerTranscript 函数体；core model/provider 实例化点（mock 注入可行性）；core 进程启动方式与 --cpu-prof 透传；worker-agent 流式落盘粒度；桌面是否订阅 signals 路径；base-state update() 的实际使用路径。
+`e2e/perf/parallel-workers.test.ts`。默认不跑，CI 也不跑：
+
+```
+WAYANG_PERF=1 pnpm exec vitest run --config e2e.config.ts e2e/perf
+WAYANG_PERF_SCENARIOS=bash-long,bash,stream   WAYANG_PERF_N=1,2,4,8   WAYANG_PERF_CPU=1
+```
+
+- 进程内起真实的 server（Supervisor、controller、puppet worker 都是真的），LLM 换成一个有状态的假模型：controller 第一轮派 N 个任务、之后每次被唤醒只回 `skip_reply`；每个 worker 跑固定几步，每步输出一段文字再调一个工具，最后 `done`。
+- 脚本扮演桌面客户端：订阅 controller 的对话，给每个出现的 worker 订阅对话，每 100 毫秒发一次最便宜的请求。
+- 三个场景：
+  - `bash-long`：每个 worker 用 `bash` 跑一次 `sleep 3`。
+  - `bash`：每个 worker 跑三步，每步 `sleep 0.5`。
+  - `stream`：worker 每步调 `update_progress`，controller 被唤醒时流式输出 1200 字符（每秒 40 块）。量的是「有输出在流、有信号在飞」时 server 自己的开销。
+- `WAYANG_PERF_CPU=1` 另采一份 CPU profile，按自身耗时列出排在最前面的函数。
+
+量的五样：
+
+| 指标 | 怎么量 |
+| --- | --- |
+| 最长卡住、卡住合计 | 每 20 毫秒该醒一次的探针，量自己迟到了多久 |
+| RPC 等待 | 同进程里请求在卡住期间发不出去，所以改量每 100 毫秒的请求探针迟到了多久——就是一个在那一刻到达的请求要等多久 |
+| 一步到可见 | 假模型写完 worker 这一步的响应，到客户端收到这一步的记录。puppet worker 不流式，一步结束整条落下 |
+| 完成到 controller | worker 最后一步写完，到 controller 的对话里出现它完成的信号 |
+| 事件量 | 按来源和种类数条数、算字节 |
+
+## 4. 数据
+
+本机（Apple Silicon、Node 22），每个数只跑一轮。
+
+`bash-long`：每个 worker 跑一次 `sleep 3`。四个 worker 并行，理想情况 3 秒多就该全完。
+
+| worker 数 | 总耗时（秒） | 最长卡住（毫秒） | 卡住合计（毫秒） | RPC 等待最长（毫秒） | 一步到可见最长（毫秒） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 5.1 | 3058 | 3107 | 3038 | 3047 |
+| 2 | 10.1 | 3056 | 6125 | 3020 | 3032 |
+| 4 | 16.2 | 9118 | 12307 | 9013 | 9107 |
+| 8 | 28.5 | 18220 | 24748 | 18110 | 18203 |
+
+`bash`：每个 worker 三步，每步 `sleep 0.5`。
+
+| worker 数 | 总耗时（秒） | 最长卡住（毫秒） | 超过 500 毫秒的次数 | 卡住合计（毫秒） | 一步到可见最长（毫秒） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 6.2 | 543 | 3 | 1623 | 536 |
+| 2 | 7.8 | 557 | 6 | 3237 | 537 |
+| 4 | 11.1 | 1120 | 8 | 6578 | 1605 |
+| 8 | 19.0 | 3748 | 11 | 13214 | 3741 |
+
+`stream`：没有 `bash`，只有流式输出和信号。
+
+| worker 数 | 总耗时（秒） | 最长卡住（毫秒） | RPC 等待最长（毫秒） | 一步到可见 p50 / 最长（毫秒） | 完成到 controller（毫秒） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 8.3 | 50 | 18 | 12 / 15 | 56 |
+| 2 | 8.3 | 61 | 9 | 8 / 13 | 86 |
+| 4 | 8.5 | 125 | 49 | 13 / 29 | 72 |
+| 8 | 8.8 | 246 | 166 | 33 / 118 | 112 |
+
+CPU profile：
+
+| 场景 | 排在最前面的 |
+| --- | --- |
+| `bash-long`，4 个 worker | `spawn`（`execSync` 底下那个同步调用）74%，空闲 23% |
+| `bash`，8 个 worker | `spawn` 66%，空闲 28% |
+| `stream`，8 个 worker | 空闲 83%，其余每项不到 1.5% |
+
+## 5. 判定
+
+- **a 成立，是主因。** `packages/core/src/services/tools/bash.ts` 用 `execSync` 执行命令，超时 30 秒。命令跑多久，server 就停多久；并行的几条命令在同一个线程上只能一条接一条，所以卡住的时长随 worker 数线性涨。`spawn` 占了采样的大头。
+- **b、c、e 不成立。** 没有 `bash` 的场景里，8 个 worker 并行最长只卡 246 毫秒，profile 里没有哪项突出。
+- **d 已经消失。** 一步到可见 8–33 毫秒，完成到 controller 一百多毫秒以内。
+- 走着查出来的另外三件，都和 `bash` 的同步实现是一回事：
+  1. 超过 30 秒的命令会被杀。提示词里有一句「长命令可能撞上 30 秒超时，拆小步」，worker 只能照做。
+  2. 任务被取消时，正在跑的命令停不下来，要等它自己结束或超时。
+  3. 命令跑着的时候，别的 worker 的权限申请、进度、输出都推不出去，桌面端看起来就是卡死。
+
+## 6. 方案：`bash` 改成异步执行
+
+### 问题
+
+`bash` 同步执行，一个 worker 的命令卡住整个 server。
+
+### 现状
+
+`bash.ts` 三十行，`execSync(command, { cwd, timeout: 30_000, maxBuffer: 1 MB })`。同一个文件旁边已经有一个异步的 `run_process`（`spawn`，默认超时 120 秒、最长 600 秒，超时先 SIGTERM、3 秒后 SIGKILL，输出按字符数截断）。提示词只让它用于后台进程，跑构建、测试、git 这些常规命令模型用的都是 `bash`。
+
+### 规格
+
+`bash` 的输入输出不变：参数还是 `command`，成功返回标准输出（空的返回 `(no output)`），失败返回 `Exit code N` 加错误输出。变的是底下怎么跑：
+
+1. **异步**：用 `spawn` 加 shell 执行，等它结束。命令跑着的时候 server 照常处理别的事，几条命令真正并行。
+2. **超时**：默认 120 秒，和 `run_process` 一致。超时先 SIGTERM，3 秒后 SIGKILL；返回 `Exit code null` 加一句「超时」。
+3. **中止**：任务被取消时杀掉命令，返回一句「已被中止」。
+4. **杀整组**：超时和中止时连子进程一起杀，不留孤儿进程。
+5. **输出上限**：标准输出和错误输出各 1 MB，超出截断并加一行标记，命令跑完为止（现在是超出就报错、把命令杀掉）。
+
+2、5 是行为变化：30 秒是同步实现下不得不设的上限，改异步后放宽到和 `run_process` 一样；截断比报错更有用。提示词里「拆小步」那句跟着改。
+
+### 改动清单
+
+- `packages/core/src/services/tools/bash.ts`：换成异步执行，收 `abortSignal`，超时、中止、输出上限按上面规格。
+- `packages/core/src/services/tools/run-process.ts`：输出截断用的小类导出，两个工具共用。
+- `packages/core/src/services/agents/prompts/worker-prompt.ts`：超时那句改成 120 秒。
+- `packages/core/src/services/tools/__tests__/tools.test.ts`（bash 那一节）：
+  - 原有四个用例不变：正常输出、空输出、非零退出、`cwd`。
+  - 新增：命令跑着的时候事件循环不被占住（跑一条 300 毫秒的命令，同时一个 20 毫秒的定时器先到）；超时后返回带「超时」的那句、进程被杀；中止信号来了命令被杀；输出超过上限被截断；子进程跟着一起被杀。
+- `e2e/perf/parallel-workers.test.ts`：压测脚本，已经在。
+- `apps/desktop/CHANGELOG.md`：#121 条目改成已完成。
+
+### 验收
+
+同一个脚本、同一台机器，改完再跑一遍：
+
+| 指标 | 改前 | 目标 |
+| --- | --- | --- |
+| `bash-long`，8 个 worker：最长卡住 | 18220 毫秒 | 200 毫秒以内 |
+| `bash-long`，8 个 worker：总耗时 | 28.5 秒 | 5 秒以内（八条命令并行） |
+| `bash`，8 个 worker：卡住合计 | 13214 毫秒 | 500 毫秒以内 |
+| `stream`，8 个 worker：最长卡住 | 246 毫秒 | 不变差 |
+| 门槛 | — | 全绿 |
+
+## 7. 不在这次范围，记一笔
+
+- **正在输出的那一条，每来一块文本推一次整条。** 推送量是回复长度的平方。这次量的是 1200 字符的回复（两段一共 324 条事件、0.25 MB），看不出问题；上万字的长回复要用真实场景再量，量出来确实大再决定要不要合并。
+- **任务状态这类快照，每改一次整文件重写一遍，再 `fsync`。** profile 里能看到，单项都很小。是有意的落盘保证，不动。
+- **桌面端渲染层没有量。** 脚本扮演的是客户端，量的是 server 这一头；并行 worker 很多时渲染层自己的开销另看。
