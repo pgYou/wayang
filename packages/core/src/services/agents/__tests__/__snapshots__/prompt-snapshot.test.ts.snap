@@ -365,7 +365,7 @@ Only use bash when no dedicated tool fits the task (e.g. running builds, install
 - Prefer simple, well-known commands. Avoid complex pipelines when individual commands suffice.
 - Do not prefix commands with \`cd X && ...\` — use absolute paths or tool parameters to express the target location; a cd prefix turns one action into a compound command that needs approval.
 - Always check command output for errors before proceeding.
-- Long-running commands (builds, installs) may hit the 30s timeout — break them into smaller steps if needed.
+- Long-running commands (builds, installs) may hit the 120s timeout — for anything longer use run_process (\`timeoutMs\` up to 600s, or \`background\`).
 - NEVER run destructive commands (rm -rf /, DROP DATABASE, etc.) without explicit instruction in the task.
 
 ## Error recovery

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import type { TaskDetail, ControllerSignal } from '@wayang-ai/protocol';
 import { addTaskTool } from '@/services/tools/add-task';
 import { listTasksTool } from '@/services/tools/list-tasks';
@@ -448,5 +449,94 @@ describe('bashTool', () => {
     const result = await exec(tool, { command: 'pwd' });
     // /tmp is symlinked to /private/tmp on macOS
     expect(result.trim()).toMatch(/\/tmp$/);
+  });
+
+  // --- asynchronous execution (issue #121) ---
+  //
+  // bash used to be execSync: a running command held the event loop, so the
+  // whole server stood still for as long as the command took.
+
+  it('does not hold the event loop while the command runs', async () => {
+    const tool = bashTool({});
+    const order: string[] = [];
+    const running = exec(tool, { command: 'sleep 0.3' }).then((result) => {
+      order.push('command');
+      return result;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    order.push('timer');
+    await running;
+    expect(order).toEqual(['timer', 'command']);
+  });
+
+  it('runs the commands of several callers at the same time', async () => {
+    const tool = bashTool({});
+    const started = Date.now();
+    await Promise.all(Array.from({ length: 4 }, () => exec(tool, { command: 'sleep 0.3' })));
+    // One after another this would take 1.2s.
+    expect(Date.now() - started).toBeLessThan(900);
+  });
+
+  it('returns stderr on a non-zero exit', async () => {
+    const result = await exec(bashTool({}), { command: 'echo boom >&2; exit 3' });
+    expect(result).toBe('Exit code 3\nboom\n');
+  });
+
+  it('kills the command when it times out and says so', async () => {
+    const tool = bashTool({ timeoutMs: 100 });
+    const started = Date.now();
+    const result = await exec(tool, { command: 'sleep 10' });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(result).toContain('Exit code null');
+    expect(result).toContain('Command timed out after 100ms');
+  });
+
+  it('keeps what the command printed before it timed out', async () => {
+    const tool = bashTool({ timeoutMs: 100 });
+    const result = await exec(tool, { command: 'echo started; sleep 10' });
+    expect(result).toContain('Command timed out');
+    expect(result).toContain('started');
+  });
+
+  /** Calls a tool the way the SDK does, with the run's abort signal. */
+  const execWithSignal = (tool: object, command: string, abortSignal: AbortSignal): Promise<string> =>
+    (tool as { execute: (args: unknown, options: unknown) => Promise<string> }).execute(
+      { command },
+      { toolCallId: 'call-bash', messages: [], abortSignal },
+    );
+
+  it('kills the command when the task is aborted', async () => {
+    const controller = new AbortController();
+    const running = execWithSignal(bashTool({}), 'sleep 10', controller.signal);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    controller.abort();
+    const started = Date.now();
+    const result = await running;
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(result).toContain('Command aborted');
+  });
+
+  it('does not start the command if the task is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await execWithSignal(bashTool({}), 'echo should-not-run', controller.signal);
+    expect(result).toContain('Command aborted');
+    expect(result).not.toContain('should-not-run');
+  });
+
+  it('cuts output past the cap instead of failing', async () => {
+    const tool = bashTool({ maxOutputChars: 200 });
+    const result = await exec(tool, { command: "head -c 2000 /dev/zero | tr '\\0' x" });
+    expect(result).toContain('[truncated: 200 of 2000 chars]');
+    expect(result).not.toContain('Exit code');
+  });
+
+  it('kills the whole process tree on a timeout, backgrounded children included', async () => {
+    const tool = bashTool({ timeoutMs: 100 });
+    await exec(tool, { command: 'sleep 71.7 & wait' });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // pgrep exits 0 while anything matching is alive.
+    const alive = spawnSync('pgrep', ['-f', 'sleep 71.7'], { encoding: 'utf-8' });
+    expect(alive.status).not.toBe(0);
   });
 });
