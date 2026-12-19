@@ -72,7 +72,7 @@ export const wayang = {
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
   getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
   listSkills: (): Promise<ListSkillsResult> => bridge().listSkills(),
-  performCompaction: (): Promise<void> => bridge().performCompaction(),
+  performCompaction: (): ReturnType<WayangBridge['performCompaction']> => bridge().performCompaction(),
 };
 
 /** Bridge surface subset the store boot needs (DI seam for tests). */

@@ -331,6 +331,13 @@ export interface SystemEntry extends ConversationEntryEnvelope {
   };
 }
 
+/**
+ * What a compaction did. It crosses the RPC boundary as `perform_compaction`'s
+ * result: `skipped` means nothing changed and no marker was appended, so a
+ * client acting on the user's behalf has to say so itself.
+ */
+export type CompactionOutcome = 'summarized' | 'truncated' | 'skipped';
+
 // --- Type guards ---
 
 /** Check whether entry is a SystemEntry. */

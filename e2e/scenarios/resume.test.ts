@@ -185,7 +185,10 @@ describe('e2e: turn index across server restarts', () => {
     // (context-manager keepStartIdx === 0 → skip): no marker, no summary
     // user entry, no summarizer call, nothing appended or truncated. ---
     const convBeforeCompact = s2.state.conversation.length;
-    await s2.client.request(METHOD.PERFORM_COMPACTION);
+    const skipped = await s2.client.request<{ outcome: string }>(METHOD.PERFORM_COMPACTION);
+    // The skip is reported back: nothing changed and no row lands in the list,
+    // so a client acting for the user has to say so itself.
+    expect(skipped.outcome).toBe('skipped');
 
     // Entry count is exactly unchanged — a real compaction would have
     // appended marker + summary (and a fallback truncation would shrink it).
@@ -263,7 +266,8 @@ describe('e2e: compaction on a long session', () => {
     expect(s.state.conversation.length).toBeGreaterThanOrEqual(4);
     const before = s.state.conversation.length;
 
-    await s.client.request(METHOD.PERFORM_COMPACTION);
+    const done = await s.client.request<{ outcome: string }>(METHOD.PERFORM_COMPACTION);
+    expect(done.outcome).toBe('summarized');
     await s.waitFor('compact marker appended', (snapshot) =>
       JSON.stringify(snapshot.conversation).includes(summaryText));
 

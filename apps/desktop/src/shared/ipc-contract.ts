@@ -13,6 +13,7 @@
 
 import type {
   ActiveWorkerInfo,
+  CompactionOutcome,
   ContextUsage,
   ControllerSignal,
   ConversationEntry,
@@ -350,7 +351,7 @@ export interface IpcInvokeContract {
   [IPC.windowControl]: { args: [action: WindowControlAction]; result: void };
   [IPC.getAppInfo]: { args: []; result: AppInfo };
   [IPC.listSkills]: { args: []; result: ListSkillsResult };
-  [IPC.performCompaction]: { args: []; result: void };
+  [IPC.performCompaction]: { args: []; result: { outcome: CompactionOutcome } };
 }
 
 /** Snapshot payload of `wayang:getInitialState` (§2.7). */

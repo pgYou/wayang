@@ -76,7 +76,7 @@ const RING_LINE_WIDTH = 2;
  *   controller 忙碌时禁用——压缩会改写历史，不在一轮进行到一半时做。server 在压缩时
  *   （不论是循环自己触发的，还是这个按钮触发的）按钮同样禁用并显示「压缩中…」（issue
  *   101）。压缩完不弹提示：列表里多出的那一行「上下文已压缩」就是提示，两种触发一样；
- *   调用本身失败才弹一次。
+ *   server 判定不需要压缩（`skipped`）时没有那一行，就弹一句说明；调用本身失败才弹失败提示。
  */
 export function ContextRing({
   usage,
@@ -168,8 +168,12 @@ export function ContextRing({
   const compact = async (): Promise<void> => {
     setRequesting(true);
     try {
-      // 不弹成功提示：列表里多出的那一行「上下文已压缩」就是提示，和自动触发的一样。
-      await wayang.performCompaction();
+      const { outcome } = await wayang.performCompaction();
+      // 做了就不弹：列表里多出的那一行「上下文已压缩」就是提示，和自动触发的一样。
+      // 被跳过时没有那一行——用户点了按钮却什么都没发生，得说一声。
+      if (outcome === 'skipped') {
+        toast('上下文还不需要压缩', { description: '最近的对话都还在保留区里，没有可压缩的内容。' });
+      }
     } catch (error) {
       toast.error('压缩上下文失败', { description: error instanceof Error ? error.message : undefined });
     } finally {

@@ -11,6 +11,7 @@ import { RemoteSubscribable, type RpcClient, type RemoteStateStore } from '@waya
 import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import type {
   ActiveWorkerInfo,
+  CompactionOutcome,
   ContextUsage,
   ListLocation,
   ListLocateRequest,
@@ -45,7 +46,8 @@ export class RemoteSupervisor {
   };
   readonly controllerAgent: RemoteSubscribable & {
     abort(): void;
-    performCompaction(): Promise<void>;
+    /** What the compaction did; `skipped` when there was nothing to compact. */
+    performCompaction(): Promise<{ outcome: CompactionOutcome }>;
   };
   readonly signalQueue: RemoteSubscribable & {
     enqueue(sig: NewSignalInput): void;
@@ -76,7 +78,9 @@ export class RemoteSupervisor {
         void this.rpc.request(METHOD.ABORT_CONTROLLER).catch(() => { /* best effort */ });
       },
       performCompaction: async () => {
-        await this.rpc.request(METHOD.PERFORM_COMPACTION);
+        const result = (await this.rpc.request(METHOD.PERFORM_COMPACTION)) as { outcome?: CompactionOutcome };
+        // A server older than this result shape answers `{}`: treat it as "it ran".
+        return { outcome: result?.outcome ?? 'summarized' };
       },
     });
 

@@ -55,6 +55,7 @@ export type {
   ListChange,
   PermissionRequestMeta,
   WorkerInquiryMeta,
+  CompactionOutcome,
   /** @deprecated Alias of TurnToolCallView. */
   TurnViewToolCall,
   /** @deprecated Alias of TurnUsage. */

@@ -120,8 +120,8 @@ const api = {
   getAppInfo: (): Promise<IpcInvokeContract[typeof IPC.getAppInfo]['result']> => typedInvoke(IPC.getAppInfo),
   /** skill 列表（issue 128）：composer 的候选面板用。 */
   listSkills: (): Promise<IpcInvokeContract[typeof IPC.listSkills]['result']> => typedInvoke(IPC.listSkills),
-  /** 压缩上下文（issue 128）：上下文圆环的悬浮面板用。 */
-  performCompaction: (): Promise<void> => typedInvoke(IPC.performCompaction),
+  /** 压缩上下文（issue 128）：上下文圆环的悬浮面板用。返回这次做了什么，`skipped` = 没有可压缩的内容。 */
+  performCompaction: (): Promise<IpcInvokeContract[typeof IPC.performCompaction]['result']> => typedInvoke(IPC.performCompaction),
 };
 
 export type WayangBridge = typeof api;

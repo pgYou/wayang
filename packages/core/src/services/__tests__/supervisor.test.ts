@@ -400,7 +400,7 @@ describe('Supervisor', () => {
     const sup = createSupervisor(tempDir);
     await sup.restore();
     // A summarizer that has not answered yet: the compaction never settles.
-    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockReturnValue(new Promise<void>(() => {}));
+    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockReturnValue(new Promise<{ outcome: 'summarized' }>(() => {}));
     vi.spyOn(sup.controllerAgent, 'needsCompaction').mockReturnValue(true);
 
     await sup.start();
@@ -412,7 +412,7 @@ describe('Supervisor', () => {
   it('start() does not compact when the inherited context is within budget', async () => {
     const sup = createSupervisor(tempDir);
     await sup.restore();
-    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockResolvedValue(undefined);
+    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockResolvedValue({ outcome: 'summarized' });
     const needsCompaction = vi.spyOn(sup.controllerAgent, 'needsCompaction').mockReturnValue(false);
 
     await sup.start();
