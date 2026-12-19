@@ -66,6 +66,10 @@ export const CLI_HELP_TEXT = `
     --session <mode>        (server) "new" or "resume:<id>"
     --inject-previous-tasks (server) surface unfinished tasks on resume
     --log-level <level>     (server) log level
+    --ready-timeout <ms>    How long to wait for the server to become ready
+                            (default 30000; env WAYANG_READY_TIMEOUT_MS). A
+                            session that needs a compaction gets it after the
+                            server is ready, so the default is normally enough.
 
   Deprecated
     --fresh                 Alias of --new (same behavior); use --new instead
@@ -97,6 +101,7 @@ const CLI_FLAGS = {
   session: { type: 'string' },
   injectPreviousTasks: { type: 'boolean', default: false },
   logLevel: { type: 'string' },
+  readyTimeout: { type: 'string' },
 } as const;
 
 export interface CliFlags {
@@ -127,6 +132,11 @@ export interface CliFlags {
   session?: string;
   injectPreviousTasks: boolean;
   logLevel?: string;
+  /**
+   * `--ready-timeout <ms>`: raw value. Bootstrap resolves it together with
+   * the `WAYANG_READY_TIMEOUT_MS` fallback (see `resolveReadyTimeoutMs`).
+   */
+  readyTimeout?: string;
 }
 
 export type CliParseResult =
@@ -376,6 +386,7 @@ export function parseCliArgs(argv: readonly string[]): CliParseResult {
       session: readString(flags.session),
       injectPreviousTasks: flags.injectPreviousTasks === true,
       logLevel: readString(flags.logLevel),
+      readyTimeout: readString(flags.readyTimeout),
     },
   };
 }

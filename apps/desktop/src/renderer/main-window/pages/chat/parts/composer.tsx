@@ -31,6 +31,12 @@ import './composer.scss';
 
 interface ComposerProps {
   busy: boolean;
+  /**
+   * The controller is compacting its context (on its own, or from the context
+   * ring's button). It is not `busy`: input stays open and is queued until the
+   * compaction ends, so the status line says what is happening (issue #101).
+   */
+  compacting?: boolean;
   connection: ConnectionStatus;
   activeWorkers: ActiveWorkerInfo[];
   tasks: { pending: TaskDetail[]; running: TaskDetail[]; completed: TaskDetail[] };
@@ -56,6 +62,7 @@ function phaseLabel(phase: string): string {
 
 export const Composer = observer(function Composer({
   busy,
+  compacting = false,
   connection,
   activeWorkers,
   tasks,
@@ -77,7 +84,7 @@ export const Composer = observer(function Composer({
         : 'bg-sky';
   // 卡片高度 → 对话列容器的 --composer-height（列表底部留白据此算）。
   const composerHeightRef = useComposerHeight();
-  const placeholder = busy
+  const placeholder = busy || compacting
     ? 'controller 正忙，Enter 发送的消息会先排进待处理区…'
     : '输入任务，/ 选 skill，Enter 发送，Shift+Enter 换行…';
 
@@ -90,11 +97,12 @@ export const Composer = observer(function Composer({
     [sessionView, onSubmit],
   );
 
+  const working = busy || compacting;
   const status = (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-1 rounded-md bg-grey-2 px-2 py-1 text-foreground">
-        <span className={cn('size-2 rounded-full', connectionTone, busy && 'animate-pulse')} />
-        <span>{busy ? '思考中' : phaseLabel(connection.phase)}</span>
+        <span className={cn('size-2 rounded-full', connectionTone, working && 'animate-pulse')} />
+        <span>{busy ? '思考中' : compacting ? '压缩中' : phaseLabel(connection.phase)}</span>
       </span>
       <span className="hidden sm:inline">
         任务 <span className="font-medium text-foreground">{tasks.pending.length}</span> 排队
@@ -124,7 +132,7 @@ export const Composer = observer(function Composer({
           // 忙碌时也能发：消息排进时间线的待处理段，等 controller 这轮结束再处理（同 TUI）。
           submitWhileLoading
           prefix={status}
-          suffix={<ContextRing usage={contextUsage} busy={busy} />}
+          suffix={<ContextRing usage={contextUsage} busy={busy} compacting={compacting} />}
           onSubmit={submit}
           onCancel={onAbort}
           input={

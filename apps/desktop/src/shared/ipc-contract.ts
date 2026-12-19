@@ -53,6 +53,9 @@ export type { OnboardState, ImportCliConfigResult };
 export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['controllerAgent', 'conversation'],
   ['controllerAgent', 'dynamicState.busy'],
+  // True while the controller compacts its context, whichever side asked for
+  // it: the loop on its own, or the context ring's button (issue #101).
+  ['controllerAgent', 'dynamicState.compacting'],
   ['controllerAgent', 'runtimeState.pendingInquiry'],
   ['controllerAgent', 'dynamicState.contextUsage'],
   ['signalQueue', 'signals'],
@@ -69,6 +72,7 @@ export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
 export const SLICE = {
   conversation: 'controllerAgent:conversation',
   busy: 'controllerAgent:dynamicState.busy',
+  compacting: 'controllerAgent:dynamicState.compacting',
   pendingInquiry: 'controllerAgent:runtimeState.pendingInquiry',
   contextUsage: 'controllerAgent:dynamicState.contextUsage',
   signals: 'signalQueue:signals',

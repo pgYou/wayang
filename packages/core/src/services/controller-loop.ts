@@ -77,11 +77,20 @@ export class ControllerLoop {
 
     ctx.logger.info('ControllerLoop started');
 
+    let firstIteration = true;
     while (!ctx.abortController.signal.aborted) {
       try {
-        // Check if context needs compaction
+        // Check if context needs compaction. On the first iteration this is
+        // the cold-start compaction (issue #101): it runs here, after
+        // NOTIFY.READY, instead of holding the server's startup.
+        const coldStart = firstIteration;
+        firstIteration = false;
         if (controllerAgent.needsCompaction()) {
-          ctx.logger.info('Context full, triggering compaction');
+          ctx.logger.info(
+            coldStart
+              ? 'Cold-start: inherited context exceeds budget, compacting'
+              : 'Context full, triggering compaction',
+          );
           await controllerAgent.performCompaction();
         }
 

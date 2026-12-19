@@ -36,6 +36,11 @@ export interface ScriptEntry {
   match: (body: ChatRequestBody) => boolean;
   text?: string;
   toolCalls?: ScriptedToolCall[];
+  /**
+   * If set, awaited before anything of the response is written: holds the
+   * response open until the test releases it (a slow summarizer, issue #101).
+   */
+  hold?: () => Promise<void>;
 }
 
 export interface FakeProvider {
@@ -101,6 +106,7 @@ export async function startFakeProvider(script: ScriptEntry[] = []): Promise<Fak
           name: call.name,
           args: await (typeof call.args === 'function' ? call.args() : call.args),
         })));
+        if (entry.hold) await entry.hold();
 
         // Non-streaming request (generateText): plain JSON chat.completion.
         if (body.stream !== true) {

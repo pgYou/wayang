@@ -722,6 +722,47 @@ describe('ControllerAgent', () => {
     expect(marker.compactMeta.model).toBe(mockModel.modelName);
   });
 
+  // --- issue #101: the loop, the perform_compaction RPC and /compact can overlap ---
+
+  it('performCompaction: concurrent calls share one summarizer run, and compacting clears when it ends', async () => {
+    appendLargeUsers(4, 'u-concurrent');
+    let release!: () => void;
+    vi.mocked(generateText).mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ text: 'the one summary' } as any);
+    }));
+
+    const first = agent.performCompaction();
+    const second = agent.performCompaction();
+
+    // One summarizer over the history, and the flag is up while it runs.
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(state.get('dynamicState.compacting')).toBe(true);
+    // Neither caller has finished.
+    let settled = false;
+    void first.then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    release();
+    await Promise.all([first, second]);
+
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(state.get('dynamicState.compacting')).toBe(false);
+    // One marker in the conversation.
+    expect(state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'compact')).toHaveLength(1);
+  });
+
+  it('performCompaction: after one run ends, the next call starts a new one', async () => {
+    appendLargeUsers(4, 'u-sequential');
+    vi.mocked(generateText).mockResolvedValue({ text: 'first summary' } as any);
+    await agent.performCompaction();
+    appendLargeUsers(4, 'u-sequential-2');
+    vi.mocked(generateText).mockResolvedValue({ text: 'second summary' } as any);
+    await agent.performCompaction();
+
+    expect(generateText).toHaveBeenCalledTimes(2);
+  });
+
   it('should omit compactMeta.model when the resolved model carries no model name', async () => {
     const noNameModel = { ...mockModel, modelName: undefined } as any;
     const agentNoModel = new ControllerAgent(
