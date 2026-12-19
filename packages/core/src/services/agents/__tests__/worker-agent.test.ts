@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { WorkerAgent } from '@/services/agents/worker-agent';
 import { SkillRegistry } from '@/services/skills/registry';
-import { mockModel, createMockCtx } from '@/__tests__/helpers';
+import { mockModel, createMockCtx, workerPersistence } from '@/__tests__/helpers';
 import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS } from '@/services/agents/progress-fallback';
-import { EEntryType } from '@wayang-ai/protocol';
+import { EEntryType, type ToolChoice } from '@wayang-ai/protocol';
 import type { ModelMessage } from 'ai';
 
 // Empty registry shared across tests — workers need it for prompt building.
@@ -28,6 +28,8 @@ vi.mock('ai', () => ({
 import { streamText } from 'ai';
 import { asParts } from './stream-parts';
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
+import type { SystemContext } from '@/infra/system-context';
 function mockStreamResponse(text: string, toolResults?: any[], stepsCount?: number) {
   vi.mocked(streamText).mockReturnValue({
     fullStream: asParts((async function* () { yield text; })()),
@@ -36,6 +38,17 @@ function mockStreamResponse(text: string, toolResults?: any[], stepsCount?: numb
     usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
     ...(stepsCount !== undefined && { steps: Array.from({ length: stepsCount }) }),
   } as any);
+}
+
+/** Build a puppet worker the way the engine does: its persistence group comes from its own ctx. */
+function makeWorker(
+  model: ResolvedModel,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  toolChoice?: ToolChoice,
+  workspaceDir?: string,
+): WorkerAgent {
+  return new WorkerAgent(model, ctx, registry, workerPersistence(ctx), toolChoice, workspaceDir);
 }
 
 describe('WorkerAgent', () => {
@@ -53,7 +66,7 @@ describe('WorkerAgent', () => {
 
       // (provider, ctx, skills, toolChoice, workspaceDir) — the engine passes
       // the task's workspace here.
-      const worker = new WorkerAgent(
+      const worker = makeWorker(
         mockModel,
         createMockCtx({ workspaceDir: procDir, sessionDir }),
         skills,
@@ -75,19 +88,19 @@ describe('WorkerAgent', () => {
   });
 
   it('should create worker with unique id', () => {
-    const w1 = new WorkerAgent(mockModel, createMockCtx(), skills);
-    const w2 = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const w1 = makeWorker(mockModel, createMockCtx(), skills);
+    const w2 = makeWorker(mockModel, createMockCtx(), skills);
     expect(w1.id).not.toBe(w2.id);
   });
 
   it('should return completed result via complete() callback', () => {
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     worker.complete('All done successfully');
     expect(worker['_terminalResult']).toEqual({ status: 'completed', summary: 'All done successfully' });
   });
 
   it('should return failed result via fail() callback', () => {
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     worker.fail('Something went wrong');
     expect(worker['_terminalResult']).toEqual({ status: 'failed', error: 'Something went wrong' });
   });
@@ -95,7 +108,7 @@ describe('WorkerAgent', () => {
   it('fails (never completed) when the loop ends without done/fail', async () => {
     mockStreamResponse('some text without calling done');
 
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     const result = await worker.run(
       { id: 't-5', title: 'test', description: 'test', workerId: 'w-5', priority: 'normal', status: 'running', createdAt: Date.now() },
       {},
@@ -153,7 +166,7 @@ describe('WorkerAgent', () => {
     it('T1: natural stop, valid final text, no tools, uncapped → completed with the verbatim text and the annotation', async () => {
       const finalText = 'All files audited and the final report is ready.';
       mockSteps([{ text: finalText, finishReason: 'stop' }]);
-      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const worker = makeWorker(mockModel, createMockCtx(), skills);
       const result = await worker.run(task('nf-1'), {});
       expect(result).toEqual({
         status: 'completed',
@@ -182,7 +195,7 @@ describe('WorkerAgent', () => {
         // classified summary must NOT be that (issue: 1,818 vs 2,742).
         { text: step1Text + step2Text, stepsCount: 2 },
       );
-      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const worker = makeWorker(mockModel, createMockCtx(), skills);
       const result = await worker.run(task('nf-2'), {});
       expect(result.status).toBe('completed');
       expect(result.summary).toBe(step2Text);
@@ -193,12 +206,12 @@ describe('WorkerAgent', () => {
 
     it('T3: exactly 8 chars after trim passes; 7 or less fails', async () => {
       mockSteps([{ text: '12345678', finishReason: 'stop' }]);
-      const at = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3a'), {});
+      const at = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-3a'), {});
       expect(at.status).toBe('completed');
       expect(at.summary).toBe('12345678');
 
       mockSteps([{ text: '1234567', finishReason: 'stop' }]);
-      const below = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3b'), {});
+      const below = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-3b'), {});
       expect(below.status).toBe('failed');
       expect(below.error).toContain('without done/fail');
     });
@@ -206,7 +219,7 @@ describe('WorkerAgent', () => {
     it('T3: empty or whitespace-only final text fails (the trim bar is on content, not raw length)', async () => {
       for (const text of ['', '        ']) {
         mockSteps([{ text, finishReason: 'stop' }]);
-        const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3c'), {});
+        const result = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-3c'), {});
         expect(result.status).toBe('failed');
         expect(result.error).toContain('without done/fail');
       }
@@ -214,7 +227,7 @@ describe('WorkerAgent', () => {
 
     it('T3: punctuation-only text counts by length — 8 marks pass (conservative, per issue #131 definition)', async () => {
       mockSteps([{ text: '!!!!!!!!', finishReason: 'stop' }]);
-      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-3d'), {});
+      const result = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-3d'), {});
       expect(result.status).toBe('completed');
       expect(result.summary).toBe('!!!!!!!!');
     });
@@ -230,7 +243,7 @@ describe('WorkerAgent', () => {
           toolResults: [{ toolCallId: 'tc-1', toolName: 'update_progress', result: 'ok' }],
         },
       ]);
-      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-4a'), {});
+      const result = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-4a'), {});
       expect(result.status).toBe('failed');
       expect(result.error).toContain('without done/fail');
     });
@@ -246,7 +259,7 @@ describe('WorkerAgent', () => {
           usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
         } as any;
       }) as any);
-      const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const worker = makeWorker(mockModel, createMockCtx(), skills);
       const runPromise = worker.run(task('nf-4b'), {});
       // Abort lands between the step and the loop's resolution — the same
       // instant the real external cancel would.
@@ -259,7 +272,7 @@ describe('WorkerAgent', () => {
     it('T5: finishReason other than stop fails — length, other, unknown, missing', async () => {
       for (const finishReason of ['length', 'other', 'unknown', undefined]) {
         mockSteps([{ text: 'text long enough for the bar', ...(finishReason !== undefined && { finishReason }) }]);
-        const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-5'), {});
+        const result = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-5'), {});
         expect(result.status).toBe('failed');
         expect(result.error).toContain('without done/fail');
         expect(result.completionSource).toBeUndefined();
@@ -268,7 +281,7 @@ describe('WorkerAgent', () => {
 
     it('T6: hitting the step cap fails even with a valid stop and text — message unchanged', async () => {
       mockSteps([{ text: 'the full report was delivered right at the cap', finishReason: 'stop' }], { stepsCount: 2 });
-      const worker = new WorkerAgent(
+      const worker = makeWorker(
         mockModel,
         createMockCtx({ config: { providers: {}, controller: {}, worker: { maxTurns: 2 } } as any }),
         skills,
@@ -281,7 +294,7 @@ describe('WorkerAgent', () => {
     it('T7: explicit done/fail results are unchanged and carry no annotation', async () => {
       // done: the tool callback writes the terminal result mid-run; the run
       // must return exactly what it wrote — nothing about the classification.
-      const doneWorker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const doneWorker = makeWorker(mockModel, createMockCtx(), skills);
       vi.mocked(streamText).mockImplementation(((_opts: any) => {
         doneWorker.complete('Task finished');
         return {
@@ -294,7 +307,7 @@ describe('WorkerAgent', () => {
       const doneResult = await doneWorker.run(task('nf-7a'), {});
       expect(doneResult).toEqual({ status: 'completed', summary: 'Task finished' });
 
-      const failWorker = new WorkerAgent(mockModel, createMockCtx(), skills);
+      const failWorker = makeWorker(mockModel, createMockCtx(), skills);
       vi.mocked(streamText).mockImplementation(((_opts: any) => {
         failWorker.fail('Something went wrong');
         return {
@@ -312,7 +325,7 @@ describe('WorkerAgent', () => {
       // mockStreamResponse fires NO onStepFinish — the loop's aggregate has
       // text, but no sealed step exists to classify.
       mockStreamResponse('a long enough text that would pass the bar');
-      const result = await new WorkerAgent(mockModel, createMockCtx(), skills).run(task('nf-8'), {});
+      const result = await makeWorker(mockModel, createMockCtx(), skills).run(task('nf-8'), {});
       expect(result.status).toBe('failed');
       expect(result.error).toContain('without done/fail');
     });
@@ -323,7 +336,7 @@ describe('WorkerAgent', () => {
     // Unset → unlimited → collectLoop receives maxSteps: undefined (no
     // stepCountIs condition is armed at all — resolveMaxTurns folded
     // Infinity away before it could reach the SDK).
-    const uncapped = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const uncapped = makeWorker(mockModel, createMockCtx(), skills);
     const uncappedSpy = vi
       .spyOn(uncapped as any, 'collectLoop')
       .mockResolvedValue({ text: 'x', steps: 1 } as any);
@@ -334,7 +347,7 @@ describe('WorkerAgent', () => {
     expect((uncappedSpy.mock.calls[0][0] as { maxSteps?: number }).maxSteps).toBeUndefined();
 
     // A valid positive integer reaches the loop as-is.
-    const capped = new WorkerAgent(
+    const capped = makeWorker(
       mockModel,
       createMockCtx({ config: { providers: {}, controller: {}, worker: { maxTurns: 4 } } as any }),
       skills,
@@ -352,7 +365,7 @@ describe('WorkerAgent', () => {
   it('reports failure with the step limit when a small configured cap is exhausted', async () => {
     mockStreamResponse('ran out of budget', [], 2);
 
-    const worker = new WorkerAgent(
+    const worker = makeWorker(
       mockModel,
       createMockCtx({ config: { providers: {}, controller: {}, worker: { maxTurns: 2 } } as any }),
       skills,
@@ -370,7 +383,7 @@ describe('WorkerAgent', () => {
   it('should default toolChoice to auto when not configured', async () => {
     mockStreamResponse('some text');
 
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     await worker.run(
       { id: 't-tc1', title: 'test', description: 'test', workerId: 'w-tc1', priority: 'normal', status: 'running', createdAt: Date.now() },
       {},
@@ -384,7 +397,7 @@ describe('WorkerAgent', () => {
   it('should pass configured toolChoice through to the LLM call', async () => {
     mockStreamResponse('some text');
 
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills, 'auto');
+    const worker = makeWorker(mockModel, createMockCtx(), skills, 'auto');
     await worker.run(
       { id: 't-tc2', title: 'test', description: 'test', workerId: 'w-tc2', priority: 'normal', status: 'running', createdAt: Date.now() },
       {},
@@ -396,7 +409,7 @@ describe('WorkerAgent', () => {
   it('should return failed when abort signal is already set before run', async () => {
     mockStreamResponse('');
 
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     worker.abort();
 
     const result = await worker.run(
@@ -409,7 +422,7 @@ describe('WorkerAgent', () => {
   });
 
   it('should return terminal result when complete() called via done tool', async () => {
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
 
     // Simulate: LLM calls done tool → complete() is invoked during stream
     vi.mocked(streamText).mockImplementation(((_opts: any) => {
@@ -453,7 +466,7 @@ describe('WorkerAgent', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'wayang-wa-ws-'));
     try {
       const ctx = createMockCtx({ sessionDir: tempDir });
-      const worker = new WorkerAgent(mockModel, ctx, skills, undefined, tempDir);
+      const worker = makeWorker(mockModel, ctx, skills, undefined, tempDir);
       await worker.run(
         {
           id: 't-ws', title: 'test', description: 'workspace stamp',
@@ -494,7 +507,7 @@ describe('WorkerAgent', () => {
     try {
       // Mock ctx sessionId is 'test-session' — every entry must carry it
       const ctx = createMockCtx({ sessionDir: tempDir });
-      const worker = new WorkerAgent(mockModel, ctx, skills);
+      const worker = makeWorker(mockModel, ctx, skills);
       await worker.run(
         { id: 't-sid', title: 'test', description: 'test session id', workerId: 'w-sid', priority: 'normal', status: 'running', createdAt: Date.now() },
         {},
@@ -611,7 +624,7 @@ describe('WorkerAgent controller-message injection', () => {
         },
       });
 
-      w.current = new WorkerAgent(mockModel, ctx, skills);
+      w.current = makeWorker(mockModel, ctx, skills);
       await w.current.run(task('inj-1', 'do the thing'), {});
       const worker = w.current;
 
@@ -651,7 +664,7 @@ describe('WorkerAgent controller-message injection', () => {
         },
       });
 
-      w.current = new WorkerAgent(mockModel, ctx, skills);
+      w.current = makeWorker(mockModel, ctx, skills);
       await w.current.run(task('inj-2a', 'first stage'), {});
       // Second stage on the same worker (assignToExistingWorker path): the
       // conversation carries forward, the inbox is empty.
@@ -694,7 +707,7 @@ describe('WorkerAgent controller-message injection', () => {
       const ctx = createMockCtx({ sessionDir: tempDir });
       const captured = mockStepLoop({ replies: ['r0', 'r1', 'r2'] });
 
-      const worker = new WorkerAgent(mockModel, ctx, skills);
+      const worker = makeWorker(mockModel, ctx, skills);
       await worker.run(task('inj-3', 'quiet task'), {});
 
       expect(captured.requests).toEqual([
@@ -750,7 +763,7 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
 
   it('no per-step forwarding: the step text is reported once after 3 minutes, clipped to 200 characters (JS .length)', async () => {
     const release = parkedStep('𝄞'.repeat(MAX_PROGRESS_CHARS / 2 + 50));
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     const onProgress = vi.fn();
     const runPromise = worker.run({ ...TASK }, {}, onProgress);
     await flush();
@@ -773,7 +786,7 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
 
   it('an explicit update_progress reports at once, covers the earlier text and resets the silence window', async () => {
     const release = parkedStep('text sealed before the call');
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     const onProgress = vi.fn();
     const runPromise = worker.run({ ...TASK }, {}, onProgress);
     await flush();
@@ -795,10 +808,10 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
   });
 
   it('reportProgress declines outside a run and after abort (the engine then emits directly)', async () => {
-    expect(new WorkerAgent(mockModel, createMockCtx(), skills).reportProgress('no run')).toBe(false);
+    expect(makeWorker(mockModel, createMockCtx(), skills).reportProgress('no run')).toBe(false);
 
     const release = parkedStep('some text');
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     const onProgress = vi.fn();
     const runPromise = worker.run({ ...TASK }, {}, onProgress);
     await flush();
@@ -819,7 +832,7 @@ describe('WorkerAgent progress fallback (the shared 3-minute idle rule)', () => 
         usage: Promise.resolve({ inputTokens: 10, outputTokens: 5 }),
       };
     }) as any);
-    const worker = new WorkerAgent(mockModel, createMockCtx(), skills);
+    const worker = makeWorker(mockModel, createMockCtx(), skills);
     const onProgress = vi.fn();
     await worker.run({ ...TASK }, {}, onProgress); // ends without done/fail
     await vi.advanceTimersByTimeAsync(PROGRESS_FALLBACK_MS);

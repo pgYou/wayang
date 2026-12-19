@@ -1,4 +1,4 @@
-import type { BaseWayangState } from '../../infra/state/base-state';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { conversationToSdkMessages } from './utils/conversation-to-sdk-messages';
 import { estimateTokens, estimateConversationTokens, estimateEntryTokens, extractContentText } from './utils/estimate-tokens';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
@@ -71,9 +71,9 @@ function retainedStartIdx(conversation: ConversationEntry[], minTokens: number, 
 
 /**
  * Token budget for recent entries to keep alongside the summary on restore.
- * Shared by the state-layer restore() windowing (controller/worker) so the
- * on-disk window and the in-memory compaction agree on how much recent
- * context survives.
+ * Shared by resolveContextStart (the restore-time start of the LLM zone) so
+ * the restored zone and an in-run compaction agree on how much recent context
+ * survives.
  *
  * Scaled to the window like the retained zone: clamp(windowTokens × 25%,
  * 4k, 20k). A fixed 20k would already exceed the 60% compaction threshold
@@ -88,6 +88,18 @@ export function recentTokenBudget(windowTokens: number): number {
 export const COMPACT_MAX_RETRIES = 2;
 
 // --- ContextManager ---
+
+/**
+ * Where the ContextManager reads the conversation from and appends to: the
+ * agent's state. The records live in the list; appends go through the state so
+ * they are stamped and announced like every other write.
+ */
+export interface ConversationSource {
+  readonly conversation: AppendOnlyList<ConversationEntry>;
+  /** Session id stamped on the compaction marker and the summary entry. */
+  readonly sessionId: string;
+  appendEntries(entries: readonly ConversationEntry[]): ConversationEntry[];
+}
 
 export class ContextManager {
   /** Context window budget (input side) — NOT an output cap. Distinct from the
@@ -104,28 +116,24 @@ export class ContextManager {
   private compactSummary: string | null = null;
 
   /**
-   * True once a compaction is active: getMessages() then replays only the
-   * verbatim zone. Distinct from compactSummary because the current format
-   * has no system-prompt summary to key off.
+   * 起点（issue #124）：列表里从第几条到最后一条是给模型的（「起点 → 最后一条正式记录」）。
+   * ContextManager 不持有记录，只记这一个位置。
+   *
+   * - 新对话：1。
+   * - 恢复：state 恢复对话时算一次（resolveContextStart），ContextManager 用 adoptStart 接过来。
+   * - 压缩：挪到保留的第一条。标记和摘要记录追加在保留区之后。
+   * - 截半：挪到倒数第 keep 条。
+   *
+   * 每次挪起点都不删记录——记录只在列表里，列表只追加。
    */
-  private compacted = false;
+  private start = 1;
 
   /**
-   * Index into the conversation array: entries from this index onward form the
-   * "verbatim zone" — entries sent to the LLM as-is alongside the summary.
-   *
-   * Semantics (unified):
-   * - After compact(): the start of the retained recent entries. Everything
-   *   before it lives on in the summary entry (and in the append-only JSONL
-   *   history); the compact marker and the summary entry are appended after
-   *   the retained zone.
-   * - After restoreCompact(): 0. The state layer has already sliced the
-   *   in-memory conversation to the restore window, so the whole array IS
-   *   the verbatim zone.
-   *
-   * Updated together with `compacted`.
+   * 这一轮压缩从哪儿开始算（「窗口」的起点）。恢复时它和起点相同（恢复算出来的那一段）；
+   * 压缩只挪起点、不挪它——所以连续压缩时，摘要覆盖的始终是「恢复出来的那一段到现在」，
+   * 和过去内存里的整段对话是同一个范围。
    */
-  private compactStartIdx = 0;
+  private windowStart = 1;
 
   /**
    * Last real provider-reported prompt size (inputTokens of the most recent
@@ -136,7 +144,7 @@ export class ContextManager {
   private lastReportedTokens: number | null = null;
 
   constructor(
-    private state: BaseWayangState,
+    private source: ConversationSource,
     private staticPrompt: string,
     contextWindowTokens?: number,
   ) {
@@ -170,23 +178,54 @@ export class ContextManager {
     return this.compactSummary ? `\n\n[Conversation Summary]\n${this.compactSummary}` : '';
   }
 
+  /** 这份对话。 */
+  get conversation(): AppendOnlyList<ConversationEntry> {
+    return this.source.conversation;
+  }
+
   /**
-   * Build messages for the LLM.
+   * Build messages for the LLM: the conversation from the start position on —
+   * the retained recent entries, followed (after a compaction) by the compact
+   * marker and the summary entry. Everything before the start is covered by
+   * the summary.
    *
-   * If no compaction has occurred, converts the full conversation.
-   * If compacted, converts only the verbatim zone (entries from
-   * compactStartIdx on) — the retained recent entries, followed by the compact
-   * marker and the summary entry. Everything before the zone is covered by the
-   * summary. No backward scanning — uses the cached compactStartIdx.
+   * 现读现转，不留缓存：读的动作是列表内存里的一次数组切片，拿到的是那一刻的引用数组，
+   * 不碰文件、不复制记录。
    */
   getMessages() {
-    const conversation = this.state.get<ConversationEntry[]>('conversation');
+    return conversationToSdkMessages(this.zoneEntries());
+  }
 
-    if (!this.compacted) {
-      return conversationToSdkMessages(conversation);
-    }
+  /** 给模型的那一段：起点到最后一条正式记录。待转正的那条读不到。 */
+  zoneEntries(): ConversationEntry[] {
+    return this.source.conversation.readFrom(this.start);
+  }
 
-    return conversationToSdkMessages(conversation.slice(this.compactStartIdx));
+  /** 那一段有多少条。 */
+  zoneLength(): number {
+    const count = this.source.conversation.count();
+    return Math.max(0, count - this.start + 1);
+  }
+
+  /** 压缩拿去做摘要的那一段：从窗口起点到最后一条正式记录。 */
+  windowEntries(): ConversationEntry[] {
+    return this.source.conversation.readFrom(this.windowStart);
+  }
+
+  /** 那一段有多少条。 */
+  windowLength(): number {
+    const count = this.source.conversation.count();
+    return Math.max(0, count - this.windowStart + 1);
+  }
+
+  /** 起点现在在第几条。 */
+  getStart(): number {
+    return this.start;
+  }
+
+  /** 接过恢复时算好的起点（state 恢复对话时算的）：给模型的那一段和压缩的窗口都从这儿开始。 */
+  adoptStart(start: number): void {
+    this.start = this.windowStart = Math.max(1, Math.floor(start));
   }
 
   /** Record the provider-reported prompt size (inputTokens) of the latest step. */
@@ -197,24 +236,21 @@ export class ContextManager {
   }
 
   /**
-   * Compaction fallback: keep only the newest `keep` entries in memory (the
-   * JSONL file is untouched). Keeps the context manager's own bookkeeping
-   * consistent with the shortened array:
-   * - compactStartIdx shifts by the number of removed entries, so the
-   *   verbatim zone still starts right after the active summary instead of
-   *   pointing past the end (which silently sent no recent history at all);
-   * - the real-usage high-water mark is cleared, so the next loop does not
-   *   judge the context full again on a stale value and truncate repeatedly.
+   * 截半：起点挪到倒数第 `keep` 条，给模型的那一段只剩最新的这些。
+   * 记录一条不删——页面上的历史不受影响，列表的长度不变。
+   * The real-usage high-water mark is cleared, so the next loop does not
+   * judge the context full again on a stale value and truncate repeatedly.
    *
-   * Returns the number of entries removed (0 when nothing was cut).
+   * Returns the number of entries that dropped out of the LLM zone (0 when nothing was cut).
    */
   truncateHistory(keep: number): number {
-    const conversation = this.state.get<ConversationEntry[]>('conversation') ?? [];
     const keepCount = Math.max(0, Math.floor(keep));
-    const removed = conversation.length - keepCount;
+    const count = this.source.conversation.count();
+    const newStart = keepCount > 0 ? Math.max(1, count - keepCount + 1) : count + 1;
+    const removed = newStart - this.start;
     if (removed <= 0) return 0;
-    this.state.set('conversation', keepCount > 0 ? conversation.slice(-keepCount) : []);
-    this.compactStartIdx = Math.max(0, this.compactStartIdx - removed);
+    // 截半之后留下的这一段就是全部：下次压缩从这儿开始算。
+    this.start = this.windowStart = newStart;
     this.lastReportedTokens = null;
     return removed;
   }
@@ -322,16 +358,13 @@ export class ContextManager {
   /**
    * Restore the compaction state of a legacy session (the format that kept the
    * summary only in the system prompt): the state layer hands the summary back
-   * and the whole restore window is the verbatim zone.
+   * and it goes into the system prompt.
    *
    * Current-format sessions never call this — their summary already sits inside
-   * the windowed conversation as a `user` entry, so the default (`compacted`
-   * false) replays it as-is.
+   * the LLM zone as a `user` entry and is replayed as-is.
    */
   restoreCompact(summary: string): void {
     this.compactSummary = summary;
-    this.compacted = true;
-    this.compactStartIdx = 0;
   }
 
   /** Get the cached compaction summary, or null if no compaction is active. */
@@ -363,33 +396,30 @@ export class ContextManager {
     summarizer: (entries: any[]) => Promise<string>,
     meta?: { model?: string },
   ): Promise<{ skipped: boolean; keptEntries: number }> {
-    const conversation = this.state.get<ConversationEntry[]>('conversation');
-    if (conversation.length < 4) return { skipped: true, keptEntries: conversation.length };
+    // 摘要覆盖的是整个窗口（恢复出来的那一段到现在），不只是给模型的那一段。
+    const window = this.windowEntries();
+    if (window.length < 4) return { skipped: true, keptEntries: window.length };
 
     const keepStartIdx = retainedStartIdx(
-      conversation,
+      window,
       retainedMinTokens(this.contextWindowTokens),
       retainedMaxTokens(this.contextWindowTokens),
     );
     // The whole conversation fits the retained budget — a summary would only
     // repeat what is already sent verbatim, so leave everything untouched.
-    if (keepStartIdx === 0) return { skipped: true, keptEntries: conversation.length };
+    if (keepStartIdx === 0) return { skipped: true, keptEntries: window.length };
 
-    // Range of entries covered by the summary — the in-memory conversation at
-    // compaction time (which may itself be a post-restore window). Captured
-    // before the marker/summary appends below, which mutate the live array.
-    const fromEntryId = conversation[0]?.uuid;
-    const toEntryId = conversation[conversation.length - 1]?.uuid;
-    const summarizedTokenCount = estimateConversationTokens(conversation);
-    const keptEntries = conversation.length - keepStartIdx;
+    // Range of entries covered by the summary. Captured before the
+    // marker/summary appends below.
+    const fromEntryId = window[0]?.uuid;
+    const toEntryId = window[window.length - 1]?.uuid;
+    const summarizedTokenCount = estimateConversationTokens(window);
+    const keptEntries = window.length - keepStartIdx;
+    // 起点以压缩这一刻列表的位置为准：摘要要跑一会儿，期间列表可能还在长。
+    const windowStart = this.windowStart;
 
-    const summary = await summarizer(conversation);
+    const summary = await summarizer(window);
 
-    // Cache the retained zone. The marker and the summary entry are appended
-    // right after it, so slicing from keepStartIdx replays:
-    // [retained entries][compact marker][summary user entry].
-    this.compacted = true;
-    this.compactStartIdx = keepStartIdx;
     // A legacy restored summary is folded into the new summary by the
     // summarizer input (compactContext passes it in), so it must not stay in
     // the system prompt as well.
@@ -399,14 +429,14 @@ export class ContextManager {
     this.lastReportedTokens = null;
 
     const markerTs = nowISO();
-    const sessionId = this.state.get<string>('runtimeState.session.id') ?? '';
+    const sessionId = this.source.sessionId;
     const summaryEntryUuid = generateId('u');
 
     // Append the compact marker — a normal system entry persisted to JSONL.
     // The marker is a chain boundary: parentId stays null (the shared
     // applyAppendEnvelope in the state layer) and the summary entry anchors to
     // null too.
-    this.state.append('conversation', {
+    const marker: ConversationEntry = {
       type: EEntryType.System,
       uuid: generateId('compact'),
       parentUuid: null,
@@ -426,12 +456,11 @@ export class ContextManager {
         createdAt: markerTs,
         summaryEntryUuid,
       },
-    });
-
+    };
     // The summary rides as a user entry so the message flow itself carries a
     // user turn — the constraint the GLM MaaS gateway enforces (issue #95).
     // Its text starts with [Conversation Summary] so readers can identify it.
-    this.state.append('conversation', {
+    const summaryEntry: ConversationEntry = {
       type: EEntryType.User,
       uuid: summaryEntryUuid,
       parentUuid: null,
@@ -441,7 +470,13 @@ export class ContextManager {
       startedAt: markerTs,
       endedAt: markerTs,
       message: { role: 'user', content: `[Conversation Summary]\n${summary}` },
-    });
+    };
+    // 标记和摘要一次写完，只发一条变更。
+    this.source.appendEntries([marker, summaryEntry]);
+
+    // The retained zone: from its first entry to the end of the list (the
+    // marker and the summary were appended right behind it).
+    this.start = windowStart + keepStartIdx;
 
     return { skipped: false, keptEntries };
   }

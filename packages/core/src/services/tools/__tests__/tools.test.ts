@@ -14,6 +14,7 @@ import { bashTool } from '@/services/tools/bash';
 import { makeTask } from '@/__tests__/helpers';
 import { resolveToolOutputMaxChars } from '@/services/agents/utils/tool-output-clamp';
 
+import { listOf } from './worker-transcript-fixture';
 // Helper to call tool execute
 async function exec(toolObj: any, args: any): Promise<string> {
   return toolObj.execute(args);
@@ -238,10 +239,10 @@ describe('getTaskDetailTool', () => {
     const task = makeTask('t1', { status: 'running' });
     const tool = getTaskDetailTool({
       getTask: () => task,
-      getWorkerConversation: () => [
+      resolveConversation: () => listOf([
         { type: 'user', message: { content: 'hello' } },
         { type: 'assistant', content: 'world' },
-      ],
+      ]),
     });
     const result = await exec(tool, { taskId: 't1' });
     expect(result).toContain('Conversation (2 entries)');

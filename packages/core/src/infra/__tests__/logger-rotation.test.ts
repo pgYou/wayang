@@ -195,7 +195,7 @@ describe('resume flow is unaffected by log rotation', () => {
     await state.restore();
 
     // The full history came back — restore never reads wayang.log.
-    const conversation = state.get<unknown[]>('conversation') ?? [];
+    const conversation = state.readConversation();
     expect(conversation).toHaveLength(2);
 
     await ctx.closeLogger();

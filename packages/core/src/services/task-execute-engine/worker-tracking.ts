@@ -9,6 +9,8 @@ import type {
   WorkerLiveStatus,
 } from '@wayang-ai/protocol';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
 import { summarizeTranscript } from '../worker-transcript';
 import { WorkerAgent } from '../agents/worker-agent';
 import type { PermissionResolutionStatus } from '../permission/permission-transport';
@@ -195,25 +197,28 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
     return { lastActivityAt: summary.lastActivityAt, currentTool: summary.currentTool };
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- controller-side formatters (get-task-detail) read these mixed-vintage entries defensively; changing the return type would cascade into those formatters
-  getWorkerConversation(taskId: string): any[] {
-    for (const [workerId, tId] of this.workerTaskMap) {
-      if (tId === taskId) {
-        const worker = this.workers.get(workerId);
-        return worker?.getConversation() ?? [];
-      }
-    }
-    return [];
-  }
-
   /**
-   * Live in-memory conversation of a worker looked up by worker id (not task
-   * id). Undefined once the worker is no longer tracked — the on-disk
-   * transcript (via the task's workerTranscriptId) takes over then.
+   * 按 workerId 找到它的对话（issue #124）：worker 活着、结束了，都是同一份列表。
+   *
+   * 依次看：活着的实例；这个 id 建过的那一组（新会话里实例 id 就是 workerId）；
+   * 任务里记下的实例 id（旧会话里它和引擎 workerId 不是一个，没建过就在这儿建——
+   * 只记路径，不碰磁盘）。都没有就返回 undefined：没这个 worker，也没有任务提到它。
    */
-  getWorkerConversationByWorkerId(workerId: string): ConversationEntry[] | undefined {
-    const worker = this.workers.get(workerId);
-    return worker === undefined ? undefined : worker.getConversation();
+  resolveWorkerConversation(workerId: string, taskId?: string): AppendOnlyList<ConversationEntry> | undefined {
+    const live = this.workers.get(workerId);
+    if (live !== undefined) return live.getConversationList();
+    if (!isValidWorkerId(workerId)) return undefined;
+
+    const registered = this.ctx.persistence.workers[workerId];
+    if (registered !== undefined) return registered.conversation;
+
+    const tasks = this.list();
+    const task = taskId !== undefined
+      ? tasks.find((t) => t.id === taskId)
+      : tasks.find((t) => t.workerSessionId === workerId || t.workerTranscriptId === workerId);
+    const instanceId = task?.workerTranscriptId ?? task?.workerSessionId;
+    if (instanceId === undefined || !isValidWorkerId(instanceId)) return undefined;
+    return this.ctx.persistence.addWorker(instanceId).conversation;
   }
 
   /**

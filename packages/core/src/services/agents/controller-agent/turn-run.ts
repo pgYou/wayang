@@ -6,7 +6,7 @@
 import { ControllerAgentBase } from './agent-base';
 import { createAddTaskTitleRepair } from './tool-call-repair';
 import { buildAssistantEntry } from '../utils/build-assistant-entry';
-import { applyTurnEnvelope, syncStepTimestamps, type TurnEnvelope } from '../utils/entry-envelope';
+import { syncStepTimestamps } from '../utils/entry-envelope';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
 import type { ControllerSignal } from '@wayang-ai/protocol';
@@ -15,12 +15,13 @@ import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import { signalToEntry } from '../utils/signal-to-entry';
 import { ensureUserTurn } from '../utils/conversation-to-sdk-messages';
+import type { StepHandle } from '../agent-state';
 
 export class ControllerTurnRun extends ControllerAgentBase {
   /**
-   * Run the controller agent — streams reasoning and text deltas into
-   * streamingEntries while updating state, so the UI can show the thinking
-   * as it happens instead of one block when the step is over.
+   * Run the controller agent — streams reasoning and text deltas into the
+   * step being generated (the list's pending entry, issue #124) so the UI can
+   * show the thinking as it happens instead of one block when the step is over.
    */
   async run(signals: ControllerSignal[]): Promise<{ text: string }> {
     // Fresh abort channel per turn: an abort (ESC / RPC) applies to
@@ -56,7 +57,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
       ? turnId
       : signals.find(s => s.rootTurnId !== undefined)?.rootTurnId;
     const causationId = signals[0]?.id;
-    const turnEnv: TurnEnvelope = {
+    this.state.beginTurn({
       turnId,
       ...(rootTurnId !== undefined && { rootTurnId }),
       ...(causationId !== undefined && { causationId }),
@@ -65,29 +66,21 @@ export class ControllerTurnRun extends ControllerAgentBase {
       // attributable to a directory just like worker entries. Undefined only
       // when the context carries no workspace directory.
       ...(this.workspaceSlug !== undefined && { workspaceSlug: this.workspaceSlug }),
-    };
-    this.state.set('dynamicState.currentTurn', turnEnv);
-    this.lastTurnId = turnId;
+    });
     this.recorder.beginTurn();
     // One wake-up = one turn = one read budget (issue #122 §2.5): the count
     // starts over each time the controller is woken, never by a time window.
     this.readBudget?.beginTurn();
-    this.turnInterruptRecorded = false;
 
-    // Append incoming signals to conversation. Signal entries keep their own
-    // lineage (rootTurnId / causationId / actor from the originating worker)
-    // and join the consuming turn via turnId.
-    for (const sig of signals) {
-      const entry = signalToEntry(sig, ts, this.ctx.sessionId);
-      applyTurnEnvelope(entry, turnEnv);
-      this.state.append('conversation', entry);
-    }
+    // Append incoming signals to conversation, in one write. Signal entries
+    // keep their own lineage (rootTurnId / causationId / actor from the
+    // originating worker) and join the consuming turn via turnId — the state
+    // stamps what is missing.
+    this.state.appendEntries(signals.map((sig) => signalToEntry(sig, ts, this.ctx.sessionId)));
 
-    // Clear stale streaming entries from previous run
-    this.state.set('dynamicState.streamingEntries', []);
-
-    // Build a mutable streaming entry to accumulate the deltas in
-    let streamingEntry: AssistantEntry = this.createStreamingEntry();
+    // Claim the slot of the step being generated. Nothing is shown until its
+    // first patch: a step that ends without any output never appears.
+    let step: StepHandle = this.state.beginStep(this.createStreamingEntry());
 
     // Issue #133 layer 1: add_task title repair hook. MUST be built every
     // turn (not in the constructor): resetAbortController() above gave this
@@ -126,58 +119,52 @@ export class ControllerTurnRun extends ControllerAgentBase {
         this.logger.error({ agent: 'controller', err }, 'LLM stream error');
       },
       onStep: (event, meta) => {
-        // A late step-finish that lands after this turn's interrupt record
-        // was persisted would append a complete step BEHIND the interrupt
-        // marker — the turn is over, drop it. Steps landing between the abort
-        // and that record are complete (their tools ran to finish) and are
-        // persisted below; recordUserAbort's uuid dedup guard reconciles them
-        // with any in-flight partial text.
-        if (this.turnInterruptRecorded) return;
-        const streamingEntries = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries');
-        const streamingUuid = streamingEntries?.[0]?.uuid;
-        const entry = buildAssistantEntry(event, this.ctx.sessionId, streamingUuid, {
+        const entry = buildAssistantEntry(event, this.ctx.sessionId, step.uuid, {
           startedAt: meta?.startedAt,
           firstTokenAt: meta?.firstTokenAt,
           temperature: this.resolvedModel.temperature,
           maxOutputTokens: this.resolvedModel.maxOutputTokens,
           recordedToolCalls: (toolCallId) => this.recorder.lookup(toolCallId),
         });
-        applyTurnEnvelope(entry, turnEnv);
         syncStepTimestamps(entry);
-        this.state.append('conversation', entry);
-        // Clear streaming for this step; next chunk will start a fresh entry
-        this.state.set('dynamicState.streamingEntries', []);
+        // The step's slot is committed in place — same uuid, one change. A
+        // step finish that lands after the turn was interrupted finds its
+        // slot already closed: commit is rejected and nothing is written.
+        if (!step.commit(entry)) return;
         // Refresh the status bar's context usage from this step's real usage
         this.updateContextUsage({ inputTokens: event.usage?.inputTokens });
+        // Claim the next step's slot.
+        step = this.state.beginStep(this.createStreamingEntry());
       },
     });
 
     let fullText = '';
-    for await (const chunk of gen) {
-      if (!chunk.text) continue;
-      // When streamingEntries was cleared by onStep, start a fresh streaming entry
-      const current = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries');
-      if (!current || current.length === 0) {
-        streamingEntry = this.createStreamingEntry();
+    try {
+      for await (const chunk of gen) {
+        if (!chunk.text) continue;
+        if (chunk.type === 'reasoning') {
+          step.patch((draft) => {
+            draft.message.reasoning = (draft.message.reasoning ?? '') + chunk.text;
+          });
+        } else {
+          step.patch((draft) => {
+            draft.message.content += chunk.text;
+          });
+          fullText += chunk.text;
+        }
       }
-      if (chunk.type === 'reasoning') {
-        streamingEntry.message.reasoning = (streamingEntry.message.reasoning ?? '') + chunk.text;
+    } finally {
+      if (this.abortController.signal.aborted) {
+        // streamLoop returns cleanly on abort (base-agent catch checks the agent
+        // signal), so an aborted turn lands here: record the interrupt before
+        // the run unwinds.
+        this.recordUserAbort(step);
       } else {
-        streamingEntry.message.content += chunk.text;
-        fullText += chunk.text;
+        // The stream is over: the slot claimed for a next step stays unused.
+        step.drop();
       }
-      this.state.set('dynamicState.streamingEntries', [streamingEntry]);
     }
 
-    // streamLoop returns cleanly on abort (base-agent catch checks the agent
-    // signal), so an aborted turn lands here: record the interrupt before the
-    // run unwinds.
-    if (this.abortController.signal.aborted) {
-      this.recordUserAbort(turnEnv);
-    }
-
-    // Don't clear streamingEntries here — let the next run clear them
-    // to avoid a blank frame between streaming disappearing and conversation appearing
     return { text: fullText };
   }
 
@@ -185,44 +172,36 @@ export class ControllerTurnRun extends ControllerAgentBase {
    * Persist a user interrupt (ESC while busy) of the current turn:
    *  - the in-flight step, if the user had already seen anything from it —
    *    text or thinking — becomes a truncated assistant entry
-   *    (`interrupted: true`) carrying both. A step that had produced neither
-   *    is dropped: nothing to keep, and an empty assistant message risks
-   *    provider rejection on replay. Keeping a thinking-only step is safe
-   *    because the replay layer never sends an interrupted entry's reasoning
-   *    back and substitutes a placeholder for missing text
-   *    (conversation-to-sdk-messages);
+   *    (`interrupted: true`) carrying both, committed in its own place. A step
+   *    that had produced neither is dropped: nothing to keep, and an empty
+   *    assistant message risks provider rejection on replay. Keeping a
+   *    thinking-only step is safe because the replay layer never sends an
+   *    interrupted entry's reasoning back and substitutes a placeholder for
+   *    missing text (conversation-to-sdk-messages);
    *  - an `interrupted` system marker is always appended (the zero-output
    *    case leaves only this marker), replayed to the next turn as an
    *    explicit [USER INTERRUPT] system message;
-   *  - streaming entries are cleared so the live region stops rendering.
+   *  - the streaming row is cleared.
    *
-   * Dedup guard: a partial whose uuid is already in the conversation was
-   * recorded by onStep (abort landed just after step finish) — never append
-   * it twice.
+   * From here the step's handle is dead: a step finish racing in after this
+   * point is rejected by commit (see onStep), so nothing lands behind the
+   * interrupt marker — no separate "turn closed" flag needed.
    */
-  private recordUserAbort(turnEnv: TurnEnvelope): void {
-    // From here the turn is closed: any step finish racing in after this
-    // point would land behind the interrupt marker and is dropped by the
-    // onStep guard. Set BEFORE the appends so nothing interleaves.
-    this.turnInterruptRecorded = true;
+  private recordUserAbort(step: StepHandle): void {
     const ts = nowISO();
-    const streaming = this.state.get<ConversationEntry[]>('dynamicState.streamingEntries') ?? [];
-    const inFlight = streaming[0];
+    const inFlight = this.state.pendingEntry();
     const abortedStep = inFlight?.type === EEntryType.Assistant ? inFlight : undefined;
-    const recordedUuids = new Set(
-      (this.state.get<ConversationEntry[]>('conversation') ?? []).map(e => e.uuid),
-    );
 
-    if (abortedStep && hasVisibleOutput(abortedStep) && !recordedUuids.has(abortedStep.uuid)) {
-      const truncated: ConversationEntry = {
+    if (abortedStep && hasVisibleOutput(abortedStep)) {
+      step.commit({
         ...abortedStep,
         interrupted: true,
         timing: { startedAt: abortedStep.timestamp, endedAt: ts },
         startedAt: abortedStep.timestamp,
         endedAt: ts,
-      };
-      applyTurnEnvelope(truncated, turnEnv);
-      this.state.append('conversation', truncated);
+      });
+    } else {
+      step.drop();
     }
 
     const marker: ConversationEntry = {
@@ -237,10 +216,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
       endedAt: ts,
       actor: { kind: 'user', id: 'user' },
     };
-    applyTurnEnvelope(marker, turnEnv);
-    this.state.append('conversation', marker);
-
-    this.state.set('dynamicState.streamingEntries', []);
+    this.state.appendEntry(marker);
   }
 
   /** Create a fresh streaming entry placeholder (reasoning starts arriving before any text). */

@@ -1,6 +1,7 @@
 import type { TaskDetail, ControllerSignal, InquireQuestion, ActiveWorkerInfo, WorkerLiveStatus } from '@wayang-ai/protocol';
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
 import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
@@ -89,19 +90,11 @@ export interface ControllerToolDeps {
    * `permission.extraWorkspaceRoots` on it (issue #77 audit trail).
    */
   logger?: Logger;
-  /** Get worker conversation entries for a task. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors TaskExecuteEngine.getWorkerConversation's defensive any[]
-  getWorkerConversation?: (taskId: string) => any[];
-  /** Read a worker's on-disk transcript (works after the worker is gone). */
-  readTranscript: (workerId: string) => ConversationEntry[] | null;
-  /** Live in-memory conversation of an engine-tracked worker, by worker id. */
-  getWorkerConversationByWorkerId?: (workerId: string) => ConversationEntry[] | undefined;
-  /** The worker instance's own id (on-disk transcript dir name), while tracked. */
-  getWorkerTranscriptId?: (workerId: string) => string | undefined;
-  /** Windowed (tail-bounded) read of an on-disk transcript. */
-  readTranscriptWindow?: (workerId: string, opts: import('../worker-transcript').TranscriptReadOptions) => import('../worker-transcript').WorkerTranscriptWindow | null;
-  /** Session directory holding `workers/<workerId>/conversation.jsonl`. */
-  sessionDir: string;
+  /**
+   * 按 workerId 找到它的对话（issue #124）：worker 活着、结束了都是一个读法。
+   * 找不到（没这个 worker、也没有任务提到它）返回 undefined。
+   */
+  resolveWorkerConversation: (workerId: string, taskId?: string) => AppendOnlyList<ConversationEntry> | undefined;
   /** Currently tracked workers (for status listings / loud not-found messages). */
   getActiveWorkers?: () => ActiveWorkerInfo[];
   /** Live run flags of an in-memory worker instance, when the type reports them. */
@@ -207,31 +200,17 @@ export function createControllerTools(deps: ControllerToolDeps) {
     }),
     get_task_detail: getTaskDetailTool({
       getTask: deps.getTask,
-      getWorkerConversation: deps.getWorkerConversation,
-      readTranscriptWindow: deps.readTranscriptWindow,
+      resolveConversation: deps.resolveWorkerConversation,
     }),
     read_worker_conversation: readWorkerConversationTool({
-      sessionDir: deps.sessionDir,
-      getWorkerConversationByWorkerId: deps.getWorkerConversationByWorkerId,
-      getWorkerTranscriptId: deps.getWorkerTranscriptId,
-      readTranscriptWindow: (workerId, opts) => {
-        const reader = deps.readTranscriptWindow;
-        if (!reader) throw new Error('readTranscriptWindow dep not wired');
-        return reader(workerId, opts);
-      },
+      resolveConversation: deps.resolveWorkerConversation,
       listWorkers: () => deps.getActiveWorkers?.() ?? [],
       listTasks: () => deps.listTasks(),
     }),
     get_worker_status: getWorkerStatusTool({
       listWorkers: () => deps.getActiveWorkers?.() ?? [],
       listTasks: () => deps.listTasks(),
-      readTranscript: deps.readTranscript,
-      // Same layered activity source read_worker_conversation uses: live
-      // memory while tracked, on-disk jsonl (under the instance's OWN id)
-      // otherwise. Without these the tool reads workers/<engine-id>/ which
-      // never exists and reports null activity for busy workers.
-      getWorkerConversationByWorkerId: deps.getWorkerConversationByWorkerId,
-      getWorkerTranscriptId: deps.getWorkerTranscriptId,
+      resolveConversation: deps.resolveWorkerConversation,
       getLiveStatus: deps.getWorkerLiveStatus,
     }),
     update_task: updateTaskTool({ updateTask: deps.updateTask }),

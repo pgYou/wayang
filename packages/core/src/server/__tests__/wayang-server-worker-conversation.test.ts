@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { WayangConfig, WorkerConversationPage } from '@wayang-ai/protocol';
+import { FilePersistenceManager } from '@/infra/persistence/file-persistence-manager';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
+import type { AppendOnlyList } from '@/infra/persistence/append-only-list';
 
 /**
  * Handler-layer tests for the read-only `worker_conversation` RPC (the desktop
@@ -13,12 +16,13 @@ import type { WayangConfig, WorkerConversationPage } from '@wayang-ai/protocol';
  */
 
 const supervisorStub = {
-  controllerAgent: { subscribe: () => () => {}, getSnapshot: () => undefined },
+  controllerAgent: { subscribe: () => () => {}, getSnapshot: () => undefined, readConversation: () => [] },
   signalQueue: { subscribe: () => () => {}, getSnapshot: () => [] },
   engine: {
     subscribe: () => () => {},
     getSnapshot: () => [],
-    getWorkerConversationByWorkerId: vi.fn(),
+    /** The one lookup the handler makes (issue #124): a worker's conversation list, live or not. */
+    resolveWorkerConversation: vi.fn(),
     list: vi.fn(),
   },
   ctx: { sessionId: 'sess-rpc', sessionDir: '', workspaceDir: '/tmp/ws' },
@@ -105,7 +109,18 @@ async function bootServer(): Promise<{ client: RpcClient; dispose: () => Promise
   };
 }
 
-/** Write a worker's transcript where WorkerState puts it: `<sessionDir>/workers/<id>/conversation.jsonl`. */
+function liveList(entries: ConversationEntry[]): AppendOnlyList<ConversationEntry> {
+  const list = new MemoryAppendOnlyList<ConversationEntry>('conversation', (e) => e.uuid);
+  list.appendAll(entries);
+  return list;
+}
+
+/** The conversation list of a worker whose records are already on disk. */
+function filedList(workerId: string): AppendOnlyList<ConversationEntry> {
+  return new FilePersistenceManager(transcriptDir).addWorker(workerId).conversation;
+}
+
+/** Write a worker's transcript where the session files it: `<sessionDir>/workers/<id>/conversation.jsonl`. */
 function writeTranscript(workerId: string, entries: ConversationEntry[]): void {
   const dir = join(transcriptDir, 'workers', workerId);
   mkdirSync(dir, { recursive: true });
@@ -113,13 +128,13 @@ function writeTranscript(workerId: string, entries: ConversationEntry[]): void {
 }
 
 beforeEach(() => {
-  supervisorStub.engine.getWorkerConversationByWorkerId.mockReset().mockReturnValue(undefined);
+  supervisorStub.engine.resolveWorkerConversation.mockReset().mockReturnValue(undefined);
   supervisorStub.engine.list.mockReset().mockReturnValue([]);
 });
 
 describe('worker_conversation RPC (mocked supervisor)', () => {
   it('serves a tracked worker from its live conversation', async () => {
-    supervisorStub.engine.getWorkerConversationByWorkerId.mockReturnValue(LIVE);
+    supervisorStub.engine.resolveWorkerConversation.mockReturnValue(liveList(LIVE));
     const { client, dispose } = await bootServer();
     try {
       const page = await client.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId: 'w-1' });
@@ -130,7 +145,7 @@ describe('worker_conversation RPC (mocked supervisor)', () => {
   });
 
   it('pages from the offset a poll would send — usually nothing new', async () => {
-    supervisorStub.engine.getWorkerConversationByWorkerId.mockReturnValue(LIVE);
+    supervisorStub.engine.resolveWorkerConversation.mockReturnValue(liveList(LIVE));
     const { client, dispose } = await bootServer();
     try {
       const page = await client.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId: 'w-1', offset: 3 });
@@ -143,9 +158,10 @@ describe('worker_conversation RPC (mocked supervisor)', () => {
     }
   });
 
-  it("falls back to the on-disk transcript under the task's workerTranscriptId once the worker is gone", async () => {
+  it("reads the conversation filed under the task's workerTranscriptId once the worker is gone", async () => {
     writeTranscript('agent-abc', LIVE.slice(0, 2));
-    supervisorStub.engine.list.mockReturnValue([{ id: 'task-1', workerTranscriptId: 'agent-abc' }]);
+    supervisorStub.engine.resolveWorkerConversation.mockImplementation((_workerId: string, taskId?: string) =>
+      taskId === 'task-1' ? filedList('agent-abc') : undefined);
     const { client, dispose } = await bootServer();
     try {
       const page = await client.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId: 'w-1', taskId: 'task-1' });
@@ -158,6 +174,8 @@ describe('worker_conversation RPC (mocked supervisor)', () => {
 
   it('reports found=false instead of pretending when there is neither a live worker nor a transcript', async () => {
     writeTranscript('w-known', LIVE.slice(0, 1));
+    supervisorStub.engine.resolveWorkerConversation.mockImplementation((workerId: string) =>
+      workerId === 'w-known' ? filedList('w-known') : undefined);
     const { client, dispose } = await bootServer();
     try {
       // Untracked id used as the transcript id directly.
@@ -165,7 +183,7 @@ describe('worker_conversation RPC (mocked supervisor)', () => {
       expect(known).toMatchObject({ total: 1, found: true });
       const missing = await client.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId: 'w-nope' });
       expect(missing).toEqual({ entries: [], total: 0, head: null, found: false });
-      // Path traversal never reaches the filesystem: refused by the transcript reader.
+      // Path traversal never reaches the filesystem: refused by the id guard.
       const traversal = await client.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId: '../w-known' });
       expect(traversal.found).toBe(false);
     } finally {

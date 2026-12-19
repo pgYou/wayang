@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { TaskDetail } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { defineTool, safeExecute } from './common';
 import {
   MAX_TRANSCRIPT_RESULT_CHARS,
@@ -8,11 +9,9 @@ import {
   buildTruncationNotice,
   buildWindowMeta,
   renderEntriesFitting,
-  selectWindow,
   shrinkWindow,
-  type TranscriptReadOptions,
-  type WorkerTranscriptWindow,
 } from '../worker-transcript';
+import { recent } from '../conversation/list-read';
 
 /** Output chars reserved for headers, notices and the meta line. */
 const OUTPUT_OVERHEAD_CHARS = 1_500;
@@ -25,24 +24,19 @@ const DEFAULT_MAX_CHARS = 200;
 export interface GetTaskDetailDeps {
   /** Get a single task by id. */
   getTask: (taskId: string) => TaskDetail | undefined;
-  /** Get worker conversation entries for a running/completed task (in-memory). */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors TaskExecuteEngine.getWorkerConversation's defensive any[] (mixed-vintage entries read defensively below)
-  getWorkerConversation?: (taskId: string) => any[];
   /**
-   * Windowed read of a worker's on-disk transcript (by the worker's own
-   * directory id). Used as a fallback when the in-memory conversation is gone
-   * (worker finished / cancelled), so the controller can still see the scene
-   * it was blind to before issue #16. Null when the file does not exist.
+   * 按 workerId 找到它的对话——活着的、结束的一个读法（issue #124）。
+   * 找不到返回 undefined。
    */
-  readTranscriptWindow?: (workerId: string, opts: TranscriptReadOptions) => WorkerTranscriptWindow | null;
+  resolveConversation?: (workerId: string, taskId?: string) => AppendOnlyList<ConversationEntry> | undefined;
 }
 
 export function getTaskDetailTool(deps: GetTaskDetailDeps) {
   return defineTool({
     description:
       'Get detailed information about a specific task, including its worker conversation. ' +
-      'The conversation comes from the worker\'s live in-memory state while it runs, and from ' +
-      'its on-disk transcript after the worker ended (marked [from transcript]). ' +
+      'The conversation is the worker\'s own record — the same for a running worker and for ' +
+      'one that already ended. ' +
       'The conversation is paginated and truncation is always marked explicitly: ' +
       'offset skips N entries counted back from the newest; output is ordered oldest→newest; ' +
       'type filtering is applied BEFORE pagination. ' +
@@ -83,39 +77,15 @@ export function getTaskDetailTool(deps: GetTaskDetailDeps) {
       const isFull = full === true;
       const requestedLimit = limit ?? DEFAULT_LIMIT;
 
-      // In-memory conversation first (a live worker), then the on-disk
-      // transcript (a worker that already ended and left the engine's map).
-      // The disk transcript lives under the worker instance's OWN id —
-      // task.workerTranscriptId — never the engine id in workerSessionId.
-      let entries: ConversationEntry[] = [];
-      let source: 'memory' | 'transcript' | 'none' = 'none';
-      let incompleteTail = false;
-      let readWindowTruncated = false;
-      if (deps.getWorkerConversation) {
-        entries = deps.getWorkerConversation(taskId) as ConversationEntry[];
-        if (entries.length > 0) source = 'memory';
-      }
-      if (entries.length === 0 && deps.readTranscriptWindow) {
-        const diskIds = [task.workerTranscriptId, task.workerSessionId]
-          .filter((id): id is string => typeof id === 'string');
-        for (const id of [...new Set(diskIds)]) {
-          const win = deps.readTranscriptWindow(id, {
-            need: isFull ? undefined : (offset ?? 0) + requestedLimit,
-          });
-          if (win && win.entries.length > 0) {
-            entries = win.entries;
-            source = 'transcript';
-            incompleteTail = win.incompleteTail;
-            readWindowTruncated = win.windowTruncated;
-            break;
-          }
-        }
-      }
+      // The worker's conversation: one list whether the worker is running or
+      // long gone (issue #124).
+      const list = deps.resolveConversation?.(task.workerSessionId ?? task.workerTranscriptId ?? '', task.id);
+      const entries: ConversationEntry[] = list?.readAll() ?? [];
 
       if (entries.length === 0) return lines.join('\n');
 
       const perEntryCap = isFull ? null : (maxChars ?? DEFAULT_MAX_CHARS);
-      const requested = selectWindow(entries, offset ?? 0, isFull ? entries.length : requestedLimit);
+      const requested = recent(list!, { offset: offset ?? 0, ...(!isFull && { limit: requestedLimit }) });
       // Render newest-first under the tool-output budget: if the requested
       // window cannot fit, the oldest entries are dropped and reported, so the
       // meta can never claim more than the caller actually sees.
@@ -128,29 +98,10 @@ export function getTaskDetailTool(deps: GetTaskDetailDeps) {
       const win = shrinkWindow(requested, rendered.dropped);
       const body = rendered.lines;
 
-      const base = buildWindowMeta(win, { maxChars: perEntryCap, full: isFull, shortenedEntries: rendered.shortened });
-      const meta = {
-        ...base,
-        source,
-        incompleteTail,
-        readWindowTruncated,
-        windowTruncated: base.windowTruncated || readWindowTruncated,
-        truncated: base.truncated || readWindowTruncated,
-      };
+      const meta = buildWindowMeta(win, { maxChars: perEntryCap, full: isFull, shortenedEntries: rendered.shortened });
       lines.push('');
-      let header = buildTranscriptHeader(meta);
-      if (readWindowTruncated) {
-        header = `Conversation (${meta.totalEntries} entries in read window, showing ` +
-          `${meta.startIndex}-${meta.endIndex}; older entries exist beyond the read-window cap)`;
-      }
-      lines.push(`${header}${source === 'transcript' ? ' [from transcript]' : ''}`);
+      lines.push(buildTranscriptHeader(meta));
       lines.push(...body);
-      if (incompleteTail) {
-        lines.push('[note: last entry is incomplete — the transcript is still being written]');
-      }
-      if (readWindowTruncated) {
-        lines.push('[note: transcript read window hit its byte cap — older entries were not read; page back with offset/limit]');
-      }
       const notice = buildTruncationNotice(meta);
       if (notice) lines.push(notice);
       lines.push(`[conversation-meta] ${JSON.stringify(meta)}`);

@@ -25,6 +25,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { workerPersistence } from '@/__tests__/helpers';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,12 +71,17 @@ class TestAcpWorker extends AcpWorkerRun implements IWorkerInstance {
     sessionDir?: string,
     workspaceDir?: string,
   ) {
+    const ctx = createMockCtx({
+      sessionDir: sessionDir ?? '/tmp/acp-test-session',
+      workspaceDir: workspaceDir ?? '/tmp/acp-test-ws',
+    } as any);
     super(
       { type: 'codebuddy', description: 'test acp worker', ...config } as WorkerConfig,
       sessionDir ?? '/tmp/acp-test-session',
       workspaceDir ?? '/tmp/acp-test-ws',
-      createMockCtx({ sessionDir: sessionDir ?? '/tmp/acp-test-session', workspaceDir: workspaceDir ?? '/tmp/acp-test-ws' } as any),
+      ctx,
       skills,
+      workerPersistence(ctx),
     );
     this.policy = {
       cancelGraceMs: 8_000,

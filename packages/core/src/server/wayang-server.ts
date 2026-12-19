@@ -13,7 +13,6 @@ import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget } from '@wayang-ai/protocol/rpc/protocol';
 import { parseConfigUpdateRequest } from '@wayang-ai/protocol';
 import { serializeTurnView, summarizeTurn, DEFAULT_TURN_TEXT_LIMIT } from '../services/conversation/turn-serialize';
-import { readWorkerTranscript } from '../services/worker-transcript';
 import { ConfigUpdateService, applyConfigUpdate } from '../services/config/config-update';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
@@ -100,13 +99,24 @@ export async function runWayangServer(
   const subscriptions = new Map<string, () => void>();
   let nextSubscriptionId = 1;
 
+  // 兼容出口（issue #124 第 5 步删）：老的 `conversation` 切片还整份拿数组——
+  // 对话现在是列表，订阅它本该先给尾部一页、之后只推增量。这里每次变更把整个列表重读一遍。
+  const readWholeConversation = (): unknown[] => supervisor.controllerAgent.readConversation();
+
   rpc.register(METHOD.SUBSCRIBE, (params) => {
     const target = resolveTarget(params.target);
     const path = requiredString(params, 'path');
+    const subscriptionId = `sub-${nextSubscriptionId++}`;
+    if (path === 'conversation') {
+      const data = readWholeConversation();
+      subscriptions.set(subscriptionId, target.subscribe(path, () => {
+        rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target: params.target, path, data: readWholeConversation() });
+      }));
+      return { subscriptionId, data };
+    }
     // Snapshot-then-subscribe, both synchronous — no event can slip between
     // (JS single thread), so clients always see a monotonic value stream.
     const data = target.getSnapshot(path);
-    const subscriptionId = `sub-${nextSubscriptionId++}`;
     subscriptions.set(subscriptionId, target.subscribe(path, (event) => {
       rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target: params.target, path, data: event.data });
     }));
@@ -205,8 +215,10 @@ export async function runWayangServer(
   }));
 
   rpc.register(METHOD.GET_SNAPSHOT, (params) => {
+    const path = requiredString(params, 'path');
+    if (path === 'conversation') return { data: readWholeConversation() }; // 兼容出口，见上
     const target = resolveTarget(params.target);
-    const data = target.getSnapshot(requiredString(params, 'path'));
+    const data = target.getSnapshot(path);
     return { data: data === undefined ? null : data };
   });
 
@@ -240,20 +252,15 @@ export async function runWayangServer(
   rpc.register(METHOD.WORKER_CONVERSATION, params => {
     const workerId = requiredString(params, 'workerId');
     const offset = optionalInt(params, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
-    const live = supervisor.engine.getWorkerConversationByWorkerId(workerId);
-    if (live !== undefined) {
-      return { entries: live.slice(offset), total: live.length, head: live[0]?.uuid ?? null, found: true };
-    }
-    // No longer tracked. The transcript lives under the worker instance's OWN id,
-    // which the task remembers (workerTranscriptId); the given id is the fallback.
     const taskId = params.taskId;
-    const task = typeof taskId === 'string' ? supervisor.engine.list().find(t => t.id === taskId) : undefined;
-    const entries = readWorkerTranscript(supervisor.ctx.sessionDir, task?.workerTranscriptId ?? workerId);
+    // 兼容出口（issue #124 第 5 步删）：worker 活着、结束了都是同一份列表。
+    const list = supervisor.engine.resolveWorkerConversation(workerId, typeof taskId === 'string' ? taskId : undefined);
+    const entries = list?.readAll();
     return {
       entries: entries?.slice(offset) ?? [],
       total: entries?.length ?? 0,
       head: entries?.[0]?.uuid ?? null,
-      found: entries !== null,
+      found: entries !== undefined,
     };
   });
 

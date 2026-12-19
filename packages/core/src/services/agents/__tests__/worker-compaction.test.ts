@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import type { ModelMessage } from 'ai';
 import { WorkerAgent } from '@/services/agents/worker-agent';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx, mockModel } from '@/__tests__/helpers';
-import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
+import { createMockCtx, mockModel, workerPersistence } from '@/__tests__/helpers';
+import { EEntryType, ESystemSubtype, type ToolChoice } from '@wayang-ai/protocol';
 import type { SystemEntry } from '@wayang-ai/protocol/types/conversation';
 
 const skills = new SkillRegistry([]);
@@ -30,6 +30,8 @@ vi.mock('ai', () => ({
 import { streamText, generateText } from 'ai';
 import { asParts } from './stream-parts';
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
+import type { SystemContext } from '@/infra/system-context';
 /** Threshold = 60% of 200k = 120k; BIG usage is above it, SMALL is far below. */
 const WINDOW = 200_000;
 const BIG = { inputTokens: 150_000, outputTokens: 5 };
@@ -122,6 +124,17 @@ function compactMarkers(worker: WorkerAgent): SystemEntry[] {
   );
 }
 
+/** Build a puppet worker the way the engine does: its persistence group comes from its own ctx. */
+function makeWorker(
+  model: ResolvedModel,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  toolChoice?: ToolChoice,
+  workspaceDir?: string,
+): WorkerAgent {
+  return new WorkerAgent(model, ctx, registry, workerPersistence(ctx), toolChoice, workspaceDir);
+}
+
 describe('WorkerAgent context compaction (issue #90)', () => {
   let tempDir: string;
   let ctx: ReturnType<typeof createMockCtx>;
@@ -137,7 +150,7 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  const newWorker = () => new WorkerAgent(model, ctx, skills);
+  const newWorker = () => makeWorker(model, ctx, skills);
 
   it('a) does not compact while the reported usage stays under the threshold', async () => {
     const worker = newWorker();
@@ -268,8 +281,10 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     expect(result).toEqual({ status: 'completed', summary: 'finished after fallback' });
     // Summarizer failed → no marker, history halved in memory, task not aborted.
     expect(compactMarkers(worker)).toHaveLength(0);
-    // 5 entries at compaction time → 2 kept, then the final step appends 1.
-    expect(worker.getConversation()).toHaveLength(3);
+    // 5 entries at compaction time → 2 kept, then the final step appends 1:
+    // the LLM zone holds 3. The records themselves stay — the list keeps all 6.
+    expect((worker as any).contextManager.zoneLength()).toBe(3);
+    expect(worker.getConversation()).toHaveLength(6);
     const warns = vi.mocked(ctx.logger.warn).mock.calls.map((c) => String(c[1]));
     expect(warns.some((m) => m.includes('Compaction failed, falling back to half-truncation'))).toBe(true);
     expect(warns.some((m) => m.includes('Compaction summarizer failed'))).toBe(true);

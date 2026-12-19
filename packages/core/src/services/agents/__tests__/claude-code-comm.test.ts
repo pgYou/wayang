@@ -6,7 +6,7 @@ import { ClaudeCodeWorker } from '@/services/agents/claude-code-worker';
 import type { WorkerConfig, TaskDetail, PermissionConfig } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
 import { SignalQueue } from '@/services/signal/signal-queue';
-import { createMockCtx } from '@/__tests__/helpers';
+import { createMockCtx, workerPersistence } from '@/__tests__/helpers';
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: vi.fn(),
@@ -24,7 +24,9 @@ vi.mock('@/services/agents/claude-code-worker/worker-cli', async (importOriginal
 import { query } from '@anthropic-ai/claude-agent-sdk';
 const mockQuery = vi.mocked(query);
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
 const skills = new SkillRegistry([]);
+import type { SystemContext } from '@/infra/system-context';
 const config: WorkerConfig = { type: 'claude-code', description: 'Test worker' };
 
 const makeTask = (): TaskDetail & { workerId: string } => ({
@@ -68,6 +70,18 @@ async function settle() {
 
 let tempDir: string;
 
+/** Build a claude-code worker the way the engine does: its persistence group comes from its own ctx. */
+function makeClaudeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  model?: ResolvedModel,
+): ClaudeCodeWorker {
+  return new ClaudeCodeWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx), model);
+}
+
 describe('ClaudeCodeWorker controller messaging', () => {
   beforeEach(() => {
     tempDir = mkdtempSync(`${tmpdir()}/wayang-cc-`);
@@ -77,7 +91,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
 
   function makeWorker(cfg: WorkerConfig = config): ClaudeCodeWorker {
     const ctx = createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir });
-    return new ClaudeCodeWorker(cfg, tempDir, tempDir, ctx, skills);
+    return makeClaudeWorker(cfg, tempDir, tempDir, ctx, skills);
   }
 
   it('uses permissionMode default (gate live) only when signal context is wired', async () => {
@@ -401,7 +415,7 @@ describe('ClaudeCodeWorker permission policy (canUseTool)', () => {
    */
   function makeWiredWorker(permission?: PermissionConfig) {
     const ctx = createMockCtx({ sessionDir: userHome, workspaceDir: workspace });
-    const worker = new ClaudeCodeWorker(config, userHome, workspace, ctx, skills);
+    const worker = makeClaudeWorker(config, userHome, workspace, ctx, skills);
     const signalQueue = new SignalQueue(createMockCtx({ sessionDir: userHome, workspaceDir: workspace }));
     worker.setSignalContext({
       signalQueue,

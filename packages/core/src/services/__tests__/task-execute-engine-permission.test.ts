@@ -41,13 +41,14 @@ vi.mock('@/services/agents/worker-agent', () => ({
     run = vi.fn(() => new Promise<any>(() => { /* stays pending */ }));
     abort = vi.fn();
     getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
     getSnapshot = () => undefined;
     constructor(...args: any[]) {
       this.id = `agent-fake-${puppetWorkers.length}`;
-      this.workspaceDir = args[4];
+      this.workspaceDir = args[5];
       puppetWorkers.push(this);
     }
   },
@@ -60,6 +61,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine, type TaskExecuteEngineOptions } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import type { SystemContext } from '@/infra/system-context';
 import { SkillRegistry } from '@/services/skills/registry';
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';

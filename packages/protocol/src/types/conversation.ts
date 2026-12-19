@@ -423,6 +423,59 @@ export interface ConversationIndex {
   byEntryId: Map<string, TurnView>;
 }
 
+// --- Conversation as a paged list (issue #124) ---
+// A conversation is one append-only list that lives as long as the session.
+// Clients read it by cursor and subscribe to its changes through the agent's
+// state (STATE_EVENT); these are the wire shapes of that surface.
+
+/** Which conversation: the controller's, or one worker's. */
+export type ConversationListRef = 'controller' | { worker: string; taskId?: string };
+
+/** Entry kinds the `type` filter of a list read accepts. */
+export type ConversationEntryType = ConversationEntry['type'];
+
+/** `list_read` arguments. */
+export interface ListReadRequest {
+  list: ConversationListRef;
+  /** Read the entries before this cursor (exclusive). */
+  before?: string | null;
+  /** Read from this cursor on (inclusive). */
+  from?: string | null;
+  /** Max entries, default 200, at most 1000. */
+  limit?: number;
+  /** Only entries of this kind. Paging is decided before the filter. */
+  type?: ConversationEntryType;
+}
+
+/** One page of a conversation, plus the entry still being generated. */
+export interface ListPage {
+  /** Committed entries, oldest → newest. */
+  entries: ConversationEntry[];
+  /** The entry being generated — visible already, not in the file yet. */
+  pending: ConversationEntry | null;
+  /** Cursor of this page's first entry; null when the page starts at entry 1. */
+  before: string | null;
+  /** Cursor of the entry after this page's last one; null when the page reaches the end. */
+  after: string | null;
+  /** False when the worker never wrote anything. */
+  found: boolean;
+  /** True only on the closing snapshot a worker's subscribers get when it ends. */
+  closed?: boolean;
+}
+
+/**
+ * A conversation change, delivered as `STATE_EVENT.data`: only what changed.
+ * Exactly one of the three is present.
+ */
+export interface ListChange {
+  /** Entries appended to the end, oldest → newest. */
+  appended?: ConversationEntry[];
+  /** The entry being generated changed (`null`: it is gone). */
+  pending?: ConversationEntry | null;
+  /** The entry being generated became a committed one, at the same place. */
+  committed?: ConversationEntry;
+}
+
 // --- Compat aliases (names used while the view types were first introduced) ---
 
 /** @deprecated Alias — use `TurnToolCallView`. */

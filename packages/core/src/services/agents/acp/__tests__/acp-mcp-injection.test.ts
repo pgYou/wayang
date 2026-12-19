@@ -1,6 +1,7 @@
 /** Worker-level MCP injection, fail-soft degradation and progress routing. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { workerPersistence } from '@/__tests__/helpers';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,11 +37,13 @@ class TestAcpWorker extends AcpWorkerRun implements IWorkerInstance {
 
   constructor(sessionDir: string, config: Partial<WorkerConfig> = {}) {
     const logger: any = createMockLogger();
+    const ctx = createMockCtx({ sessionDir, workspaceDir: sessionDir, logger } as any);
     super(
       { type: 'codebuddy', description: 'test acp worker', ...config } as WorkerConfig,
       sessionDir, sessionDir,
-      createMockCtx({ sessionDir, workspaceDir: sessionDir, logger } as any),
+      ctx,
       skills,
+      workerPersistence(ctx),
     );
     this.testLogger = logger;
   }

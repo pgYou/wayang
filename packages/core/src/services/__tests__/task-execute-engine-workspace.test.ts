@@ -25,13 +25,14 @@ const claudeWorkers: any[] = [];
 vi.mock('@/services/agents/worker-agent', () => ({
   WorkerAgent: class FakeWorkerAgent {
     readonly id: string;
-    /** Mirror the real ctor: (provider, ctx, skills, toolChoice, workspaceDir). */
+    /** Mirror the real ctor: (model, ctx, skills, own, toolChoice, workspaceDir). */
     readonly workspaceDir: string;
     ctorArgs: any[];
     private deferred: { resolve: (r: any) => void } | null = null;
     run = vi.fn(() => new Promise<any>((resolve) => { this.deferred = { resolve }; }));
     abort = vi.fn();
     getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -44,7 +45,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
     };
     constructor(...args: any[]) {
       this.id = `agent-fake-${puppetWorkers.length}`;
-      this.workspaceDir = args[4];
+      this.workspaceDir = args[5];
       this.ctorArgs = args;
       puppetWorkers.push(this);
     }
@@ -63,6 +64,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
     run = vi.fn(() => new Promise<any>(() => { /* stays pending */ }));
     abort = vi.fn();
     getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -79,6 +81,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 import type { TaskDetail } from '@wayang-ai/protocol';
 
@@ -156,7 +159,7 @@ describe('TaskExecuteEngine — task-level workspace execution', () => {
 
     // WorkerAgent's 5th ctor arg is the execution workspace.
     expect(puppetWorkers).toHaveLength(1);
-    expect(puppetWorkers[0].ctorArgs[4]).toBe(ws.path);
+    expect(puppetWorkers[0].ctorArgs[5]).toBe(ws.path);
 
     const tools = firstRunTools(puppetWorkers[0]);
     const pwd = await tools.bash.execute({ command: 'pwd' });
@@ -185,7 +188,7 @@ describe('TaskExecuteEngine — task-level workspace execution', () => {
 
     engine.add(makeTask('t1'));
 
-    expect(puppetWorkers[0].ctorArgs[4]).toBe(processWs);
+    expect(puppetWorkers[0].ctorArgs[5]).toBe(processWs);
 
     const tools = firstRunTools(puppetWorkers[0]);
     writeFileSync(join(processWs, 'proc-marker.txt'), 'process-workspace-marker');
@@ -205,7 +208,7 @@ describe('TaskExecuteEngine — task-level workspace execution', () => {
     expect(legacy.workspace).toBeUndefined();
     engine.add(legacy);
 
-    expect(puppetWorkers[0].ctorArgs[4]).toBe(processWs);
+    expect(puppetWorkers[0].ctorArgs[5]).toBe(processWs);
 
     const tools = firstRunTools(puppetWorkers[0]);
     writeFileSync(join(processWs, 'legacy.txt'), 'legacy-marker');

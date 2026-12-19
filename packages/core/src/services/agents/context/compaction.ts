@@ -8,7 +8,6 @@
 
 import { generateText, type LanguageModel } from 'ai';
 import type { Logger } from '../../../infra/logger';
-import type { BaseWayangState } from '../../../infra/state/base-state';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { COMPACT_MAX_RETRIES, type ContextManager } from '../context-manager';
 import { buildSummaryInput } from '../utils/summarizer-input';
@@ -37,9 +36,7 @@ export const MAX_COMPACTIONS_PER_RUN = 5;
 export const SUMMARIZER_TIMEOUT_MS = 60_000;
 
 export interface ContextCompactionDeps {
-  /** State holding the `conversation` array the marker is appended to. */
-  state: BaseWayangState;
-  /** Owns the compact summary / verbatim-zone index and the marker append. */
+  /** Owns the start of the LLM zone and the compaction window; the marker and the summary are appended through it. */
   contextManager: ContextManager;
   /** Model used for the summarizer call. */
   model: LanguageModel;
@@ -68,16 +65,16 @@ export interface CompactionResult {
 
 /**
  * Compact the conversation: summarize it, append the compact marker and move
- * the verbatim-zone start index — or, when the summarizer fails after
- * COMPACT_MAX_RETRIES attempts, fall back to truncating half of the history
- * in memory (the append-only file is untouched).
+ * the start of the LLM zone — or, when the summarizer fails after
+ * COMPACT_MAX_RETRIES attempts, fall back to cutting half of the zone's
+ * history out of it (the records themselves are untouched).
  */
 export async function compactContext(deps: ContextCompactionDeps): Promise<CompactionResult> {
-  const { state, contextManager, model, logger } = deps;
+  const { contextManager, model, logger } = deps;
   // Same guard as ContextManager.compact(): below four entries there is
   // nothing worth summarizing, and truncation could not keep a pairable
   // history either — report a no-op instead of burning a compaction.
-  const entryCount = (state.get<ConversationEntry[]>('conversation') ?? []).length;
+  const entryCount = contextManager.windowLength();
   if (entryCount < 4) return { outcome: 'skipped' };
   try {
     // Capture the previous summary before compact() replaces it — the
@@ -158,16 +155,16 @@ export async function compactContext(deps: ContextCompactionDeps): Promise<Compa
 }
 
 /**
- * Compaction fallback: keep only the newest half of the history in memory
- * (the JSONL file is untouched). Truncation goes through the context manager
- * so its verbatim-zone index and real-usage mark stay consistent with the
- * shortened array. No-op for very short conversations (nothing to gain).
+ * Compaction fallback: the LLM zone keeps only the newest half of the history
+ * (the records themselves are untouched). Truncation goes through the context
+ * manager so its start position and real-usage mark stay consistent with the
+ * shortened zone. No-op for very short conversations (nothing to gain).
  */
 export function truncateHistoryHalf(
-  deps: Pick<ContextCompactionDeps, 'state' | 'contextManager' | 'logger'>,
+  deps: Pick<ContextCompactionDeps, 'contextManager' | 'logger'>,
 ): CompactionResult {
-  const { state, contextManager, logger } = deps;
-  const total = (state.get<ConversationEntry[]>('conversation') ?? []).length;
+  const { contextManager, logger } = deps;
+  const total = contextManager.windowLength();
   if (total <= 4) return { outcome: 'skipped' };
   const kept = Math.floor(total / 2);
   contextManager.truncateHistory(kept);

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { join, dirname } from 'node:path';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createLogger } from '@/infra/logger';
+import { createMockCtx } from '@/__tests__/helpers';
+import type { WorkspaceRef } from '@/infra/workspace-registry';
 import { WorkerState } from '@/services/agents/worker-state';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 
@@ -40,12 +41,19 @@ function writeConversationJsonl(dir: string, workerId: string, entries: any[]) {
 describe('WorkerState', () => {
   let tempDir: string;
   let state: WorkerState;
-  const logger = createLogger('silent');
   const workerId = 'w-001';
+
+  /** A worker state over this test's session dir, the way the engine builds one. */
+  const makeState = (workspace?: WorkspaceRef): WorkerState => {
+    const ctx = createMockCtx({ sessionDir: tempDir });
+    return new WorkerState(ctx, ctx.persistence.addWorker(workerId), workspace);
+  };
+  /** uuids of the LLM zone: from the start position to the last entry. */
+  const zoneUuids = (s: WorkerState): string[] => s.conversation.readFrom(s.contextStart).map((e) => e.uuid);
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'wayang-test-'));
-    state = new WorkerState(tempDir, workerId, logger);
+    state = makeState();
   });
 
   afterEach(() => {
@@ -54,7 +62,7 @@ describe('WorkerState', () => {
 
   it('should initialize with worker session id', () => {
     expect(state.get('runtimeState.session.id')).toBe(workerId);
-    expect(state.get('conversation')).toEqual([]);
+    expect(state.readConversation()).toEqual([]);
   });
 
   it('should set task info', () => {
@@ -63,36 +71,36 @@ describe('WorkerState', () => {
   });
 
   it('should append conversation entries', () => {
-    state.append('conversation', {
-      type: 'system',
+    state.appendEntry({
+      type: EEntryType.System,
       uuid: 'sys-1',
       parentUuid: null,
       sessionId: workerId,
       timestamp: new Date().toISOString(),
-      subtype: 'task_started',
+      subtype: ESystemSubtype.TaskResult,
       content: 'Task started',
     });
 
-    expect(state.get('conversation')).toHaveLength(1);
+    expect(state.readConversation()).toHaveLength(1);
   });
 
   it('should persist and restore', async () => {
     state.set('runtimeState.task', { id: 't1', description: 'test task' });
-    state.append('conversation', {
-      type: 'system',
+    state.appendEntry({
+      type: EEntryType.System,
       uuid: 'sys-1',
       parentUuid: null,
       sessionId: workerId,
       timestamp: new Date().toISOString(),
-      subtype: 'task_started',
+      subtype: ESystemSubtype.TaskResult,
       content: 'Task started',
     });
 
-    const state2 = new WorkerState(tempDir, workerId, logger);
+    const state2 = makeState();
     await state2.restore();
 
     expect(state2.get('runtimeState.task')).toEqual({ id: 't1', description: 'test task' });
-    expect(state2.get('conversation')).toHaveLength(1);
+    expect(state2.readConversation()).toHaveLength(1);
   });
 
   it('should create worker subdirectory', () => {
@@ -113,16 +121,15 @@ describe('WorkerState', () => {
       makeUser('new-1', 'new message'),
     ]);
 
-    const state2 = new WorkerState(tempDir, workerId, logger);
+    const state2 = makeState();
     await state2.restore();
 
-    const conversation = state2.get('conversation') as any[];
-    const uuids = conversation.map((e) => e.uuid);
-    // Walking back from the marker: light (4 tokens) fits, old-big-2 (20_001)
-    // blows the budget → cut lands between old-big-2 and old-light
-    expect(uuids).not.toContain('old-big-1');
-    expect(uuids).not.toContain('old-big-2');
-    expect(uuids).toEqual(['old-light', 'm-1', 'new-1']);
+    // The LLM zone starts where the walk back from the marker ran out of
+    // budget: light (4 tokens) fits, old-big-2 (20_001) blows it → the start
+    // lands between old-big-2 and old-light. The records themselves all stay.
+    expect(zoneUuids(state2)).toEqual(['old-light', 'm-1', 'new-1']);
+    expect(state2.contextStart).toBe(3);
+    expect(state2.readConversation()).toHaveLength(5);
   });
 
   it('scales the restore budget to the model window (same as the controller state)', async () => {
@@ -144,15 +151,13 @@ describe('WorkerState', () => {
       makeUser('new-1', 'new message'),
     ]);
 
-    const defaultWindow = new WorkerState(tempDir, workerId, logger);
+    const defaultWindow = makeState();
     await defaultWindow.restore();
-    expect((defaultWindow.get('conversation') as any[]).map((e) => e.uuid))
-      .toEqual(['old-6', 'old-7', 'old-8', 'm-1', 'new-1']);
+    expect(zoneUuids(defaultWindow)).toEqual(['old-6', 'old-7', 'old-8', 'm-1', 'new-1']);
 
-    const scaled = new WorkerState(tempDir, workerId, logger);
+    const scaled = makeState();
     await scaled.restore(32_000);
-    expect((scaled.get('conversation') as any[]).map((e) => e.uuid))
-      .toEqual(['old-8', 'm-1', 'new-1']);
+    expect(zoneUuids(scaled)).toEqual(['old-8', 'm-1', 'new-1']);
   });
 
   describe('workspace identity', () => {
@@ -160,13 +165,13 @@ describe('WorkerState', () => {
     const runtimeStatePath = () => join(tempDir, 'workers', workerId, 'runtime-state.json');
 
     it('stamps workspace into runtime-state and reads it back', async () => {
-      const stateWithWs = new WorkerState(tempDir, workerId, logger, workspace);
+      const stateWithWs = makeState(workspace);
       stateWithWs.set('runtimeState.task', { id: 't1', description: 'ship it' });
 
       const onDisk = JSON.parse(readFileSync(runtimeStatePath(), 'utf-8'));
       expect(onDisk.workspace).toEqual(workspace);
 
-      const restored = new WorkerState(tempDir, workerId, logger, workspace);
+      const restored = makeState(workspace);
       await restored.restore();
       expect(restored.get('runtimeState.workspace')).toEqual(workspace);
       expect(restored.get('runtimeState.task')).toEqual({ id: 't1', description: 'ship it' });
@@ -182,7 +187,7 @@ describe('WorkerState', () => {
         }),
       );
 
-      const legacy = new WorkerState(tempDir, workerId, logger);
+      const legacy = makeState();
       await legacy.restore();
       expect(legacy.get('runtimeState.workspace')).toBeUndefined();
       expect(legacy.get('runtimeState.task')).toEqual({ id: 'legacy-task', description: 'old' });
@@ -198,14 +203,14 @@ describe('WorkerState', () => {
         }),
       );
 
-      const stateWithWs = new WorkerState(tempDir, workerId, logger, workspace);
+      const stateWithWs = makeState(workspace);
       await stateWithWs.restore();
       expect(stateWithWs.get('runtimeState.workspace')).toEqual(workspace);
       expect(stateWithWs.get('runtimeState.task')).toEqual({ id: 'legacy-task', description: 'old' });
     });
 
     it('omits workspace when none was resolved', () => {
-      const plain = new WorkerState(tempDir, workerId, logger);
+      const plain = makeState();
       plain.set('runtimeState.task', { id: 't1', description: 'x' });
       const onDisk = JSON.parse(readFileSync(runtimeStatePath(), 'utf-8'));
       expect('workspace' in onDisk).toBe(false);
@@ -222,7 +227,7 @@ describe('WorkerState', () => {
     });
     // dynamicState is ephemeral: a fresh state over the same directory has
     // no snapshot until the agent publishes one.
-    const state2 = new WorkerState(tempDir, workerId, logger);
+    const state2 = makeState();
     await state2.restore();
     expect(state2.get('dynamicState.contextUsage')).toBeNull();
   });
@@ -237,9 +242,10 @@ describe('WorkerState', () => {
       makeSystem('result-ok', ESystemSubtype.TaskResult, 'task finished successfully'),
     ]);
 
-    const state2 = new WorkerState(tempDir, workerId, logger);
+    const state2 = makeState();
     await state2.restore();
 
-    expect(state2.get('conversation')).toHaveLength(4);
+    expect(state2.readConversation()).toHaveLength(4);
+    expect(state2.contextStart).toBe(1);
   });
 });

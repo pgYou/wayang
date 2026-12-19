@@ -3,6 +3,7 @@
 // WorkerWiringEngine.
 
 import type { TaskDetail, WorkerResult } from '@wayang-ai/protocol';
+import type { WorkerPersistence } from '../../infra/persistence/persistence-manager';
 import type { IWorkerInstance } from '../agents/worker-instance';
 import { WorkerAgent } from '../agents/worker-agent';
 import { ClaudeCodeWorker } from '../agents/claude-code-worker';
@@ -139,7 +140,11 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
   // Private: worker spawn + lifecycle
   // ---------------------------------------------------------------------------
 
-  protected createWorker(workerType: string, task: TaskDetail): IWorkerInstance {
+  /**
+   * @param own  这个 worker 实例的持久化对象（对话 + runtime-state）。谁创建 agent，
+   *   谁先建好它的持久化：实例的 id 就是引擎的 workerId，文件在 `workers/<workerId>/` 下。
+   */
+  protected createWorker(workerType: string, task: TaskDetail, own: WorkerPersistence): IWorkerInstance {
     const type = workerType ?? PUPPET_WORKER_TYPE;
     const workspaceDir = this.taskWorkspaceDir(task);
 
@@ -148,6 +153,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
         this.workerModel,
         this.ctx,
         this.skills,
+        own,
         this.ctx.config.worker.toolChoice,
         workspaceDir,
       );
@@ -167,19 +173,19 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     const model = config.model !== undefined ? resolveModelRef(this.ctx.config, config.model) : undefined;
     switch (config.type) {
       case 'claude-code':
-        return new ClaudeCodeWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, model);
+        return new ClaudeCodeWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, own, model);
       // ACP workers: same constructor shape as ClaudeCodeWorker (freeze §7 ①).
       // Construction never spawns — a missing CLI fails fast in run() (C1
       // preflight), so the createWorker stage cannot crash on it.
       case 'acp':
         this.noteUnconsumedWorkerModel(type, model);
-        return new GenericAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
+        return new GenericAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, own);
       case 'codebuddy':
         this.noteUnconsumedWorkerModel(type, model);
-        return new CodebuddyAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
+        return new CodebuddyAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, own);
       case 'opencode':
         this.noteUnconsumedWorkerModel(type, model);
-        return new OpenCodeAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills);
+        return new OpenCodeAcpWorker(config, this.ctx.sessionDir, workspaceDir, this.ctx, this.skills, own);
       default: {
         // Exhaustiveness: a new WORKER_TYPES entry without a case above fails
         // lint here (05 §1). The runtime guard stays for configs that never
@@ -205,14 +211,18 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
 
   protected async spawnWorker(task: TaskDetail, workerId: string): Promise<WorkerResult> {
     const workerType = task.workerType ?? PUPPET_WORKER_TYPE;
-    const worker = this.createWorker(workerType, task);
+    // 先建好这个 worker 的持久化对象（只记路径，不碰磁盘），再交给 worker。
+    // 实例的 id 就是引擎的 workerId，所以它的文件在 `workers/<workerId>/` 下
+    // （旧会话里是另一个实例 id，任务上记着）。
+    const own = this.ctx.persistence.addWorker(workerId);
+    const worker = this.createWorker(workerType, task, own);
 
     this.workers.set(workerId, worker);
     this.workerTaskMap.set(workerId, task.id);
 
-    // The worker's transcript lives under its OWN id (agent-…/cw-…), not the
-    // engine worker id — stamp it on the running task so the on-disk file
-    // stays locatable after the worker finished and left this map.
+    // Stamp the instance id on the running task so the conversation stays
+    // locatable after the worker finished and left this map (older sessions
+    // filed it under an instance id that differs from the engine worker id).
     this.stampWorkerTranscriptId(task.id, worker.id);
 
     // Execution turn for this worker run — stamped on the worker's entries

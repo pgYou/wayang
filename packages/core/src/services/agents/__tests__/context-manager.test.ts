@@ -8,18 +8,27 @@ import {
 } from '@/services/agents/context-manager';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { estimateTokens, estimateEntryTokens, extractContentText } from '@/services/agents/utils/estimate-tokens';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 
-/** Minimal state stub — ContextManager only needs get/append. */
+/**
+ * Minimal conversation source (issue #124): an in-memory list plus a record
+ * of every appendEntries call, so tests can pick the compaction marker and
+ * the summary entry out of what the manager wrote.
+ */
 function createMockState(conversation: any[] = []) {
-  const data: Record<string, any> = {
-    conversation,
-    runtimeState: { session: { id: 's-cm' } },
+  const list = new MemoryAppendOnlyList<any>('conversation', (e) => e.uuid);
+  list.appendAll(conversation);
+  const state = {
+    conversation: list,
+    sessionId: 's-cm',
+    /** One item per appendEntries call: the entries that call appended. */
+    appended: [] as any[][],
+    appendEntries: vi.fn((entries: any[]) => {
+      state.appended.push(entries);
+      return list.appendAll(entries);
+    }),
   };
-  return {
-    get: vi.fn((path: string) => data[path] ?? null),
-    set: vi.fn((path: string, value: any) => { data[path] = value; }),
-    append: vi.fn((path: string, entry: any) => { data[path].push(entry); }),
-  } as any;
+  return state as any;
 }
 
 const makeUser = (uuid: string, content: string) => ({
@@ -135,8 +144,10 @@ describe('ContextManager', () => {
 
       await cm.compact(async () => 'fresh summary');
 
-      expect(state.append).toHaveBeenCalledTimes(2);
-      const marker = state.append.mock.calls[0][1];
+      // The marker and the summary go into the list in one write.
+      expect(state.appended).toHaveLength(1);
+      expect(state.appended[0]).toHaveLength(2);
+      const marker = state.appended[0][0];
       expect(marker.type).toBe(EEntryType.System);
       expect(marker.subtype).toBe(ESystemSubtype.Compact);
       expect(marker.content).toBe(COMPACT_MARKER_TEXT);
@@ -146,7 +157,7 @@ describe('ContextManager', () => {
 
       // The summary is a user entry right after the marker — never in the
       // system prompt (that path is legacy-restore only).
-      const summaryEntry = state.append.mock.calls[1][1];
+      const summaryEntry = state.appended[0][1];
       expect(summaryEntry.type).toBe(EEntryType.User);
       expect(summaryEntry.uuid).toBe(marker.compactMeta.summaryEntryUuid);
       expect(summaryEntry.message.content).toBe('[Conversation Summary]\nfresh summary');
@@ -165,7 +176,7 @@ describe('ContextManager', () => {
 
       await cm.compact(async () => 'summarized', { model: 'test-model' });
 
-      const marker = state.append.mock.calls[0][1];
+      const marker = state.appended[0][0];
       expect(marker.compactMeta.model).toBe('test-model');
       expect(marker.compactMeta.createdAt).toEqual(expect.any(String));
       // Point-in-time event: startedAt/endedAt share the recording moment.
@@ -185,7 +196,7 @@ describe('ContextManager', () => {
 
       await cm.compact(async () => 'summarized');
 
-      const marker = state.append.mock.calls[0][1];
+      const marker = state.appended[0][0];
       expect(marker.compactMeta.model).toBeUndefined();
     });
 
@@ -217,7 +228,7 @@ describe('ContextManager', () => {
       expect(cm.getSystemPrompt()).not.toContain('fresh summary');
 
       // A new entry appended after compaction is still sent verbatim.
-      state.append('conversation', makeUser('u5', 'after compaction'));
+      state.conversation.append(makeUser('u5', 'after compaction'));
       expect(JSON.stringify(cm.getMessages().map((m: any) => m.content))).toContain('after compaction');
     });
 
@@ -340,7 +351,7 @@ describe('ContextManager', () => {
 
       expect(result).toEqual({ skipped: true, keptEntries: 4 });
       expect(summarizer).not.toHaveBeenCalled();
-      expect(state.append).not.toHaveBeenCalled();
+      expect(state.appended).toHaveLength(0);
       expect(cm.getMessages()).toHaveLength(4);
       expect(cm.getSystemPrompt()).not.toContain('unused summary');
     });
@@ -354,7 +365,7 @@ describe('ContextManager', () => {
 
       expect(result).toEqual({ skipped: true, keptEntries: 2 });
       expect(summarizer).not.toHaveBeenCalled();
-      expect(state.append).not.toHaveBeenCalled();
+      expect(state.appended).toHaveLength(0);
     });
   });
 
@@ -380,7 +391,7 @@ describe('ContextManager', () => {
       const cm = new ContextManager(state, 'STATIC PROMPT');
       const before = cm.getEstimatedTokens();
       for (let i = 0; i < 5; i++) {
-        state.append('conversation', makeUser(`u-grow-${i}`, 'x'.repeat(400)));
+        state.conversation.append(makeUser(`u-grow-${i}`, 'x'.repeat(400)));
       }
       const after = cm.getEstimatedTokens();
       expect(after).toBeGreaterThan(before);
@@ -392,7 +403,7 @@ describe('ContextManager', () => {
       const cm = new ContextManager(state, 'STATIC PROMPT');
       cm.getEstimatedTokens();
       cm.getEstimatedTokens();
-      expect(state.append).not.toHaveBeenCalled();
+      expect(state.appended).toHaveLength(0);
       expect(conversation).toHaveLength(1);
     });
   });
@@ -620,8 +631,7 @@ describe('ContextManager', () => {
       cm.getContextBreakdown();
       cm.getContextBreakdown();
 
-      expect(state.append).not.toHaveBeenCalled();
-      expect(state.set).not.toHaveBeenCalled();
+      expect(state.appended).toHaveLength(0);
       expect(conversation).toHaveLength(1);
     });
   });
@@ -663,17 +673,32 @@ describe('ContextManager', () => {
       const cm = new ContextManager(state, 'STATIC PROMPT');
       // 6 x 5k → the retained zone keeps the newest two, marker appended at 6.
       await cm.compact(async () => 'summary');
-      state.append('conversation', makeUser('u-new-1', 'new one'));
-      state.append('conversation', makeUser('u-new-2', 'new two'));
+      state.conversation.append(makeUser('u-new-1', 'new one'));
+      state.conversation.append(makeUser('u-new-2', 'new two'));
 
-      // 6 old + marker + summary + 2 new = 10 entries; keep the newest 4
-      // (marker, summary, new1, new2).
+      // Zone after the compaction: u4, u5, marker, summary; the two new
+      // entries join it → 6. Keeping the newest 4 (marker, summary, new1,
+      // new2) moves the start past u4 and u5: two entries leave the zone.
       const removed = cm.truncateHistory(4);
-      expect(removed).toBe(6);
+      expect(removed).toBe(2);
 
       const sent = cm.getMessages().map((m: any) => m.content);
       expect(sent).toContain('new one');
       expect(sent).toContain('new two');
+      expect(sent).not.toContain('u4 ');
+    });
+
+    it('never removes records — the list keeps every entry, only the start moves', () => {
+      const conversation = Array.from({ length: 6 }, (_, i) => makeUser(`u${i}`, 'm'));
+      const state = createMockState(conversation);
+      const cm = new ContextManager(state, 'STATIC PROMPT');
+      const before = state.conversation.count();
+
+      expect(cm.truncateHistory(2)).toBe(4);
+      expect(state.conversation.count()).toBe(before);
+      expect(state.conversation.readAll().map((e: any) => e.uuid)).toEqual(['u0', 'u1', 'u2', 'u3', 'u4', 'u5']);
+      expect(cm.getStart()).toBe(5);
+      expect(cm.getMessages().map((m: any) => m.content)).toEqual(['m', 'm']);
     });
 
     it('clears the real-usage mark so isFull does not stay true', () => {
@@ -690,7 +715,6 @@ describe('ContextManager', () => {
       const state = createMockState(conversation);
       const cm = new ContextManager(state, 'STATIC PROMPT');
       expect(cm.truncateHistory(5)).toBe(0);
-      expect(state.set).not.toHaveBeenCalled();
     });
   });
 

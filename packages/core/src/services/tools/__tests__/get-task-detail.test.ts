@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getTaskDetailTool } from '@/services/tools/get-task-detail';
-import { readWorkerTranscriptWindow } from '@/services/worker-transcript';
 import { makeTask } from '@/__tests__/helpers';
 import {
   createTranscriptFixture,
+  listOf,
   makeEntry,
   makeIncidentTranscript,
   type TranscriptFixture,
@@ -37,7 +37,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   const task = makeTask('t1', { status: 'running', workerSessionId: 'cw-1' });
 
   it('returns the newest 10 entries by default and marks the truncation explicitly', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const out = await exec(tool, { taskId: 't1' });
 
     expect(out).toContain('Conversation (21 entries total, showing 12-21 by offset=0 limit=10)');
@@ -53,7 +53,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   });
 
   it('pages backwards from the newest with offset', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const out = await exec(tool, { taskId: 't1', offset: 10, limit: 10 });
 
     const meta = readMeta(out);
@@ -69,7 +69,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   });
 
   it('reports totalEntries consistent with the real transcript length on every page', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const first = readMeta(await exec(tool, { taskId: 't1', offset: 0, limit: 5 }));
     const second = readMeta(await exec(tool, { taskId: 't1', offset: 5, limit: 5 }));
     expect(first.totalEntries).toBe(21);
@@ -81,7 +81,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   });
 
   it('marks each entry that was cut and never claims a truncated entry is the worker stopping', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const out = await exec(tool, { taskId: 't1' });
 
     // The final report entry is in the default window and is cut at exactly 200 chars.
@@ -93,7 +93,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
 
   it('keeps the header tautology-free when nothing is cut (backward compatible)', async () => {
     const short = [makeEntry('user', 'hello'), makeEntry('assistant', 'world')];
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => short });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(short) });
     const out = await exec(tool, { taskId: 't1' });
 
     expect(out).toContain('Conversation (2 entries):');
@@ -105,7 +105,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   });
 
   it('full=true returns every entry and the complete report text', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const out = await exec(tool, { taskId: 't1', full: true });
 
     expect(out).toContain('Conversation (21 entries):');
@@ -121,7 +121,7 @@ describe('getTaskDetailTool — pagination and truncation', () => {
   });
 
   it('honours maxChars over the entry text', async () => {
-    const tool = getTaskDetailTool({ getTask: () => task, getWorkerConversation: () => entries });
+    const tool = getTaskDetailTool({ getTask: () => task, resolveConversation: () => listOf(entries) });
     const out = await exec(tool, { taskId: 't1', maxChars: 50, full: true, limit: undefined });
     // full overrides maxChars, so nothing is cut
     expect(readMeta(out).maxChars).toBeNull();
@@ -132,28 +132,28 @@ describe('getTaskDetailTool — pagination and truncation', () => {
     expect(narrow).toContain('(truncated: 50/4642 chars)');
   });
 
-  it('falls back to the on-disk transcript once the in-memory conversation is gone', async () => {
+  it('reads the conversation of a worker the engine no longer tracks — the same list, same output', async () => {
     const fx = createTranscriptFixture();
     fixture.current = fx;
     fx.writeTranscript('cw-1', entries);
 
     const tool = getTaskDetailTool({
       getTask: () => makeTask('t1', { status: 'completed', workerSessionId: 'cw-1' }),
-      getWorkerConversation: () => [], // worker already removed from the engine map
-      readTranscriptWindow: (workerId, opts) => readWorkerTranscriptWindow(fx.sessionDir, workerId, opts),
+      resolveConversation: () => fx.list('cw-1'),
     });
     const out = await exec(tool, { taskId: 't1', full: true });
 
-    expect(out).toContain('[from transcript]');
+    // No "from transcript" marker any more: a running and an ended worker read the same way.
+    expect(out).not.toContain('[from transcript]');
     expect(out).toContain('REPORT_TAIL_MARKER');
+    expect(countEntryLines(out)).toBe(21);
     expect(readMeta(out).totalEntries).toBe(21);
-    expect(readMeta(out).source).toBe('transcript');
   });
 
-  it('resolves the disk transcript through workerTranscriptId (the engine id never names the dir)', async () => {
+  it('resolves the conversation through the task when the id alone would not find it', async () => {
     const fx = createTranscriptFixture();
     fixture.current = fx;
-    // The file lives under the worker instance's own id only.
+    // An older session: the conversation is filed under the instance id the task remembers.
     fx.writeTranscript('cw-9', entries);
 
     const tool = getTaskDetailTool({
@@ -162,18 +162,16 @@ describe('getTaskDetailTool — pagination and truncation', () => {
         workerSessionId: 'w-1',
         workerTranscriptId: 'cw-9',
       }),
-      getWorkerConversation: () => [],
-      readTranscriptWindow: (workerId, opts) => readWorkerTranscriptWindow(fx.sessionDir, workerId, opts),
+      resolveConversation: (workerId, taskId) => (taskId === 't1' ? fx.list('cw-9') : undefined),
     });
     const out = await exec(tool, { taskId: 't1' });
 
-    expect(out).toContain('[from transcript]');
-    expect(readMeta(out).source).toBe('transcript');
     expect(readMeta(out).totalEntries).toBe(21);
     expect(readMeta(out).returnedEntries).toBe(10); // default limit
+    expect(countEntryLines(out)).toBe(10);
   });
 
-  it('flags a torn last line on the disk fallback', async () => {
+  it('skips a torn last line left by a crash', async () => {
     const fx = createTranscriptFixture();
     fixture.current = fx;
     fx.writeTranscript('cw-1', [makeEntry('user', 'hello'), makeEntry('assistant', 'world')]);
@@ -182,21 +180,19 @@ describe('getTaskDetailTool — pagination and truncation', () => {
 
     const tool = getTaskDetailTool({
       getTask: () => makeTask('t1', { status: 'completed', workerSessionId: 'cw-1' }),
-      getWorkerConversation: () => [],
-      readTranscriptWindow: (workerId, opts) => readWorkerTranscriptWindow(fx.sessionDir, workerId, opts),
+      resolveConversation: () => fx.list('cw-1'),
     });
     const out = await exec(tool, { taskId: 't1' });
 
-    expect(out).toContain('[note: last entry is incomplete — the transcript is still being written]');
-    expect(readMeta(out).incompleteTail).toBe(true);
+    expect(out).toContain('Conversation (2 entries):');
     expect(readMeta(out).totalEntries).toBe(2);
+    expect(countEntryLines(out)).toBe(2);
   });
 
   it('does not invent a conversation when nothing is available', async () => {
     const tool = getTaskDetailTool({
       getTask: () => task,
-      getWorkerConversation: () => [],
-      readTranscriptWindow: vi.fn(() => null),
+      resolveConversation: vi.fn(() => undefined),
     });
     const out = await exec(tool, { taskId: 't1' });
     expect(out).not.toContain('Conversation');

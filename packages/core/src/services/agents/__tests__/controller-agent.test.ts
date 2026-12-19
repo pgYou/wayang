@@ -1,7 +1,9 @@
-import { EEntryType } from '@wayang-ai/protocol';
+import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ControllerAgent } from '@/services/agents/controller-agent';
-import type { ControllerAgentState } from '@/services/agents/controller-state';
+import { ControllerAgentState } from '@/services/agents/controller-state';
+import { MemoryPersistenceManager } from '@/__tests__/helpers/memory-persistence';
+import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
 import { ToolCallRecorder } from '../utils/tool-call-recorder';
@@ -32,19 +34,34 @@ vi.mock('ai', () => ({
 import { streamText, generateText } from 'ai';
 import { asParts } from './stream-parts';
 
-function createMockState(): any {
-  const data: Record<string, any> = {
-    conversation: [],
-  };
+/**
+ * A real ControllerAgentState over in-memory persistence (issue #124): the
+ * agent writes the conversation through the same methods production does.
+ */
+function createMockState(): ControllerAgentState {
+  return new ControllerAgentState(createMockCtx({ persistence: new MemoryPersistenceManager() } as any));
+}
+
+/**
+ * An older session's compaction marker: the summary lives in the marker's own
+ * content (no summaryEntryUuid), so restore hands it to the system prompt.
+ */
+function legacyMarker(content: string): ConversationEntry {
   return {
-    get: vi.fn((path: string) => data[path] ?? null),
-    set: vi.fn((path: string, value: any) => { data[path] = value; }),
-    append: vi.fn((path: string, entry: any) => {
-      data[path] = data[path] ?? [];
-      data[path].push(entry);
-    }),
-    restore: vi.fn(async () => {}),
-  };
+    type: EEntryType.System,
+    uuid: 'legacy-compact',
+    parentUuid: null,
+    sessionId: 'test-session',
+    timestamp: new Date().toISOString(),
+    subtype: ESystemSubtype.Compact,
+    content,
+    compactMeta: { summarizedTokenCount: 100 },
+  } as ConversationEntry;
+}
+
+/** Put entries into a state's conversation directly, as if an earlier run had written them. */
+function seed(target: ControllerAgentState, entries: unknown[]): void {
+  target.conversation.appendAll(entries as ConversationEntry[]);
 }
 
 function mockStreamResponse(text: string) {
@@ -81,7 +98,7 @@ describe('ControllerAgent', () => {
    */
   function appendLargeUsers(n: number, prefix: string): void {
     for (let i = 0; i < n; i++) {
-      state.append('conversation', {
+      state.appendEntry({
         type: EEntryType.User,
         uuid: `${prefix}-${i}`,
         parentUuid: null,
@@ -109,7 +126,7 @@ describe('ControllerAgent', () => {
     const result = await agent.run(signals);
 
     expect(result.text).toBe('mock response');
-    expect(state.append).toHaveBeenCalled();
+    expect(state.readConversation().length).toBeGreaterThan(0);
   });
 
   it('should extract text from payload variants', async () => {
@@ -128,11 +145,9 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'signal',
-    );
-    expect(sigCall[1].content).toBe('task done');
-    expect(sigCall[1].subtype).toBe('worker_completed');
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    expect(sigEntry.content).toBe('task done');
+    expect(sigEntry.subtype).toBe('worker_completed');
   });
 
   it('carries worker activity in progress signal entries (issue #16)', async () => {
@@ -158,9 +173,9 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find((call: any[]) => call[1]?.type === 'signal');
-    expect(sigCall[1].content).toContain('working on it');
-    expect(sigCall[1].content).toContain('[activity: tool=bash, lastEntry=2026-11-02T10:46:46Z]');
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    expect(sigEntry.content).toContain('working on it');
+    expect(sigEntry.content).toContain('[activity: tool=bash, lastEntry=2026-11-02T10:46:46Z]');
   });
 
   it('carries per-worker activity in heartbeat entries (issue #16)', async () => {
@@ -193,11 +208,11 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find((call: any[]) => call[1]?.type === 'signal');
-    expect(sigCall[1].content).toContain('[HEARTBEAT]');
-    expect(sigCall[1].content).toContain('cw-1');
-    expect(sigCall[1].content).toContain('tool bash');
-    expect(sigCall[1].content).toContain('last activity 600s ago');
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    expect(sigEntry.content).toContain('[HEARTBEAT]');
+    expect(sigEntry.content).toContain('cw-1');
+    expect(sigEntry.content).toContain('tool bash');
+    expect(sigEntry.content).toContain('last activity 600s ago');
   });
 
   it('should pass workerType, emoji, and taskTitle in completed signal entry', async () => {
@@ -223,10 +238,8 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'signal',
-    );
-    const entry = sigCall[1];
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    const entry = sigEntry;
     expect(entry.workerType).toBe('claude-code');
     expect(entry.emoji).toBe('\u{1F9E0}');
     expect(entry.taskTitle).toBe('Refactor module');
@@ -258,10 +271,8 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'signal',
-    );
-    const entry = sigCall[1];
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    const entry = sigEntry;
     expect(entry.workerType).toBe('puppet');
     expect(entry.emoji).toBe('\u{1F9F8}');
     expect(entry.taskTitle).toBe('Write tests');
@@ -292,10 +303,8 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'signal',
-    );
-    const entry = sigCall[1];
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    const entry = sigEntry;
     expect(entry.workerType).toBe('puppet');
     expect(entry.emoji).toBe('\u{1F9F8}');
     expect(entry.taskTitle).toBe('Build project');
@@ -319,10 +328,8 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const userCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'user',
-    );
-    expect(userCall[1].message.content).toBe('custom data');
+    const userEntry = state.readConversation().find((e: any) => e?.type === 'user');
+    expect(userEntry.message.content).toBe('custom data');
   });
 
   it('stamps workspaceSlug (of the process workspace) on controller entries', async () => {
@@ -359,8 +366,7 @@ describe('ControllerAgent', () => {
         } as ControllerSignal,
       ]);
 
-      const appended = localState.append.mock.calls
-        .map((c: any[]) => c[1])
+      const appended = localState.readConversation()
         .filter((e: any) => e && typeof e === 'object');
       expect(appended.length).toBeGreaterThan(0);
       // sessionDir is an ad-hoc temp dir (no registry) → rule-based slug.
@@ -411,9 +417,7 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const entries = state.append.mock.calls
-      .filter((call: any[]) => call[0] === 'conversation')
-      .map((call: any[]) => call[1]);
+    const entries = state.readConversation();
     expect(entries.length).toBeGreaterThanOrEqual(3);
     const types = new Set(entries.map((e: any) => e.type));
     expect(types.has('user')).toBe(true);
@@ -428,8 +432,8 @@ describe('ControllerAgent', () => {
   it('should backfill the restored summary into the context manager on restore', async () => {
     mockStreamResponse('ok');
 
-    // The state layer's restore() exposes the persisted compact summary
-    state.set('compactSummary', 'restored summary text');
+    // An older session on disk: its compact marker carries the summary itself.
+    seed(state, [legacyMarker('restored summary text')]);
     await agent.restore();
 
     const signals: ControllerSignal[] = [
@@ -456,7 +460,7 @@ describe('ControllerAgent', () => {
 
   /** A post-compaction verbatim zone: skip_reply placeholder + tool result + worker signal. */
   function appendCompactedZoneWithoutUser(): void {
-    state.append('conversation', {
+    state.appendEntry({
       type: EEntryType.Assistant,
       uuid: 'a-skip',
       parentUuid: null,
@@ -470,7 +474,7 @@ describe('ControllerAgent', () => {
         output: { type: 'text', value: '(skipped)' },
       }],
     });
-    state.append('conversation', {
+    state.appendEntry({
       type: EEntryType.Signal,
       uuid: 'sig-progress',
       parentUuid: null,
@@ -500,15 +504,13 @@ describe('ControllerAgent', () => {
     expect(call.messages[0]).toEqual({ role: 'user', content: COMPACTION_CONTINUATION });
     expect(call.messages.some((message: any) => message.role === 'user')).toBe(true);
     // The seed is request-only: it must never be persisted into the conversation.
-    const persisted = state.append.mock.calls
-      .filter((entry: any[]) => entry[0] === 'conversation')
-      .map((entry: any[]) => JSON.stringify(entry[1]));
+    const persisted = state.readConversation().map((e: any) => JSON.stringify(e));
     expect(persisted.some((text: string) => text.includes('Conversation compacted'))).toBe(false);
   });
 
   it('does not add a second user turn when the conversation already has one', async () => {
     mockStreamResponse('ok');
-    state.append('conversation', {
+    state.appendEntry({
       type: EEntryType.User,
       uuid: 'u-1',
       parentUuid: null,
@@ -516,7 +518,7 @@ describe('ControllerAgent', () => {
       timestamp: new Date().toISOString(),
       message: { role: 'user', content: 'original question' },
     });
-    state.append('conversation', {
+    state.appendEntry({
       type: EEntryType.Assistant,
       uuid: 'a-1',
       parentUuid: null,
@@ -544,7 +546,8 @@ describe('ControllerAgent', () => {
 
   it('seeds a user turn on the first post-restore turn when the restore window has none', async () => {
     mockStreamResponse('ok');
-    state.set('compactSummary', 'restored summary text');
+    seed(state, [legacyMarker('restored summary text')]);
+    await agent.restore();
     appendCompactedZoneWithoutUser();
     await agent.restore();
 
@@ -582,7 +585,7 @@ describe('ControllerAgent', () => {
   });
 
   it('should fold the previous summary into the summarizer input on compaction', async () => {
-    state.set('compactSummary', 'old summary to carry forward');
+    seed(state, [legacyMarker('old summary to carry forward')]);
     await agent.restore();
 
     // compact() requires at least 4 conversation entries, and the retained
@@ -613,7 +616,7 @@ describe('ControllerAgent', () => {
   it('should pass tool calls and their results to the summarizer', async () => {
     appendLargeUsers(3, 'u-tools');
     // A tool-only step: empty text, one call with its result.
-    state.append('conversation', {
+    state.appendEntry({
       type: 'assistant',
       uuid: 'a-tools',
       parentUuid: null,
@@ -639,8 +642,7 @@ describe('ControllerAgent', () => {
 
     await agent.performCompaction();
 
-    const marker = state.append.mock.calls
-      .map((call: any[]) => call[1])
+    const marker = state.readConversation()
       .find((e: any) => e?.type === 'system' && e?.subtype === 'compact');
     expect(marker).toBeDefined();
     expect(marker.compactMeta.model).toBe(mockModel.modelName);
@@ -660,8 +662,7 @@ describe('ControllerAgent', () => {
 
     await agentNoModel.performCompaction();
 
-    const marker = state.append.mock.calls
-      .map((call: any[]) => call[1])
+    const marker = state.readConversation()
       .find((e: any) => e?.type === 'system' && e?.subtype === 'compact');
     expect(marker).toBeDefined();
     // Never fabricated — absent config means absent field.
@@ -692,9 +693,7 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const entries = state.append.mock.calls
-      .filter((call: any[]) => call[0] === 'conversation')
-      .map((call: any[]) => call[1]);
+    const entries = state.readConversation();
     const userEntry = entries.find((e: any) => e?.type === 'user');
     const signalEntry = entries.find((e: any) => e?.type === 'signal');
     expect(userEntry.endedAt).toEqual(expect.any(String));
@@ -722,10 +721,8 @@ describe('ControllerAgent', () => {
 
     await agent.run(signals);
 
-    const sigCall = state.append.mock.calls.find(
-      (call: any[]) => call[1]?.type === 'signal',
-    );
-    const entry = sigCall[1];
+    const sigEntry = state.readConversation().find((e: any) => e?.type === 'signal');
+    const entry = sigEntry;
     expect(entry.subtype).toBe('task_cancelled');
     expect(entry.taskId).toBe('t-cancelled');
     expect(entry.taskTitle).toBe('Cancelled task');
@@ -815,7 +812,7 @@ describe('ControllerAgent', () => {
   });
 
   it('should seed the compaction check with the last real usage on restore', async () => {
-    state.set('conversation', [usageEntry('a-seed-1', 240_000)]);
+    seed(state, [usageEntry('a-seed-1', 240_000)]);
     await agent.restore();
 
     // 240k > 90% of the 256k default — real usage, not the tiny estimate.
@@ -826,7 +823,7 @@ describe('ControllerAgent', () => {
   });
 
   it('should not seed usage that predates the last compaction marker', async () => {
-    state.set('conversation', [
+    seed(state, [
       usageEntry('a-seed-2', 240_000),
       {
         type: EEntryType.System,
@@ -847,14 +844,17 @@ describe('ControllerAgent', () => {
 
   it('should keep recent history and stop re-triggering after the truncation fallback', async () => {
     // A real usage mark above the threshold, then a summarizer that always fails.
-    state.set('conversation', Array.from({ length: 10 }, (_, i) => usageEntry(`a-trunc-${i}`, 240_000)));
+    seed(state, Array.from({ length: 10 }, (_, i) => usageEntry(`a-trunc-${i}`, 240_000)));
     await agent.restore();
     expect(agent.needsCompaction()).toBe(true);
     vi.mocked(generateText).mockRejectedValue(new Error('provider down'));
 
     await agent.performCompaction();
 
-    expect(state.get('conversation')).toHaveLength(5);
+    // The fallback only moves the LLM zone's start: 5 entries stay in the zone,
+    // and not a single record leaves the list.
+    expect((agent as any).contextManager.zoneLength()).toBe(5);
+    expect(state.readConversation()).toHaveLength(10);
     // Stale high-water mark cleared — the next loop must not truncate again.
     expect(agent.needsCompaction()).toBe(false);
   });
@@ -862,9 +862,10 @@ describe('ControllerAgent', () => {
   // --- controller compaction guards (B5/B6/B7) ---
 
   it('passes the context window to the state-layer restore so the budgets agree (B6 wiring)', async () => {
+    const restore = vi.spyOn(state, 'restore');
     await agent.restore();
     // mockModel declares no contextWindowTokens → ContextManager's 256k default.
-    expect(state.restore).toHaveBeenCalledWith(256 * 1024);
+    expect(restore).toHaveBeenCalledWith(256 * 1024);
   });
 
   it('warns with the estimate and the window when compaction cannot clear the threshold (B7)', async () => {
@@ -987,7 +988,7 @@ describe('ControllerAgent', () => {
   });
 
   it('should carry the newest assistant usage into contextUsage after restore', async () => {
-    state.append('conversation', {
+    state.appendEntry({
       type: 'assistant',
       uuid: 'a-restored',
       parentUuid: null,
@@ -1055,10 +1056,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     })) as any);
   };
 
-  const appendedEntries = () =>
-    state.append.mock.calls
-      .filter((call: any[]) => call[0] === 'conversation')
-      .map((call: any[]) => call[1]);
+  const appendedEntries = () => state.readConversation();
 
   it('appends a truncated assistant entry and an interrupted marker when aborted mid-stream', async () => {
     // Realistic interleaving: step one completes (onStepFinish records it),
@@ -1310,7 +1308,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     // …and the conversation index derives the interrupted turn as RUNNING —
     // the dispatched task is unfinished, so its worker's later signals can
     // resolve against this turn.
-    const idx = new ConversationIndexBuilder(state.get('conversation'));
+    const idx = new ConversationIndexBuilder(state.readConversation());
     const turn = idx.getTurn(marker.turnId);
     expect(turn).toBeDefined();
     expect(turn!.status).toBe('running');

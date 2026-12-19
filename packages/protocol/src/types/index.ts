@@ -46,6 +46,11 @@ export type {
   TurnToolCallView,
   TurnUsage,
   ConversationIndex,
+  ConversationListRef,
+  ConversationEntryType,
+  ListReadRequest,
+  ListPage,
+  ListChange,
   PermissionRequestMeta,
   WorkerInquiryMeta,
   /** @deprecated Alias of TurnToolCallView. */
