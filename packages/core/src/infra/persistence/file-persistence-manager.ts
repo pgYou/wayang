@@ -29,9 +29,17 @@ export function isValidWorkerId(workerId: string): boolean {
   return WORKER_ID_PATTERN.test(workerId) && workerId !== '.' && workerId !== '..';
 }
 
+/** File name of a conversation (the controller's and every worker's). The only place that knows it. */
+export const CONVERSATION_FILE = 'conversation.jsonl';
+
 /** Directory holding one worker's persisted state. */
 export function workerDir(sessionDir: string, workerId: string): string {
   return join(sessionDir, 'workers', workerId);
+}
+
+/** Path of a conversation file under `dir` (the session dir, or a worker's). */
+export function conversationFileOf(dir: string): string {
+  return join(dir, CONVERSATION_FILE);
 }
 
 export class FilePersistenceManager implements PersistenceManager {
@@ -46,7 +54,7 @@ export class FilePersistenceManager implements PersistenceManager {
 
   constructor(private readonly sessionDir: string) {
     this.controllerRuntime = new JsonMutableObject('controllerRuntime', join(sessionDir, 'runtime-state.json'));
-    this.controllerConversation = new JsonlAppendOnlyList('controllerConversation', join(sessionDir, 'conversation.jsonl'));
+    this.controllerConversation = new JsonlAppendOnlyList('controllerConversation', conversationFileOf(sessionDir));
     this.sessionMeta = new JsonMutableObject('sessionMeta', join(sessionDir, 'meta.json'));
     this.tasks = new JsonMutableObject('tasks', join(sessionDir, 'tasks.json'));
     this.signals = new JsonMutableObject('signals', join(sessionDir, 'signals.json'));
@@ -63,7 +71,7 @@ export class FilePersistenceManager implements PersistenceManager {
       group = {
         id: sessionId,
         runtime: new JsonMutableObject(`workers[${sessionId}].runtime`, join(dir, 'runtime-state.json')),
-        conversation: new JsonlAppendOnlyList(`workers[${sessionId}].conversation`, join(dir, 'conversation.jsonl')),
+        conversation: new JsonlAppendOnlyList(`workers[${sessionId}].conversation`, conversationFileOf(dir)),
       };
       this.workers[sessionId] = group;
     }

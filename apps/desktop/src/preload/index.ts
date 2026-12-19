@@ -73,8 +73,6 @@ const api = {
   listTasks: (status?: IpcInvokeContract[typeof IPC.listTasks]['args'][number]): Promise<IpcInvokeContract[typeof IPC.listTasks]['result']> =>
     typedInvoke(IPC.listTasks, status),
   cancelTask: (taskId: string): Promise<void> => typedInvoke(IPC.cancelTask, taskId),
-  readWorkerConversation: (request: IpcInvokeContract[typeof IPC.readWorkerConversation]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readWorkerConversation]['result']> =>
-    typedInvoke(IPC.readWorkerConversation, request),
   readList: (request: IpcInvokeContract[typeof IPC.readList]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readList]['result']> =>
     typedInvoke(IPC.readList, request),
   locateList: (request: IpcInvokeContract[typeof IPC.locateList]['args'][0]): Promise<IpcInvokeContract[typeof IPC.locateList]['result']> =>

@@ -119,7 +119,7 @@ function task(id: string, description: string) {
 }
 
 function compactMarkers(worker: WorkerAgent): SystemEntry[] {
-  return worker.getConversation().filter(
+  return worker.getConversationList().readAll().filter(
     (e): e is SystemEntry => e.type === EEntryType.System && e.subtype === ESystemSubtype.Compact,
   );
 }
@@ -284,7 +284,7 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     // 5 entries at compaction time → 2 kept, then the final step appends 1:
     // the LLM zone holds 3. The records themselves stay — the list keeps all 6.
     expect((worker as any).contextManager.zoneLength()).toBe(3);
-    expect(worker.getConversation()).toHaveLength(6);
+    expect(worker.getConversationList().readAll()).toHaveLength(6);
     const warns = vi.mocked(ctx.logger.warn).mock.calls.map((c) => String(c[1]));
     expect(warns.some((m) => m.includes('Compaction failed, falling back to half-truncation'))).toBe(true);
     expect(warns.some((m) => m.includes('Compaction summarizer failed'))).toBe(true);

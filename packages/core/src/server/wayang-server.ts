@@ -357,24 +357,6 @@ export async function runWayangServer(
     });
   });
 
-  // --- Worker conversation (the desktop worker view): live while the engine tracks
-  // the worker, its on-disk transcript afterwards. Polled with an entry offset. ---
-
-  rpc.register(METHOD.WORKER_CONVERSATION, params => {
-    const workerId = requiredString(params, 'workerId');
-    const offset = optionalInt(params, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
-    const taskId = params.taskId;
-    // 兼容出口（issue #124 第 5 步删）：worker 活着、结束了都是同一份列表。
-    const list = supervisor.engine.resolveWorkerConversation(workerId, typeof taskId === 'string' ? taskId : undefined);
-    const entries = list?.readAll();
-    return {
-      entries: entries?.slice(offset) ?? [],
-      total: entries?.length ?? 0,
-      head: entries?.[0]?.uuid ?? null,
-      found: entries !== undefined,
-    };
-  });
-
   // --- Conversations as lists: read a page, locate an entry or a turn ---
 
   rpc.register(METHOD.LIST_READ, (params) => {

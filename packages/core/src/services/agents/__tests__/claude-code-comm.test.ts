@@ -380,7 +380,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     const tool = (worker as any).buildAskControllerMcpTool.call(worker);
     const out = await tool.handler({ question: 'which db?' });
     expect(out.content[0].text).toBe('[Controller] answer-to:which db?');
-    const audit = worker.getConversation().find((e: any) => e.subtype === 'inquiry');
+    const audit = worker.getConversationList().readAll().find((e: any) => e.subtype === 'inquiry');
     expect(audit).toBeDefined();
     expect((audit as any).content).toContain('ask_question: which db?');
     expect((audit as any).content).toContain('controller: [Controller] answer-to:which db?');

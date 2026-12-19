@@ -47,11 +47,6 @@ export interface AgentDynamicState {
   currentTurn: TurnEnvelope | null;
   compacting?: boolean;
   contextUsage: ContextUsage | null;
-  /**
-   * 兼容出口（issue #124 第 5 步删）：老的 `dynamicState.streamingEntries` 切片还从
-   * 这里拿正在输出的那一行。真正的来源是列表上待转正的那条。
-   */
-  streamingEntries?: ConversationEntry[];
 }
 
 export interface AgentStateData {
@@ -152,7 +147,6 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
         if (snapshot === null) return null;
         this.openStepVisible = true;
         this.emitList(CONVERSATION_PATH, { pending: snapshot } satisfies ListChange);
-        this.mirrorStreaming(snapshot as AssistantEntry);
         return snapshot as AssistantEntry;
       },
       commit: (final) => {
@@ -165,14 +159,12 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
         // 页面见过这一条待转正，就是「转正」；没见过，就是普通的一条新增。
         const wasVisible = settle();
         this.emitList(CONVERSATION_PATH, wasVisible ? { committed: stored } : { appended: [stored] } satisfies ListChange);
-        this.mirrorStreaming(null);
         return true;
       },
       drop: () => {
         if (!isLive()) return false;
         pending.drop();
         if (settle()) this.emitList(CONVERSATION_PATH, { pending: null } satisfies ListChange);
-        this.mirrorStreaming(null);
         return true;
       },
     };
@@ -187,11 +179,6 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
   conversationTail(limit?: number): ListPage {
     const page = this.conversation.readPage(limit !== undefined ? { limit } : {});
     return { entries: page.entries, pending: this.pendingEntry(), before: page.before, after: page.after, found: true };
-  }
-
-  /** 兼容出口（issue #124 第 5 步删）：老的 worker_conversation / 工具还整份拿数组。 */
-  getConversation(): ConversationEntry[] {
-    return this.readConversation();
   }
 
   // --- 订阅 ---
@@ -226,9 +213,4 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
     if (entry.workspaceSlug === undefined && env.workspaceSlug !== undefined) entry.workspaceSlug = env.workspaceSlug;
   }
 
-  /** 兼容出口（issue #124 第 5 步删）：老的 `dynamicState.streamingEntries` 切片。 */
-  private mirrorStreaming(snapshot: AssistantEntry | null): void {
-    this.data.dynamicState.streamingEntries = snapshot === null ? [] : [snapshot];
-    this.notify('dynamicState.streamingEntries', 'set', undefined);
-  }
 }

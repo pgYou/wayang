@@ -25,7 +25,6 @@ vi.mock('@/services/agents/worker-agent', () => ({
       list.appendAll(this.conversation);
       return list;
     };
-    getConversation = () => this.conversation;
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -462,7 +461,6 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     // id (the persistence group's name). The engine exposes the mapping while
     // it tracks the worker.
     expect(worker.id).toMatch(/^fake-/);
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
     expect(engine.get('t1')?.workerSessionId).toBe(engineId);
     expect(engine.get('t1')?.workerTranscriptId).toBe(worker.id);
 
@@ -472,9 +470,9 @@ describe('TaskExecuteEngine — worker transcript id', () => {
 
     await resolveAndSettle(worker, { status: 'completed', summary: 'done' });
 
-    // After disposal the live lookup is gone, but the persisted task field
-    // still locates the on-disk transcript directory.
-    expect(engine.getWorkerTranscriptId(engineId)).toBeUndefined();
+    // After disposal the live instance is gone, but the persisted task field
+    // still locates the conversation.
+    expect(engine.getWorkerAgentState(engineId)).toBeNull();
     const done = engine.list('completed').find(t => t.id === 't1');
     expect(done?.workerSessionId).toBe(engineId);
     expect(done?.workerTranscriptId).toBe(worker.id);
@@ -495,8 +493,8 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     expect(t2?.status).toBe('running');
     expect(t2?.workerSessionId).toBe(engineId);
     expect(t2?.workerTranscriptId).toBe(worker.id);
-    // Same instance keeps the same transcript directory across stages.
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
+    // Same instance keeps the same conversation across stages.
+    expect(engine.resolveWorkerConversation(engineId)).toBeDefined();
   });
 });
 

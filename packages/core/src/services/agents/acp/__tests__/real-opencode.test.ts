@@ -124,7 +124,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: full turn — DE
       expect(result.status).toBe('completed');
 
       // 2) Transcript: non-empty agent text, readable tool calls and results.
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       const assistantTexts = conversation
         .filter((entry) => entry.type === 'assistant' && !(entry as any).toolCalls)
         .map((entry) => String((entry as any).message?.content ?? ''));
@@ -287,7 +287,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: permission ask p
       // 4) The round settled: a terminal result, a final system entry, the
       //    process gone.
       expect(['completed', 'failed']).toContain(result.status);
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       expect(conversation.length).toBeGreaterThan(1);
       expect(conversation[conversation.length - 1].type).toBe('system');
       const pid = (worker.getState().get<Record<string, any>>('runtimeState') ?? {}).acp?.pid;
@@ -381,7 +381,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: cancel (opt-in)'
       expect(entries[0].type).toBe('user');
       expect(entries[entries.length - 1].type).toBe('system');
       expect(entries[entries.length - 1].subtype).toBe('error');
-      expect(worker.getConversation().length).toBe(entries.length);
+      expect(worker.getConversationList().readAll().length).toBe(entries.length);
 
       console.log(
         `[real-acp] opencode cancel: ${captured.durationMs}ms, sawSleep=${sawSleep}, pid=${pid}, ` +

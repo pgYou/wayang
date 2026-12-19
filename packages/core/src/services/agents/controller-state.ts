@@ -34,7 +34,6 @@ export class ControllerAgentState extends AgentState<ControllerStateData> {
         },
         compactSummary: null,
         dynamicState: {
-          streamingEntries: [],
           busy: false,
           currentTurn: null,
           compacting: false,

@@ -20,7 +20,6 @@ import type {
   OnboardState,
   ReadConfigResult,
   RendererLogEntry,
-  ReadWorkerConversationRequest,
   SaveConfigResult,
   StateUpdate,
   SubscribeWorkerConversationRequest,
@@ -28,7 +27,7 @@ import type {
   WindowControlAction,
   WindowStateUpdate,
 } from '@/shared/ipc-contract';
-import type { ListLocateRequest, ListReadRequest, WorkerConversationPage } from '@wayang-ai/protocol';
+import type { ListLocateRequest, ListReadRequest } from '@wayang-ai/protocol';
 
 function bridge(): WayangBridge {
   if (typeof window === 'undefined' || !window.wayang) {
@@ -50,8 +49,6 @@ export const wayang = {
   listTasks: (status?: Parameters<WayangBridge['listTasks']>[0]): ReturnType<WayangBridge['listTasks']> =>
     bridge().listTasks(status),
   cancelTask: (taskId: string): Promise<void> => bridge().cancelTask(taskId),
-  readWorkerConversation: (request: ReadWorkerConversationRequest): Promise<WorkerConversationPage> =>
-    bridge().readWorkerConversation(request),
   readList: (request: ListReadRequest): ReturnType<WayangBridge['readList']> => bridge().readList(request),
   locateList: (request: ListLocateRequest): ReturnType<WayangBridge['locateList']> => bridge().locateList(request),
   subscribeWorkerConversation: (

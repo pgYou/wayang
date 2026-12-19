@@ -33,8 +33,6 @@ export interface IWorkerInstance extends Subscribable {
    * worker 结束了，列表还在 `ctx.persistence.workers[id]` 里。
    */
   getConversationList(): AppendOnlyList<import('@wayang-ai/protocol/types/conversation').ConversationEntry>;
-  /** 全部正式记录。 @deprecated 过渡出口（issue #124 第 5 步删）——读对话请用 getConversationList。 */
-  getConversation(): import('@wayang-ai/protocol/types/conversation').ConversationEntry[];
   /** Get state for UI rendering. @deprecated Will be removed after TUI subscription refactor. */
   getState(): import('../../infra/state/base-state').BaseWayangState | null;
   /**

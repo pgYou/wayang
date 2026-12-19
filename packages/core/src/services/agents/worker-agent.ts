@@ -630,10 +630,6 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     return this.state.conversation;
   }
 
-  /** @deprecated 过渡出口（issue #124 第 5 步删）——读对话请用 getConversationList。 */
-  getConversation(): ConversationEntry[] {
-    return this.state.readConversation();
-  }
 
   // --- Subscribable ---
 

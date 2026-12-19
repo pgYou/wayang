@@ -10,6 +10,9 @@ import type {
 } from '@wayang-ai/protocol';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+
+/** How many of a worker's newest conversation entries activity is read from. */
+const ACTIVITY_TAIL_ENTRIES = 200;
 import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
 import { summarizeTranscript } from '../worker-transcript';
 import type { WorkerState } from '../agents/worker-state';
@@ -198,7 +201,11 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
    * signals so the controller can spot a stall without calling a tool.
    */
   getWorkerActivity(workerId: string): { lastActivityAt: number | null; currentTool: string | null } {
-    const entries = this.workers.get(workerId)?.getConversation() ?? [];
+    // Activity lives at the tail of the worker's conversation: the newest
+    // entries carry the timestamp and the last tool call, and a terminal
+    // marker is written last. Read the tail of the list, never a whole copy.
+    const list = this.workers.get(workerId)?.getConversationList();
+    const entries = list === undefined ? [] : list.readFrom(Math.max(1, list.count() - ACTIVITY_TAIL_ENTRIES + 1));
     const summary = summarizeTranscript(entries);
     return { lastActivityAt: summary.lastActivityAt, currentTool: summary.currentTool };
   }
@@ -225,17 +232,6 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
     const instanceId = task?.workerTranscriptId ?? task?.workerSessionId;
     if (instanceId === undefined || !isValidWorkerId(instanceId)) return undefined;
     return this.ctx.persistence.addWorker(instanceId).conversation;
-  }
-
-  /**
-   * The worker instance's OWN id (agent-…/cw-…) — the directory name under
-   * `<sessionDir>/workers/` where its conversation.jsonl lives. Distinct from
-   * the engine worker id (w-…) used in tasks/signals. Only resolvable while
-   * the engine tracks the worker; afterwards the task's persisted
-   * `workerTranscriptId` is the source of truth.
-   */
-  getWorkerTranscriptId(workerId: string): string | undefined {
-    return this.workers.get(workerId)?.id;
   }
 
   getRunningCount(): number {

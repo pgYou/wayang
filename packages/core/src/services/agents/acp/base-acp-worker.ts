@@ -439,10 +439,6 @@ export abstract class BaseAcpWorker {
     return this.state.conversation;
   }
 
-  /** @deprecated 过渡出口（issue #124 第 5 步删）——读对话请用 getConversationList。 */
-  getConversation(): ConversationEntry[] {
-    return this.state.readConversation();
-  }
 
   subscribe(
     path: string,

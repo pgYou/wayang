@@ -306,7 +306,7 @@ describe('BaseAcpWorker: end-to-end turn (frozen §8 case 1 shape)', () => {
     expect(result.summary).toBe('Working on it');
 
     // Transcript isomorphism: user → assistant text → tool step → task_result.
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     const types = conversation.map((entry) => entry.type);
     expect(types).toEqual(['user', 'assistant', 'assistant', 'system']);
     const textEntry = conversation[1];
@@ -452,7 +452,7 @@ describe('BaseAcpWorker: cancel and late updates (frozen §6)', () => {
     expect(result).toEqual({ status: 'failed', error: 'Aborted' });
     expect(worker.discardedAfterCancel).toBe(0);
     const texts = worker
-      .getConversation()
+      .getConversationList().readAll()
       .filter((entry) => entry.type === 'assistant')
       .map((entry) => (entry as any).message.content);
     expect(texts).toContain('late wrap-up');
@@ -481,7 +481,7 @@ describe('BaseAcpWorker: cancel and late updates (frozen §6)', () => {
     expect(result).toEqual({ status: 'failed', error: 'Aborted' });
     expect(worker.discardedAfterCancel).toBe(1);
     const texts = worker
-      .getConversation()
+      .getConversationList().readAll()
       .filter((entry) => entry.type === 'assistant')
       .map((entry) => (entry as any).message.content);
     expect(texts).not.toContain('late wrap-up');

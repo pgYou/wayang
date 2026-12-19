@@ -293,7 +293,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
       status: 'running' as const,
       startedAt: Date.now(),
       workerSessionId: workerId,
-      // Same instance keeps writing the same conversation.jsonl.
+      // Same instance keeps writing the same conversation.
       workerTranscriptId: worker.id,
     };
     this.taskState.append('tasks.running', taskWithOrigin);

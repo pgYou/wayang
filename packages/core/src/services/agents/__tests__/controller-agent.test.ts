@@ -1109,7 +1109,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     expect(entries.indexOf(truncated)).toBe(entries.indexOf(marker) - 1);
 
     // Live streaming region is cleared.
-    expect(state.get('dynamicState.streamingEntries')).toEqual([]);
+    expect(state.pendingEntry()).toBeNull();
   });
 
   it('keeps the thinking of a step the user cut off while it was still thinking', async () => {
@@ -1140,7 +1140,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     // …and the marker right behind it.
     const marker = entries.find((e: any) => e?.type === 'system' && e.subtype === 'interrupted');
     expect(entries.indexOf(truncated)).toBe(entries.indexOf(marker) - 1);
-    expect(state.get('dynamicState.streamingEntries')).toEqual([]);
+    expect(state.pendingEntry()).toBeNull();
   });
 
   it('streams the thinking into the live entry before any text exists', async () => {
@@ -1170,7 +1170,7 @@ describe('ControllerAgent: user abort (ESC)', () => {
     const run = agent.run([inputSignal('sig-reasoning')]);
     // Mid-think: the live entry carries the reasoning so far and no text.
     await vi.waitFor(() => {
-      expect(state.get('dynamicState.streamingEntries')?.[0]?.message).toMatchObject({ content: '', reasoning: 'first, then' });
+      expect(state.pendingEntry()?.message).toMatchObject({ content: '', reasoning: 'first, then' });
     });
     doneThinking();
     expect((await run).text).toBe('the answer');

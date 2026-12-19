@@ -252,7 +252,7 @@ describe('AcpWorkerRun: turn attribution and loop guard (#56)', () => {
     await respondToPrompt(worker.transport, 1, { stopReason: 'end_turn' });
     const result = await runPromise;
     expect(result.status).toBe('completed');
-    const injected = worker.getConversation().filter((e: any) => e.metadata?.injected === 'acp-denial-notice');
+    const injected = worker.getConversationList().readAll().filter((e: any) => e.metadata?.injected === 'acp-denial-notice');
     expect(injected).toHaveLength(1);
     expect((injected[0] as any).actor).toEqual({ kind: 'system', id: 'engine' });
   });
@@ -624,7 +624,7 @@ describe('AcpWorkerRun: turn attribution and loop guard (#56)', () => {
     const result = await runPromise;
     expect(result.status).toBe('completed');
     // The delivery round also left a system-actor transcript marker.
-    const injected = worker.getConversation().filter((e: any) => e.metadata?.injected === 'controller-delivery');
+    const injected = worker.getConversationList().readAll().filter((e: any) => e.metadata?.injected === 'controller-delivery');
     expect(injected).toHaveLength(1);
   });
 

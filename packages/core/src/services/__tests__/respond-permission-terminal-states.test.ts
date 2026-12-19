@@ -33,7 +33,6 @@ vi.mock('@/services/agents/worker-agent', () => ({
     readonly workspaceDir: string;
     run = vi.fn(() => new Promise<any>(() => { /* stays pending */ }));
     abort = vi.fn();
-    getConversation = () => [];
     getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);

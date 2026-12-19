@@ -260,7 +260,7 @@ describe('AcpWorkerRun: MCP injection', () => {
     worker.setInquirySupport(async () => '[Controller] go ahead');
     const answer = await worker.transportOpts!.invoker.invoke('ask_question', { question: 'blocked?', context: 'tried x' });
     expect(answer.text).toBe('[Controller] go ahead');
-    const inquiry = worker.getConversation().filter((e: any) => e.subtype === 'inquiry');
+    const inquiry = worker.getConversationList().readAll().filter((e: any) => e.subtype === 'inquiry');
     expect(inquiry).toHaveLength(1);
 
     respondTo(worker.transport, 2, { stopReason: 'end_turn' });

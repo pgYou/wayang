@@ -477,7 +477,7 @@ describe('WorkerAgent', () => {
         {},
       );
 
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       expect(conversation.length).toBeGreaterThanOrEqual(2);
       for (const entry of conversation) {
         expect(entry.workspaceSlug).toBe('task-workspace-slug');
@@ -513,7 +513,7 @@ describe('WorkerAgent', () => {
         {},
       );
 
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       expect(conversation.length).toBeGreaterThanOrEqual(2);
       const types = new Set(conversation.map((e) => e.type));
       expect(types.has(EEntryType.User)).toBe(true);
@@ -605,7 +605,7 @@ describe('WorkerAgent controller-message injection', () => {
   /** User entries in the conversation that carry the given controller text. */
   function controllerEntries(worker: WorkerAgent, rawContent: string) {
     const text = `[Controller message] ${rawContent}`;
-    return worker.getConversation().filter(
+    return worker.getConversationList().readAll().filter(
       (e) => e.type === EEntryType.User && (e as any).message?.content === text,
     );
   }
@@ -644,7 +644,7 @@ describe('WorkerAgent controller-message injection', () => {
       const entries = controllerEntries(worker, 'switch to plan B');
       expect(entries).toHaveLength(1);
       // And its position mirrors the prompt: between r1 and r2.
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       const contents = conversation.map((e) => (e as any).message.content as string);
       expect(contents).toEqual(['do the thing', 'r0', 'r1', '[Controller message] switch to plan B', 'r2', 'r3']);
     } finally {

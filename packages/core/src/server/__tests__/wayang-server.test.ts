@@ -120,11 +120,12 @@ describe('WayangServer over RPC', () => {
       const snap = await client.request<{ data: unknown[] }>(METHOD.GET_SNAPSHOT, { target: 'engine', path: 'tasks.pending' });
       expect(snap.data).toEqual([]);
 
-      // --- worker_conversation against the real Supervisor: an unknown worker is found=false, not an error ---
-      expect(await client.request(METHOD.WORKER_CONVERSATION, { workerId: 'w-nope', offset: 0 })).toEqual({
+      // --- list_read against the real Supervisor: an unknown worker is found=false, not an error ---
+      expect(await client.request(METHOD.LIST_READ, { list: { worker: 'w-nope' } })).toEqual({
         entries: [],
-        total: 0,
-        head: null,
+        pending: null,
+        before: null,
+        after: null,
         found: false,
       });
 

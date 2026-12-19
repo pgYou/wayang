@@ -214,15 +214,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
     return this.state.pendingEntry();
   }
 
-  /**
-   * 全部正式记录，旧到新。
-   * @deprecated 过渡出口（issue #124 第 5 步删）：老的 conversation 切片和 worker_conversation
-   *   还整份拿数组。读对话请走 state.conversation 上的列表，或 RPC 的 list_read。
-   */
-  readConversation(): ConversationEntry[] {
-    return this.state.readConversation();
-  }
-
   /** Read-only turn index over the controller conversation. */
   getConversationIndex(): ConversationIndex {
     return this.state.getConversationIndex();

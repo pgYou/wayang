@@ -26,7 +26,6 @@ vi.mock('@/services/agents/worker-agent', () => ({
     private deferred: { resolve: (r: any) => void } | null = null;
     run = vi.fn(() => new Promise<any>((resolve) => { this.deferred = { resolve }; }));
     abort = vi.fn();
-    getConversation = () => [];
     getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
@@ -54,7 +53,6 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
     setSignalContext = vi.fn();
     run = vi.fn(() => new Promise<any>(() => { /* stays pending */ }));
     abort = vi.fn();
-    getConversation = () => [];
     getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);

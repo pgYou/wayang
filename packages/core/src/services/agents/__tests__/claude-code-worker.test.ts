@@ -198,7 +198,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask({ workspace: { path: tempDir, slug: 'cc-task-ws' } }), {});
 
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     expect(conversation.length).toBeGreaterThan(0);
     for (const entry of conversation) {
       expect(entry.workspaceSlug).toBe('cc-task-ws');
@@ -619,7 +619,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask(), {});
 
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     // user entry + assistant entry + system result entry
     expect(conversation.length).toBeGreaterThanOrEqual(2);
   });
@@ -634,7 +634,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask(), {});
 
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     // user entry + assistant entry + system result entry
     expect(conversation.length).toBeGreaterThanOrEqual(3);
     const types = new Set(conversation.map((e: any) => e.type));
@@ -656,7 +656,7 @@ describe('ClaudeCodeWorker', () => {
     ]) as any);
     const okWorker = createWorker();
     await okWorker.run(makeTask(), {});
-    const okConversation = okWorker.getConversation();
+    const okConversation = okWorker.getConversationList().readAll();
     const okRecord = okConversation.find((e: any) => e.type === 'system') as any;
     expect(okRecord.subtype).toBe('task_result');
     expect(okRecord.content).toBe('All done');
@@ -666,7 +666,7 @@ describe('ClaudeCodeWorker', () => {
     mockQuery.mockReturnValue(asyncYield([makeErrorResult('Boom')]) as any);
     const failWorker = createWorker();
     await failWorker.run(makeTask(), {});
-    const failConversation = failWorker.getConversation();
+    const failConversation = failWorker.getConversationList().readAll();
     const failRecord = failConversation.find((e: any) => e.type === 'system') as any;
     expect(failRecord.subtype).toBe('error');
     expect(failRecord.content).toBe('Boom');
@@ -724,7 +724,7 @@ describe('ClaudeCodeWorker', () => {
     expect(result.status).toBe('completed');
     expect(result.summary).toBe('Done! Created hello.ts');
 
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     const resultEntry = conversation.find(
       (e: any) => e.type === 'system' && e.subtype === 'task_result',
     ) as any;
@@ -888,7 +888,7 @@ describe('ClaudeCodeWorker', () => {
   describe('tool call and result recording', () => {
     /** Read the worker conversation from state. */
     function conversationOf(worker: ClaudeCodeWorker): any[] {
-      return worker.getConversation();
+      return worker.getConversationList().readAll();
     }
 
     it('records text and the tool call (with its result) on a single entry', async () => {

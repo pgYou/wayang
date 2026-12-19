@@ -88,8 +88,6 @@ export const METHOD = {
   CONVERSATION_LIST_TURNS: 'conversation_list_turns',
   /** Read-only: one turn of the controller conversation by turnId. */
   CONVERSATION_GET_TURN: 'conversation_get_turn',
-  /** Read-only: a worker's conversation (live while tracked, else its on-disk transcript), paged by entry offset. */
-  WORKER_CONVERSATION: 'worker_conversation',
   /** Read-only: one page of a conversation (the controller's or a worker's), by cursor. */
   LIST_READ: 'list_read',
   /** Read-only: the cursor of an entry or of a turn's first entry in a conversation. */

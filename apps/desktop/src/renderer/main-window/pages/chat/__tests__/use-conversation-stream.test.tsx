@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import type { AssistantEntry, ConversationEntry, ListPage, UserEntry } from '@wayang-ai/protocol';
 import { EEntryType } from '@wayang-ai/protocol/types/conversation';
-import { SLICE } from '@/shared/ipc-contract';
 import type { ConversationStream } from '@wayang-ai/shared/conversation-stream';
 import { wayangStore } from '@/renderer/shared/lib/store';
 

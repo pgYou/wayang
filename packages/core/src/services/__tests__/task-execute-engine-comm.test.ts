@@ -18,7 +18,6 @@ vi.mock('@/services/agents/worker-agent', () => ({
       return new Promise<any>((resolve) => { this.deferred = { resolve }; });
     });
     abort = vi.fn();
-    getConversation = () => [];
     getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn((m: string) => { this.pending.push(m); return true; });
