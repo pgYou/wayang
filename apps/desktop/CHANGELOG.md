@@ -16,8 +16,8 @@
   - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-121-parallel-worker-lag-investigation.md
 - **文本与 skip_reply 混合输出**：混合条目正文照常展示并进入回放上下文，不再闪没、不再重复作答；skip_reply 仍是终止工具，纯 skip_reply 条目维持隐藏与剥离不变 (#96)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-96-mixed-text-skip-reply.md
-- **会话恢复冷启动压缩阻塞 NOTIFY.READY**：修复会话恢复时冷启动压缩阻塞 NOTIFY.READY、客户端超时强杀的问题 (#101)
-  - 状态：未完成；方案：docs/develop/desktop-v1.1.0/issue-101-cold-start-compaction-blocks-ready.md
+- **会话恢复冷启动压缩阻塞 NOTIFY.READY**：恢复超阈值的会话时，server 原来要等冷启动压缩跑完才发就绪通知；压缩是一次 LLM 调用（40–90 秒），客户端等 30 秒就强杀，压缩没做完不落盘，下次启动原样再来，这个会话就再也恢复不了。现在就绪通知不等压缩，压缩挪到 controller 循环的第一轮在后台做：实测 30 万 token 的会话，到就绪从 45 秒降到 38 毫秒，连启三次都正常挂接（原来三次都被杀）。压缩期间输入照旧排队、压缩后处理，server 照常应答。桌面上自动触发和手动触发的压缩一视同仁：状态行显示「压缩中」，上下文圆环里的按钮禁用并显示「压缩中…」，压缩完不再弹成功提示（列表里的「上下文已压缩」那一行就是提示）。同时补上压缩的重入保护，循环、圆环按钮、CLI 的 /compact 撞在一起时共用同一次压缩；CLI 新增 `--ready-timeout <ms>`（环境变量 `WAYANG_READY_TIMEOUT_MS`）可以调就绪超时，默认仍 30 秒。此为 core 行为，随桌面包内联生效 (#101)
+  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-101-cold-start-compaction-blocks-ready.md
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-130-tool-scope-full-path.md
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
