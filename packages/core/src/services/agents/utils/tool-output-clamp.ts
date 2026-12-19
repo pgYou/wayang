@@ -7,7 +7,7 @@
  * line, applied where transcript entries are BUILT (`buildAssistantEntry`,
  * claude tool records): a tool that forgot the wrapper, or one that
  * deliberately raises its return cap (read-worker-conversation), must still
- * not write an unbounded payload into `conversation.jsonl` — a huge entry
+ * not write an unbounded payload into the conversation file — a huge entry
  * bloats the transcript, the controller-side re-reads, and every later
  * context replay.
  *

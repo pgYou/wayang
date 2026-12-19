@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>#124 一张图：一份对话一个 AppendOnlyList，活满整个会话</title>
+<!--
+  issue #124 方案的配图（docs/develop/desktop-v1.1.0/issue-124-conversation-store.md 第 0 章）。
+  这是源文件：改完重新出一张同名 PNG 覆盖旧的（Markdown 里引用的是 PNG）——用浏览器打开本文件、
+  按 1040×660 的视口整页截图即可，2 倍清晰度最好。
+  持久化对象跟会话走（ctx.persistence 按 key 发实例并缓存），agent 的 state 跟 agent 走。
+  一份对话一个 AppendOnlyList：最近 500 条正文在内存、其余在文件、尾部最多一条待转正；增量事件由它自己发。
+  画布固定 1040×660，全部绝对定位；配色取桌面主题 token（globals.css）的十六进制近似值。
+-->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #fff; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    color: #0f0f0f;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas { position: relative; width: 1040px; height: 660px; background: #fff; overflow: hidden; }
+  .canvas > * { position: absolute; }
+  .card > * { position: absolute; }
+
+  h1 { left: 24px; top: 16px; font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
+  .header-sub { left: 24px; top: 46px; font-size: 12.5px; line-height: 16px; color: #737373; }
+  .header-sub2 { left: 24px; top: 64px; font-size: 12.5px; line-height: 16px; color: #737373; }
+  .legend { right: 24px; top: 24px; display: flex; gap: 14px; list-style: none; font-size: 12px; }
+  .legend li { display: flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 14px; border-radius: 4px; border: 1px solid; }
+  .sw-done { background: #f4f6f9; border-color: #dde3ea; }
+  .sw-live { background: #fff4d6; border-color: #e0b354; }
+  .sw-file {
+    background-color: #fafafa;
+    background-image: repeating-linear-gradient(135deg, #e9e9e9 0 4px, transparent 4px 9px);
+    border-color: #c2c2c2; border-style: dashed;
+  }
+
+  .card { border: 1px solid #ebebeb; border-radius: 12px; background: #fff; }
+  .card h3 { left: 16px; top: 10px; font-size: 14px; font-weight: 600; line-height: 20px; }
+  .card .card-sub { left: 16px; top: 32px; font-size: 12px; line-height: 16px; color: #737373; }
+  .card .note { left: 16px; right: 16px; font-size: 11.5px; line-height: 17px; color: #0f0f0f; }
+  .item b { display: block; font-size: 12.5px; font-weight: 600; line-height: 18px; }
+  .item span { display: block; font-size: 11.5px; line-height: 17px; color: #737373; }
+
+  /* 左：谁在用 */
+  .users { left: 24px; top: 84px; width: 212px; height: 292px; }
+  .users .item.controller { left: 16px; top: 62px; width: 180px; }
+  .users .item.worker { left: 16px; top: 182px; width: 180px; }
+  .users-note { left: 24px; top: 392px; width: 212px; font-size: 11.5px; line-height: 17px; color: #737373; }
+  .users-note b { color: #0f0f0f; font-weight: 600; }
+
+  /* 中上：ctx.persistence */
+  .conv { left: 340px; top: 84px; width: 344px; height: 68px; }
+  .conv .card-sub { left: auto; right: 16px; top: 13px; }
+  .chip {
+    top: 38px; height: 22px; line-height: 20px; padding: 0 9px; border-radius: 11px;
+    border: 1px solid #b9d2f5; background: #e7f2fe; font-size: 11px; font-weight: 600; color: #115ed9; white-space: nowrap;
+  }
+
+  /* 中：AppendOnlyList */
+  .sel { left: 340px; top: 176px; width: 344px; height: 336px; }
+  .sel .card-sub { left: auto; right: 16px; top: 13px; }
+  .row {
+    left: 30px; width: 298px; height: 36px; border: 1px solid #ebebeb; border-radius: 8px; background: #fff;
+    font-size: 12.5px; line-height: 34px; padding-left: 10px; white-space: nowrap; overflow: hidden;
+  }
+  .pill {
+    position: absolute; right: 8px; top: 8px; height: 18px; line-height: 16px; padding: 0 6px; border-radius: 9px;
+    font-size: 10.5px; font-weight: 600; border: 1px solid; background: #fff; color: #525252; border-color: #d4d4d4;
+  }
+  .pill.live { color: #7a4f00; border-color: #e0b354; background: #fff4d6; }
+  .r-file { top: 48px; border-style: dashed; border-color: #c2c2c2; color: #525252;
+    background-color: #fafafa;
+    background-image: repeating-linear-gradient(135deg, #e9e9e9 0 4px, transparent 4px 9px); }
+  .r-mem1 { top: 104px; background: #f4f6f9; border-color: #dde3ea; }
+  .r-mem2 { top: 144px; background: #f4f6f9; border-color: #dde3ea; }
+  .mem-bar { left: 20px; top: 104px; width: 3px; height: 132px; border-radius: 2px; background: #171717; }
+  .mem-tag {
+    left: 20px; top: 86px; height: 18px; line-height: 16px; padding: 0 7px; border-radius: 9px;
+    background: #171717; color: #fff; font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .r5 { top: 190px; height: 46px; line-height: 44px; background: #fff4d6; border-color: #e0b354; }
+  .sel .note.n1 { top: 250px; }
+  .sel .note.n2 { top: 290px; color: #737373; }
+
+  /* 中下：文件 */
+  .storage { left: 340px; top: 526px; width: 344px; height: 72px; border-style: dashed; border-color: #c2c2c2; background: #fafafa; }
+  .storage b { left: 16px; top: 12px; font-size: 12.5px; font-weight: 600; line-height: 18px; }
+  .storage span { left: 16px; top: 34px; right: 16px; font-size: 11.5px; line-height: 17px; color: #737373; }
+
+  /* 右：向它要的 */
+  .readers { left: 748px; width: 268px; }
+  .readers h3 { top: 14px; }
+  .readers .lines { left: 16px; top: 40px; right: 16px; font-size: 11.5px; line-height: 18px; }
+  .readers .lines span { display: block; }
+  .readers .lines span.muted { color: #737373; }
+  .rd-llm { top: 84px; height: 112px; box-shadow: inset 3px 0 0 #171717; }
+  .rd-page { top: 212px; height: 128px; box-shadow: inset 3px 0 0 #2977f5; }
+  .rd-tool { top: 356px; height: 100px; box-shadow: inset 3px 0 0 #a3a3a3; }
+  .readers-note { left: 748px; top: 472px; width: 268px; font-size: 11.5px; line-height: 17px; color: #737373; }
+
+  footer { left: 24px; top: 612px; width: 992px; padding-top: 10px; border-top: 1px solid #ebebeb; font-size: 12px; line-height: 18px; color: #525252; }
+  footer b { color: #0f0f0f; font-weight: 600; }
+
+  .overlay { left: 0; top: 0; pointer-events: none; }
+  .arrow-label { position: absolute; font-size: 11px; line-height: 14px; color: #0f0f0f; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <h1>一份对话一个 AppendOnlyList，活满整个会话</h1>
+  <p class="header-sub">持久化对象跟会话走，agent 的 state 跟 agent 走。读对话不需要有 agent。</p>
+  <p class="header-sub2">state 只留运行时状态和所有的订阅，加一层对话的上层方法；对话的数据在 list 上，list 不发事件。</p>
+  <ul class="legend">
+    <li><i class="sw sw-file"></i>只在文件里（不在内存）</li>
+    <li><i class="sw sw-done"></i>在内存里</li>
+    <li><i class="sw sw-live"></i>待转正的一条</li>
+  </ul>
+
+  <section class="card users">
+    <h3>谁在用</h3>
+    <p class="card-sub">两条路进来</p>
+    <div class="item controller">
+      <b>controller、worker agent</b>
+      <span>经 state：先说当前是哪一轮</span>
+      <span>追加；开始一步，边生成边更新</span>
+      <span>生成完，原地转正</span>
+    </div>
+    <div class="item worker">
+      <b>controller 的工具、RPC</b>
+      <span>直接找 ctx.persistence 拿 list</span>
+      <span>worker 结束了也读得到</span>
+    </div>
+  </section>
+  <p class="users-note"><b>怎么拿到</b><br>都是 ctx.persistence 上的属性。<br>worker 结束了，属性还在。</p>
+
+  <section class="card conv">
+    <h3>ctx.persistence</h3>
+    <p class="card-sub">一个普通对象，属性按业务命名</p>
+    <span class="chip" style="left: 16px;">controllerConversation</span>
+    <span class="chip" style="left: 166px;">workers[id].conversation</span>
+  </section>
+
+  <section class="card sel">
+    <h3>AppendOnlyList</h3>
+    <p class="card-sub">这份对话，一份只有一个</p>
+    <div class="row r-file">第 1300–1499 条<span class="pill">只在文件里</span></div>
+    <i class="mem-bar"></i>
+    <span class="mem-tag">内存里留着：最近 500 条</span>
+    <div class="row r-mem1">第 1500–1799 条<span class="pill">在内存</span></div>
+    <div class="row r-mem2">第 1800–1999 条<span class="pill">在内存</span></div>
+    <div class="row r5">▶ 待转正的一条<span class="pill live">还没写进文件</span></div>
+    <p class="note n1">读到不在内存的，按位置从文件补进来：读第 1300–1600 条，内存里就变成第 1300–2000 条。</p>
+    <p class="note n2">生成完原地转正，只产生一条变更。事件由 state 发：list 只管数据。</p>
+  </section>
+
+  <section class="card storage">
+    <b>文件</b>
+    <span>现在是 conversation.jsonl，以后可以换数据库。只有 list 读写它：先写进去，这条才算正式。</span>
+  </section>
+
+  <section class="card readers rd-llm">
+    <h3>LLM 上下文（经 state）</h3>
+    <div class="lines">
+      <span>从「起点」到最后一条正式记录</span>
+      <span class="muted">压缩、截半、重启恢复只挪起点</span>
+      <span class="muted">不删记录；待转正的不给它</span>
+    </div>
+  </section>
+  <section class="card readers rd-page">
+    <h3>页面（订阅 state）</h3>
+    <div class="lines">
+      <span>经 RPC 订阅 state 的 conversation</span>
+      <span>先给尾部一页，之后只推增量</span>
+      <span class="muted">不再推整个数组，worker 页不再轮询</span>
+    </div>
+  </section>
+  <section class="card readers rd-tool">
+    <h3>controller 读 worker 的工具</h3>
+    <div class="lines">
+      <span>直接找 ctx.persistence 拿 list</span>
+      <span class="muted">worker 结束后读法也一样</span>
+    </div>
+  </section>
+  <p class="readers-note">读的快捷方法都写成接收 list 的函数，不挂在 state 上：worker 结束后没有 state，list 还在。</p>
+
+  <footer>
+    <b>游标</b>是读到哪儿的记号。对话的数据、读法、待转正在 list 上；订阅全在 state 上。
+  </footer>
+
+  <span class="arrow-label" style="left: 238px; top: 126px; width: 96px; text-align: center;">经 state</span>
+  <span class="arrow-label" style="left: 238px; top: 232px; width: 96px; text-align: center;">直接拿</span>
+
+  <svg class="overlay" width="1040" height="660" viewBox="0 0 1040 660">
+    <defs>
+      <marker id="ah" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+        <path d="M0 0 L8 4 L0 8 z" fill="#171717"></path>
+      </marker>
+    </defs>
+    <!-- 左边两条路 → ctx.persistence -->
+    <path d="M238 150 L334 108" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <path d="M238 260 L334 132" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <!-- list → 右边：谁都读它 -->
+    <path d="M686 200 L742 140" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <path d="M686 300 L742 276" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <path d="M686 420 L742 406" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <!-- ctx.persistence 交出实例 → AppendOnlyList -->
+    <path d="M512 154 L512 172" fill="none" stroke="#171717" stroke-width="1.5" marker-end="url(#ah)"></path>
+    <!-- list ↔ 文件 -->
+    <path d="M512 514 L512 524" fill="none" stroke="#737373" stroke-width="1.5" marker-start="url(#ah)" marker-end="url(#ah)"></path>
+  </svg>
+</div>
+</body>
+</html>

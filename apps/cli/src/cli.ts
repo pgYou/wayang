@@ -27,6 +27,8 @@
  *   --resume, -r                 Resume a previous session
  *   --all                        Show all sessions (with --resume)
  *   --verbose                    Enable debug logging (long-only)
+ *   --ready-timeout <ms>         Wait this long for the server to become ready
+ *                                (default 30000; env WAYANG_READY_TIMEOUT_MS)
  *   --help, -h                   Show help
  *   --version, -v                Show version
  *
@@ -43,6 +45,8 @@ import * as path from 'node:path';
 import { parseCliArgs, resolveWayangRoot } from './cli-args';
 import { bootstrap } from './bootstrap';
 import { loadConfig } from './config-loader';
+import { HOST_PROMPT_TEXT } from './host-prompts';
+import { withHostPrompts } from '@wayang-ai/protocol';
 import { normalizeWorkspacePath } from '@wayang-ai/core/infra/workspace-registry';
 import { SessionLockedError, formatSessionLockHint } from '@wayang-ai/core/infra/session-lock';
 import { serverMain, parseSessionArg } from '@wayang-ai/core/server/main';
@@ -120,7 +124,9 @@ if (input[0] === 'server') {
   loadConfig(configPath, { nonInteractive: true })
     .then((config) =>
       serverMain({
-        config,
+        // The terminal's own prompt lines (issue #120) go into the agents'
+        // `prompt` fields here, after the user's; core reads one field per agent.
+        config: withHostPrompts(config, HOST_PROMPT_TEXT),
         dataDir: path.join(wayangRoot, '.wayang'),
         workspaceDir,
         session: flags.session ?? 'new',
@@ -142,5 +148,6 @@ if (input[0] === 'server') {
     new: flags.new,
     resume: resumeFlag ? (resumeId ?? '') : undefined,
     showAll: flags.all,
+    readyTimeout: flags.readyTimeout,
   }).catch(fatal);
 }

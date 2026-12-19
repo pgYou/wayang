@@ -322,10 +322,10 @@ export interface SystemEntry extends ConversationEntryEnvelope {
     /** ISO timestamp of when the summary was created. */
     createdAt?: string;
     /**
-     * Uuid of the summary entry appended right after this marker. Present only
-     * in the current format, where the summary is a `user` entry in the
-     * message flow. Absent on legacy markers, whose `content` field IS the
-     * summary and is replayed through the system prompt on restore.
+     * Only on markers written by 0.9.9 – 1.0.1: uuid of the summary `user`
+     * entry appended right after this marker. Every other marker — before
+     * 0.9.9 and from the summary-on-marker format on — carries the summary
+     * as its own `content`.
      */
     summaryEntryUuid?: string;
   };
@@ -348,6 +348,18 @@ export function isCompactMarker(entry: ConversationEntry): entry is SystemEntry 
   return entry.type === EEntryType.System
     && entry.subtype === ESystemSubtype.Compact
     && entry.compactMeta !== undefined;
+}
+
+/**
+ * The `user` entry 0.9.9 – 1.0.1 appended after a compaction marker to carry
+ * the summary. It was written by the system, not said by anyone in the
+ * conversation: the summary now rides on the marker itself, and this entry is
+ * only read back from sessions compacted by those versions.
+ */
+export function isCompactionSummary(entry: ConversationEntry): boolean {
+  return entry.type === EEntryType.User
+    && entry.actor?.kind === 'system'
+    && entry.actor.id === 'compaction';
 }
 
 /** Check whether entry is a SignalEntry. */
@@ -421,6 +433,73 @@ export interface TurnView {
 export interface ConversationIndex {
   turns: TurnView[];
   byEntryId: Map<string, TurnView>;
+}
+
+// --- Conversation as a paged list (issue #124) ---
+// A conversation is one append-only list that lives as long as the session.
+// Clients read it by cursor and subscribe to its changes through the agent's
+// state (STATE_EVENT); these are the wire shapes of that surface.
+
+/** Which conversation: the controller's, or one worker's. */
+export type ConversationListRef = 'controller' | { worker: string; taskId?: string };
+
+/** Entry kinds the `type` filter of a list read accepts. */
+export type ConversationEntryType = ConversationEntry['type'];
+
+/** `list_read` arguments. */
+export interface ListReadRequest {
+  list: ConversationListRef;
+  /** Read the entries before this cursor (exclusive). */
+  before?: string | null;
+  /** Read from this cursor on (inclusive). */
+  from?: string | null;
+  /** Max entries, default 200, at most 1000. */
+  limit?: number;
+  /** Only entries of this kind. Paging is decided before the filter. */
+  type?: ConversationEntryType;
+}
+
+/** `list_locate` arguments: find an entry by id, or the first entry of a turn. */
+export interface ListLocateRequest {
+  list: ConversationListRef;
+  id?: string;
+  turnId?: string;
+}
+
+/** `list_locate` result: the cursor, or null when there is no such entry / turn. */
+export interface ListLocation {
+  cursor: string | null;
+  /** False when the conversation itself does not exist (unknown worker). */
+  found: boolean;
+}
+
+/** One page of a conversation, plus the entry still being generated. */
+export interface ListPage {
+  /** Committed entries, oldest → newest. */
+  entries: ConversationEntry[];
+  /** The entry being generated — visible already, not in the file yet. */
+  pending: ConversationEntry | null;
+  /** Cursor of this page's first entry; null when the page starts at entry 1. */
+  before: string | null;
+  /** Cursor of the entry after this page's last one; null when the page reaches the end. */
+  after: string | null;
+  /** False when the worker never wrote anything. */
+  found: boolean;
+  /** True only on the closing snapshot a worker's subscribers get when it ends. */
+  closed?: boolean;
+}
+
+/**
+ * A conversation change, delivered as `STATE_EVENT.data`: only what changed.
+ * Exactly one of the three is present.
+ */
+export interface ListChange {
+  /** Entries appended to the end, oldest → newest. */
+  appended?: ConversationEntry[];
+  /** The entry being generated changed (`null`: it is gone). */
+  pending?: ConversationEntry | null;
+  /** The entry being generated became a committed one, at the same place. */
+  committed?: ConversationEntry;
 }
 
 // --- Compat aliases (names used while the view types were first introduced) ---

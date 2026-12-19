@@ -1,0 +1,84 @@
+// composer 的编辑器（issue 128 2.10）：输入区与引用块。颜色一律走 token。
+// 编辑器自带排版（Lexical 在根元素下画段落）；这里只定高度、字号和引用块的样子。
+
+.wayang-prompt-editor {
+  min-height: 48px; // 两行：20px × 2 + 上下留白 8px
+  max-height: 176px; // 八行封顶，之后框内滚动
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 20px;
+  outline: none;
+
+  &[contenteditable='false'] {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.wayang-prompt-editor-paragraph {
+  margin: 0;
+}
+
+.wayang-prompt-editor-placeholder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
+// 滚动列表上下沿的渐变盖板（面板底色 → 透明）：那一侧还有没露出来的内容时才盖上去，
+// 滚动时提示那边还有东西。盖在列表上面，但不接鼠标事件，点选照常。
+.wayang-skill-menu-fade {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 16px;
+  pointer-events: none;
+
+  &--top {
+    top: 0;
+    background: linear-gradient(to bottom, var(--popover), transparent);
+  }
+
+  &--bottom {
+    bottom: 0;
+    background: linear-gradient(to top, var(--popover), transparent);
+  }
+}
+
+// 引用块：输入框里的和气泡里的用同一组类名，外观一致（气泡里的只是不可编辑）。
+// 只有名字，没有图标：skill 没有自己的图标，不硬凑一个。
+.wayang-mention {
+  display: inline;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--grey-2);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: default;
+}
+
+// 气泡里的块：默认不带底色，和正文融在一起（气泡底色比输入框深，实心的块压在上面很突兀）；
+// 悬停时给一层半透明的灰，点明它是一个整体。字色用 sky，和链接同色。
+.wayang-mention--on-bubble {
+  background: transparent;
+  color: var(--sky-strong);
+  transition: background-color 0.15s ease;
+
+  &:hover {
+    background: color-mix(in oklch, var(--grey-7) 28%, transparent);
+  }
+}

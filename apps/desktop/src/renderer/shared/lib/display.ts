@@ -2,4 +2,9 @@
 // 规则实现；本模块只做 re-export，桌面引用方（@/renderer/shared/lib/display）
 // 的 import 不变。
 export type { DisplayItem, DisplaySection } from '@wayang-ai/shared/display';
-export { entryToDisplayItem, signalToDisplayItem } from '@wayang-ai/shared/display';
+export {
+  attachCompactionSummaries,
+  entriesToDisplayItems,
+  entryToDisplayItem,
+  signalToDisplayItem,
+} from '@wayang-ai/shared/display';

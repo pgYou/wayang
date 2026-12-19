@@ -19,11 +19,14 @@ import type { WorkerConfig, ApprovalMemoryMode } from '@wayang-ai/protocol/types
 import type { WorkerLiveStatus } from '@wayang-ai/protocol/types/worker';
 import type { Logger } from '../../../infra/logger';
 import type { StateEvent } from '../../../infra/state/base-state';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 import type { ConversationEntry, SignalTurnLineage } from '@wayang-ai/protocol';
+import type { AppendOnlyList } from '../../../infra/persistence/append-only-list';
+import type { WorkerPersistence } from '../../../infra/persistence/persistence-manager';
 import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { WorkerState } from '../worker-state';
-import { type TurnEnvelope, applyTurnEnvelope } from '../utils/entry-envelope';
+import { type TurnEnvelope } from '../utils/entry-envelope';
 import { generateId } from '../../../utils/id';
 import { SystemContext } from '../../../infra/system-context';
 import { resolveWorkspaceRef } from '../../../infra/workspace-registry';
@@ -225,7 +228,6 @@ export abstract class BaseAcpWorker {
   protected _turnLineage: SignalTurnLineage = {};
   protected _grants: ApprovalMemory = new ApprovalMemory();
   protected _approvalMemory: ApprovalMemoryMode = 'task';
-  protected _currentTurnEnv: TurnEnvelope | null = null;
 
   // --- Progress (update_progress is primary; the idle tracker is the net) ---
   protected _onProgress: ((msg: string) => void) | null = null;
@@ -263,8 +265,13 @@ export abstract class BaseAcpWorker {
     workspaceDir: string,
     ctx: SystemContext,
     skills: SkillRegistry,
+    /**
+     * 这个实例的持久化对象（对话 + runtime-state），由派任务的引擎建好、注入进来。
+     * 实例的 id 就是它的名字。
+     */
+    own: WorkerPersistence,
   ) {
-    this.id = generateId('aw');
+    this.id = own.id;
     this.ctx = ctx;
     this.config = config;
     this.workspaceDir = workspaceDir;
@@ -272,11 +279,9 @@ export abstract class BaseAcpWorker {
     this.logger = ctx.logger;
     this.skills = skills;
     this.workspaceRef = resolveWorkspaceRef(ctx.storagePaths.dataDir, workspaceDir);
-    this.state = new WorkerState(sessionDir, this.id, ctx.logger, this.workspaceRef);
-    this._turnWriter = new AcpTurnWriter(
-      (entry) => this.state.append('conversation', applyTurnEnvelope(entry, this._currentTurnEnv ?? undefined)),
-      ctx.sessionId,
-    );
+    this.state = new WorkerState(ctx, own, this.workspaceRef);
+    // Entries the run writes are stamped with the current turn by the state.
+    this._turnWriter = new AcpTurnWriter((entry) => this.state.appendEntry(entry), ctx.sessionId);
   }
 
   // --- Five hooks (02 §2) — all defaulted, override optional ---
@@ -430,12 +435,17 @@ export abstract class BaseAcpWorker {
     return { resultReceived: this._resultReceived, streamEnded: this._streamEnded };
   }
 
-  getConversation(): ConversationEntry[] {
-    return this.state.get<ConversationEntry[]>('conversation') ?? [];
+  getConversationList(): AppendOnlyList<ConversationEntry> {
+    return this.state.conversation;
   }
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {

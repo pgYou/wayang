@@ -1,9 +1,11 @@
 /**
  * SessionManager — manages the current session's metadata.
  *
- * Created via static factories:
- * - SessionManager.create() — new session, initializes meta via WayangState
- * - SessionManager.resume() — existing session, restores from disk
+ * 分两步建：先 `plan` 定下身份（id、目录），不碰盘；再 `bind` 接上一份持久化
+ * （PersistenceManager），这一步才建 SessionState。Supervisor 就是这么用的——
+ * 它要先拿到会话目录去加锁、建 SystemContext，然后才把 `ctx.persistence` 接进来。
+ *
+ * 独立使用（测试、脚本）走 `create()` / `resume()`：两步并一步，自己建一份文件持久化。
  */
 
 import * as path from 'node:path';
@@ -12,6 +14,8 @@ import { sessionDisplayTitle } from '../../infra/session-helpers';
 import type { SessionMeta } from '../../infra/session-helpers';
 import { normalizeWorkspacePath, resolveWorkspaceRef } from '../../infra/workspace-registry';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
+import { FilePersistenceManager } from '../../infra/persistence/file-persistence-manager';
+import type { PersistenceManager } from '../../infra/persistence/persistence-manager';
 import { SessionState } from './session-state';
 
 export class SessionManager {
@@ -20,34 +24,59 @@ export class SessionManager {
   readonly isResume: boolean;
   /** Wayang home dir (parent of `sessions/`), or null for ad-hoc session dirs. */
   private readonly wayangDir: string | null;
-  private state: SessionState;
+  private boundState: SessionState | null = null;
 
   private constructor(sessionId: string, sessionDir: string, isResume: boolean, wayangDir: string | null) {
     this.sessionId = sessionId;
     this.sessionDir = sessionDir;
     this.isResume = isResume;
     this.wayangDir = wayangDir;
-    this.state = new SessionState(sessionDir);
+  }
+
+  private get state(): SessionState {
+    if (this.boundState === null) {
+      throw new Error('SessionManager: persistence is not bound yet — call bind(persistence) first');
+    }
+    return this.boundState;
+  }
+
+  /** 给新会话定身份：生成 id 和目录。 */
+  static planNew(dataDir: string): { sessionId: string; sessionDir: string } {
+    const sessionId = `${formatTimestamp()}-${Math.random().toString(36).slice(2, 6)}`;
+    return { sessionId, sessionDir: path.join(dataDir, 'sessions', sessionId) };
+  }
+
+  /** 定下会话身份，不碰盘。 */
+  static plan(sessionId: string, sessionDir: string, isResume: boolean, wayangDir: string | null): SessionManager {
+    return new SessionManager(sessionId, sessionDir, isResume, wayangDir);
+  }
+
+  /**
+   * 接上一份持久化：建 SessionState。新会话在这一步写入第一份 meta
+   * （持久化层负责建目录 + 写文件），所以要带上启动工作区；恢复的会话什么都不写，等 restore()。
+   */
+  bind(persistence: PersistenceManager, launchWorkspace?: string): void {
+    this.boundState = new SessionState(persistence.sessionMeta);
+    if (this.isResume) return;
+
+    // `workspace` (single value) stays for older readers; `workspaces` carries
+    // the same workspace as its first entry.
+    const workspaceDir = launchWorkspace ?? '';
+    this.state.set('meta', {
+      sessionId: this.sessionId,
+      workspace: workspaceDir,
+      workspaces: [resolveWorkspaceRef(this.wayangDir ?? '', workspaceDir)],
+      firstInput: null,
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+    } satisfies SessionMeta);
   }
 
   /** Create a new session: generates ID, initializes meta via WayangState (auto mkdir + write). */
   static create(dataDir: string, workspaceDir: string): SessionManager {
-    const sessionId = `${formatTimestamp()}-${Math.random().toString(36).slice(2, 6)}`;
-    const sessionDir = path.join(dataDir, 'sessions', sessionId);
+    const { sessionId, sessionDir } = SessionManager.planNew(dataDir);
     const mgr = new SessionManager(sessionId, sessionDir, false, dataDir);
-
-    // Initialize meta via state — persistence layer handles mkdir + write.
-    // `workspace` (single value) stays for older readers; `workspaces` carries
-    // the same workspace as its first entry.
-    mgr.state.set('meta', {
-      sessionId,
-      workspace: workspaceDir,
-      workspaces: [resolveWorkspaceRef(dataDir, workspaceDir)],
-      firstInput: null,
-      createdAt: Date.now(),
-      lastActiveAt: Date.now(),
-    });
-
+    mgr.bind(new FilePersistenceManager(sessionDir), workspaceDir);
     return mgr;
   }
 
@@ -61,7 +90,9 @@ export class SessionManager {
    *   rule-based slug instead of guessing a parent.
    */
   static resume(sessionId: string, sessionDir: string, wayangDir: string | null): SessionManager {
-    return new SessionManager(sessionId, sessionDir, true, wayangDir);
+    const mgr = new SessionManager(sessionId, sessionDir, true, wayangDir);
+    mgr.bind(new FilePersistenceManager(sessionDir));
+    return mgr;
   }
 
   /** Restore state from disk (resume only, no-op for new sessions). */

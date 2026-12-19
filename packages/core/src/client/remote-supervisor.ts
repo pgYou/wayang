@@ -9,7 +9,16 @@
 
 import { RemoteSubscribable, type RpcClient, type RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
 import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
-import type { ActiveWorkerInfo, ContextUsage, NewSignalInput, TaskDetail, WorkerConversationPage } from '@wayang-ai/protocol';
+import type {
+  ActiveWorkerInfo,
+  ContextUsage,
+  ListLocation,
+  ListLocateRequest,
+  ListPage,
+  ListReadRequest,
+  NewSignalInput,
+  TaskDetail,
+} from '@wayang-ai/protocol';
 import type { WorkspaceRef } from '../infra/workspace-registry';
 
 /**
@@ -42,15 +51,14 @@ export class RemoteSupervisor {
     enqueue(sig: NewSignalInput): void;
   };
   readonly engine: RemoteSubscribable & {
+    /**
+     * One live worker's subscribable state (issue #124), e.g. to follow its
+     * conversation: `worker(workerId).subscribe('conversation', cb, { limit })`.
+     */
+    worker(workerId: string): RemoteSubscribable;
     list(status?: TaskDetail['status']): Promise<TaskDetail[]>;
     cancel(taskId: string): Promise<void>;
     getActiveWorkers(): ActiveWorkerInfo[];
-    /**
-     * A worker's conversation from entry `offset` on: live while the engine
-     * tracks the worker, its on-disk transcript afterwards. `taskId` lets the
-     * server find that transcript once the worker id is no longer tracked.
-     */
-    readWorkerConversation(workerId: string, offset?: number, taskId?: string): Promise<WorkerConversationPage>;
   };
   readonly sessionManager: { onUserInput(_text: string): void };
 
@@ -83,18 +91,32 @@ export class RemoteSupervisor {
     });
 
     this.engine = Object.assign(new RemoteSubscribable(store, 'engine'), {
+      worker: (workerId: string) => new RemoteSubscribable(store, 'worker', { workerId }),
       list: (status?: TaskDetail['status']) =>
         this.rpc.request<TaskDetail[]>(METHOD.LIST_TASKS, status ? { status } : {}),
       cancel: async (taskId: string) => {
         await this.rpc.request(METHOD.CANCEL_TASK, { taskId });
       },
       getActiveWorkers: () => (store.getSnapshot('engine', 'activeWorkers') as ActiveWorkerInfo[] | undefined) ?? [],
-      readWorkerConversation: (workerId: string, offset = 0, taskId?: string) =>
-        this.rpc.request<WorkerConversationPage>(METHOD.WORKER_CONVERSATION, { workerId, offset, ...(taskId ? { taskId } : {}) }),
     });
 
     // session bookkeeping for user input happens server-side in submit_input.
     this.sessionManager = { onUserInput: () => { /* handled server-side */ } };
+  }
+
+  /**
+   * Read one page of a conversation (issue #124): the controller's
+   * (`list: 'controller'`) or a worker's (`list: { worker: workerId, taskId? }`).
+   * Works for running and for ended workers alike — the conversation outlives
+   * the worker. `found: false` means the worker never wrote anything.
+   */
+  readList(request: ListReadRequest): Promise<ListPage> {
+    return this.rpc.request<ListPage>(METHOD.LIST_READ, { ...request });
+  }
+
+  /** The cursor of an entry (`id`) or of a turn's first entry (`turnId`) in a conversation. */
+  locateList(request: ListLocateRequest): Promise<ListLocation> {
+    return this.rpc.request<ListLocation>(METHOD.LIST_LOCATE, { ...request });
   }
 
   /**

@@ -34,7 +34,10 @@ describe('IPC channel contract', () => {
       'wayang:respondPermission',
       'wayang:listTasks',
       'wayang:cancelTask',
-      'wayang:readWorkerConversation',
+      'wayang:readList',
+      'wayang:locateList',
+      'wayang:subscribeWorkerConversation',
+      'wayang:unsubscribeWorkerConversation',
       'wayang:contextUsage',
       'wayang:getInitialState',
       'wayang:newSession',
@@ -49,6 +52,8 @@ describe('IPC channel contract', () => {
       'wayang:restartServer',
       'wayang:windowControl',
       'wayang:getAppInfo',
+      'wayang:listSkills',
+      'wayang:performCompaction',
     ]);
     expect(Object.values(IPC_SUBSCRIBE)).toEqual(['wayang:state', 'wayang:status', 'wayang:window']);
   });
@@ -83,9 +88,17 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['minimize'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['toggleZoom'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['close'])).toBeNull();
-    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 3 }])).toBeNull();
-    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 'task-1' }])).toBeNull();
-    expect(IPC_ARG_VALIDATORS[IPC.getAppInfo]([])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ list: 'controller' }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ list: { worker: 'w-1', taskId: 'task-1' }, before: 'c', from: null, limit: 50 }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ list: { worker: 'w-1' }, limit: 0 }])).toMatch(/limit/);
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ offset: 0 }])).toMatch(/list/);
+    expect(IPC_ARG_VALIDATORS[IPC.locateList]([{ list: 'controller', id: 'u1' }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.locateList]([{ list: 'controller', turnId: 't1' }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.locateList]([{ list: 'controller' }])).toMatch(/id or a turnId/);
+    expect(IPC_ARG_VALIDATORS[IPC.subscribeWorkerConversation]([{ workerId: 'w-1', limit: 200 }])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.subscribeWorkerConversation]([{ workerId: '' }])).toMatch(/workerId/);
+    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation](['w-1'])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation]([])).toMatch(/exactly one/);
   });
 
   it('rejects malformed arguments with a precise message', () => {
@@ -96,16 +109,18 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.rendererLog]([{ level: 'loud', message: 'x' }])).toMatch(/level/);
     expect(IPC_ARG_VALIDATORS[IPC.windowControl](['explode'])).toMatch(/minimize/);
     expect(IPC_ARG_VALIDATORS[IPC.windowControl]([])).toMatch(/exactly one/);
-     expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ offset: 0 }])).toMatch(/workerId/);
-    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: -1 }])).toMatch(/offset/);
-    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 1.5 }])).toMatch(/offset/);
-    expect(IPC_ARG_VALIDATORS[IPC.readWorkerConversation]([{ workerId: 'w-1', offset: 0, taskId: 7 }])).toMatch(/taskId/);
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ list: { worker: 'w-1' }, limit: 1.5 }])).toMatch(/limit/);
+    expect(IPC_ARG_VALIDATORS[IPC.readList]([{ list: { worker: 'w-1' }, before: 7 }])).toMatch(/cursor/);
+    expect(IPC_ARG_VALIDATORS[IPC.subscribeWorkerConversation]([{ workerId: 'w-1', limit: 0 }])).toMatch(/limit/);
+    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation]([7])).toMatch(/workerId/);
     expect(IPC_ARG_VALIDATORS[IPC.getAppInfo](['x'])).toMatch(/no arguments/);
+    expect(IPC_ARG_VALIDATORS[IPC.listSkills](['x'])).toMatch(/no arguments/);
+    expect(IPC_ARG_VALIDATORS[IPC.performCompaction](['x'])).toMatch(/no arguments/);
   });
 });
 
 describe('invoke timeouts', () => {
-  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer] as const;
+  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer, IPC.performCompaction] as const;
 
   it('defaults every channel to the shared guard', () => {
     for (const channel of Object.values(IPC)) {

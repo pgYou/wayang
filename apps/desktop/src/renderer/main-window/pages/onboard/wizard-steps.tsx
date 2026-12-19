@@ -42,7 +42,7 @@ export function AgentStep({ draft, onChange }: StepProps) {
     // 第三方 worker 不在 onboard 里添加（之后在设置页加）；两块之间的间距与
     // 设置页里分组的间距一致。
     <div className="flex flex-col gap-8">
-      <AgentGroup config={draft} commit={commit} thirdPartyWorkers={false} cardClassName={CARD_ON_WHITE} />
+      <AgentGroup config={draft} commit={commit} thirdPartyWorkers={false} showPrompts={false} cardClassName={CARD_ON_WHITE} />
     </div>
   );
 }

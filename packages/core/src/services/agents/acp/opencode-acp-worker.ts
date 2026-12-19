@@ -34,7 +34,7 @@ import type { AcpLaunchConfig } from '../../acp/config';
 import { AcpError } from '../../acp/errors';
 import { authAttributingReadiness, type AcpReadiness, type AcpReadyContext, type AcpStopPolicy, type AcpWorkerEnvView } from './base-acp-worker';
 import { AcpWorkerRun } from './acp-worker-run';
-import { workerDir } from '../worker-state';
+import { workerDir } from '../../../infra/persistence/file-persistence-manager';
 import { GATE_ASK_ALL_RULE, GATE_FILE_NAME, validateInheritedGateConfig } from './opencode-gate';
 
 export class OpenCodeAcpWorker extends AcpWorkerRun {

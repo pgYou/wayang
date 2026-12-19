@@ -233,6 +233,35 @@ export function setWorkspacePref(desktop: Record<string, unknown>, path: string 
   return next;
 }
 
+/* ------------------------------ 提示词 ------------------------------ */
+
+/** The two built-in agents whose prompt the settings page edits. */
+export type PromptAgent = 'controller' | 'puppet';
+
+/** The `prompt` of a built-in agent's config section: `controller.prompt` or `worker.prompt`. */
+export function agentPrompt(config: WayangConfig, agent: PromptAgent): string {
+  return (agent === 'puppet' ? config.worker.prompt : config.controller.prompt) ?? '';
+}
+
+/**
+ * 写一个内置 agent 的提示词（`controller.prompt` / `worker.prompt`，issue #120）。`text` 去掉
+ * 首尾空白后为空就删掉这个键。只动这一个键，同一节里的其他字段原样保留；配置对象不
+ * 原地修改。
+ */
+export function setAgentPrompt(config: WayangConfig, agent: PromptAgent, text: string): WayangConfig {
+  const trimmed = text.trim();
+  if (agent !== 'puppet') {
+    const controller = { ...config.controller };
+    if (trimmed.length === 0) delete controller.prompt;
+    else controller.prompt = trimmed;
+    return { ...config, controller };
+  }
+  const worker = { ...config.worker };
+  if (trimmed.length === 0) delete worker.prompt;
+  else worker.prompt = trimmed;
+  return { ...config, worker };
+}
+
 /** Parse a textarea (one dir per line) into the allowedDirs list. */
 export function parseDirList(text: string): string[] {
   return text

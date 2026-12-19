@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import type { TaskDetail, WorkerConfig } from '@wayang-ai/protocol';
 import type { PermissionResolutionStatus } from '@/services/permission/permission-transport';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx } from '@/__tests__/helpers';
+import { createMockCtx, workerPersistence } from '@/__tests__/helpers';
 import { ApprovalMemory } from '@/services/permission/approval-memory';
 import { CodebuddyAcpWorker } from '@/services/agents/acp/codebuddy-acp-worker';
 import { OpenCodeAcpWorker } from '@/services/agents/acp/opencode-acp-worker';
@@ -66,6 +66,17 @@ export function tapTransport(inner: StdioAcpTransport, wire: WireRecord[]): Stde
 
 /** CodebuddyAcpWorker with the wire tap injected (real StdioAcpTransport). */
 export class WireTappingCodebuddyWorker extends CodebuddyAcpWorker {
+  /** Tests build workers with the pre-#124 shape; the persistence group is built on the ctx, as the engine does. */
+  constructor(
+    config: import('@wayang-ai/protocol').WorkerConfig,
+    sessionDir: string,
+    workspaceDir: string,
+    ctx: import('@/infra/system-context').SystemContext,
+    skills: import('@/services/skills/registry').SkillRegistry,
+  ) {
+    super(config, sessionDir, workspaceDir, ctx, skills, workerPersistence(ctx));
+  }
+
   readonly wire: WireRecord[] = [];
   /** The launch config the run actually used (command/args evidence). */
   lastLaunch: AcpLaunchConfig | null = null;
@@ -78,6 +89,17 @@ export class WireTappingCodebuddyWorker extends CodebuddyAcpWorker {
 
 /** OpenCodeAcpWorker with the wire tap injected (real StdioAcpTransport). */
 export class WireTappingOpenCodeWorker extends OpenCodeAcpWorker {
+  /** Tests build workers with the pre-#124 shape; the persistence group is built on the ctx, as the engine does. */
+  constructor(
+    config: import('@wayang-ai/protocol').WorkerConfig,
+    sessionDir: string,
+    workspaceDir: string,
+    ctx: import('@/infra/system-context').SystemContext,
+    skills: import('@/services/skills/registry').SkillRegistry,
+  ) {
+    super(config, sessionDir, workspaceDir, ctx, skills, workerPersistence(ctx));
+  }
+
   readonly wire: WireRecord[] = [];
   /** The launch config the run actually used (command/args evidence). */
   lastLaunch: AcpLaunchConfig | null = null;

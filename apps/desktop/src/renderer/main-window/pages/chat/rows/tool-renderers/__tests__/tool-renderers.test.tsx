@@ -6,7 +6,7 @@ import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { AssistantRow } from '../../assistant-row';
 import type { PairedTool } from '../../paired-tool';
-import { getToolRenderer, listToolRenderers, ToolRendererItem } from '../index';
+import { getToolRenderer, listToolRenderers, ToolRendererItem, WorkspaceRootContext } from '../index';
 
 /**
  * 每个已注册工具一条渲染断言：行头是「语义图标 + 中文标签 + 摘要」（没有原始 JSON、没有原始工具名），
@@ -150,6 +150,83 @@ describe('ToolRendererItem — registered tools render a structured panel', () =
     expect(fieldText('path')).toBe('搜索范围(工作区根目录)');
     expect(fieldText('hits')).toBe('命中0 个文件');
     expect(fieldKeys()).not.toContain('files');
+  });
+
+  it('scope fields (issue #130): with the session anchors the scope resolves to absolute paths; without them the raw value gets an annotation', () => {
+    const WS = '/Users/x/wayang-ai';
+    const HOME = '/Users/x';
+    const renderWith = (paired: PairedTool, anchor?: { root?: string; home?: string }): void => {
+      act(() => {
+        root.render(
+          anchor === undefined ? (
+            <ToolRendererItem tool={paired} renderer={getToolRenderer(paired.toolName)!} />
+          ) : (
+            <WorkspaceRootContext.Provider value={anchor}>
+              <ToolRendererItem tool={paired} renderer={getToolRenderer(paired.toolName)!} />
+            </WorkspaceRootContext.Provider>
+          ),
+        );
+      });
+    };
+    // 有根有 home：相对入参拼到根下；入参缺省得到根；`..` 规范化掉；`~` 按 home 展开（根不参与）。
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"**/*.ts","path":"packages/core"}' }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`搜索范围${WS}/packages/core`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"src/../lib"}' }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`搜索范围${WS}/lib`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"~/notes"}' }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`搜索范围${HOME}/notes`);
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz"}' }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`搜索范围${WS}`);
+    // ACP 的「路径」字段同一条规则（两个键名里第一个读得出的）。
+    renderWith(tool({ toolName: 'read', callArgs: '{"file_path":"packages/core/src"}' }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`路径${WS}/packages/core/src`);
+    // 长路径：kind 'path' 画成 LinePath，头尾拼起来是完整值，title 携带完整路径。
+    const long = `${WS}/packages/core/src/services/task-execute-engine/task-lifecycle`;
+    renderWith(tool({ toolName: 'search_files', callArgs: `{"pattern":"zzz","path":"${long.slice(WS.length + 1)}"}` }), { root: WS, home: HOME });
+    expect(fieldText('path')).toBe(`搜索范围${long}`);
+    expect(byTestId('tool-field-path', container).querySelector('[title]')?.getAttribute('title')).toBe(long);
+    // 只有根没有 home（锚点残缺 / 测试环境）：`~` 原样——绝不退回按根展开（#130 修掉的行为）。
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"~/notes"}' }), { root: WS });
+    expect(fieldText('path')).toBe('搜索范围~/notes');
+    // 什么都没有：相对入参原样加「（相对路径）」，`~` 原样，缺省仍是占位。
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz","path":"packages/core"}' }), undefined);
+    expect(fieldText('path')).toBe('搜索范围packages/core（相对路径）');
+    renderWith(tool({ toolName: 'search_files', callArgs: '{"pattern":"zzz"}' }), undefined);
+    expect(fieldText('path')).toBe('搜索范围(工作区根目录)');
+  });
+
+  // `~` 的展开基准是用户 home，不是会话根——这是执行事实的还原，不是显示约定：worker 写 `~` 时，
+  // core 的结构化工具（read_file / search_files 等）执行前先经 expandHome 把 `~` / `~/…` 展开
+  // 到进程 home（packages/core/src/services/tools/permission-rules/home-expansion.ts；
+  // read-file.ts / search-files.ts / search-content.ts / edit-file.ts 等都调它），bash 里的 `~`
+  // 则由 shell 按 $HOME 展开——两条执行路径都从不按会话根展开（home-expansion.ts 明说该锚点
+  // "never a Wayang flag or the session layout"）。`~<name>`（别的用户的 home）core 报不可
+  // 解析（expandHome 返回 unresolvable），同样原样。会话根只承担相对入参拼接与缺省补全——
+  // worker 会话根 = 任务 workspace ≠ 用户 home，正是本用例钉住的形态。
+  it('scope fields (issue #130): `~` expands under the user home even when the worker session root differs — execution semantics, not a display convention', () => {
+    const TASK_ROOT = '/Users/x/.agents/wayang-workspace';
+    const HOME = '/Users/x';
+    const renderInWorkerSession = (callArgs: string): void => {
+      act(() => {
+        root.render(
+          <WorkspaceRootContext.Provider value={{ root: TASK_ROOT, home: HOME }}>
+            <ToolRendererItem tool={tool({ toolName: 'search_files', callArgs })} renderer={getToolRenderer('search_files')!} />
+          </WorkspaceRootContext.Provider>,
+        );
+      });
+    };
+    // 根 ≠ home：`~` 入参展开为 home 下的路径，而非任务根下。
+    renderInWorkerSession('{"pattern":"zzz","path":"~/notes"}');
+    expect(fieldText('path')).toBe(`搜索范围${HOME}/notes`);
+    expect(fieldText('path')).not.toContain(TASK_ROOT);
+    // 根继续只管它该管的：缺省 → 任务根；相对入参 → 拼到任务根下。
+    renderInWorkerSession('{"pattern":"zzz"}');
+    expect(fieldText('path')).toBe(`搜索范围${TASK_ROOT}`);
+    renderInWorkerSession('{"pattern":"zzz","path":"src"}');
+    expect(fieldText('path')).toBe(`搜索范围${TASK_ROOT}/src`);
+    // `~<name>`（其他用户的 home）core 无法解析，原样展示。
+    renderInWorkerSession('{"pattern":"zzz","path":"~root/.ssh"}');
+    expect(fieldText('path')).toBe('搜索范围~root/.ssh');
   });
 
   it('update_notebook: first line on the header; 写入模式 / 内容摘要 / 结果 — the whole note is not in the panel', () => {

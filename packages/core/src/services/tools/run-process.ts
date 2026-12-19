@@ -8,11 +8,11 @@ import { expandHome } from './permission-rules';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 10_000;
-/** After a timeout SIGTERM, the process gets this long before SIGKILL. */
-const KILL_GRACE_MS = 3_000;
+/** After a timeout SIGTERM, the process gets this long before SIGKILL. Shared with bash. */
+export const KILL_GRACE_MS = 3_000;
 
-/** Accrues a text stream up to `cap` chars; the marker is added OUTSIDE the cap. */
-class CappedBuffer {
+/** Accrues a text stream up to `cap` chars; the marker is added OUTSIDE the cap. Shared with bash. */
+export class CappedBuffer {
   private text = '';
   private total = 0;
 

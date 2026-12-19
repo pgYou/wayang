@@ -18,7 +18,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
       return new Promise<any>((resolve) => { this.deferred = { resolve }; });
     });
     abort = vi.fn();
-    getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn((m: string) => { this.pending.push(m); return true; });
     pendingMessages = () => [...this.pending];
@@ -43,6 +43,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 
 let tempDir: string;

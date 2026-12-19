@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
 
 import { spawn } from 'node:child_process';
-import { connectRemoteServer } from '@/client/connect';
+import { connectRemoteServer, resolveReadyTimeoutMs } from '@/client/connect';
 import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
 import { CONFIG_OBJECT_ENV } from '@/config-env';
 import type { WayangConfig } from '@wayang-ai/protocol';
@@ -175,5 +175,27 @@ describe('connectRemoteServer — failure paths', () => {
     await expect(pending).rejects.toThrow(
       'Wayang server exited before becoming ready (code 1).\nFatal: Session "20260101-000000" not found.',
     );
+  });
+});
+
+// --- issue #101: the ready timeout can be raised, and a bad value is an error ---
+
+describe('resolveReadyTimeoutMs', () => {
+  it('defaults to 30s when neither the flag nor the environment variable is set', () => {
+    expect(resolveReadyTimeoutMs()).toBe(30_000);
+    expect(resolveReadyTimeoutMs(undefined, undefined)).toBe(30_000);
+    expect(resolveReadyTimeoutMs('', '')).toBe(30_000);
+  });
+
+  it('the flag wins over the environment variable', () => {
+    expect(resolveReadyTimeoutMs('45000', '90000')).toBe(45_000);
+    expect(resolveReadyTimeoutMs(undefined, '90000')).toBe(90_000);
+  });
+
+  it('rejects anything that is not a positive number of milliseconds', () => {
+    for (const bad of ['soon', '0', '-5', '30s']) {
+      expect(() => resolveReadyTimeoutMs(bad)).toThrow(/positive number of milliseconds/);
+    }
+    expect(() => resolveReadyTimeoutMs(undefined, '30s')).toThrow(/--ready-timeout \/ WAYANG_READY_TIMEOUT_MS/);
   });
 });

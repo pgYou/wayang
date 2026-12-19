@@ -5,7 +5,10 @@ import type { WorkerConfig, WorkerResult, TaskDetail } from '@wayang-ai/protocol
 import type { WorkerLiveStatus } from '@wayang-ai/protocol/types/worker';
 import type { Logger } from '../../../infra/logger';
 import type { StateEvent } from '../../../infra/state/base-state';
-import type { AssistantEntry } from '@wayang-ai/protocol/types/conversation';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
+import type { AssistantEntry, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../../infra/persistence/append-only-list';
+import type { WorkerPersistence } from '../../../infra/persistence/persistence-manager';
 import { WorkerState } from '../worker-state';
 import { type TurnEnvelope } from '../utils/entry-envelope';
 import { generateId } from '../../../utils/id';
@@ -145,8 +148,6 @@ export class ClaudeWorkerBase {
   private readonly sessionDir: string;
   /** Turn lineage for permission-request signals emitted by this worker. */
   protected _turnLineage: SignalTurnLineage = {};
-  /** Turn lineage stamped on entries written by the run in flight. */
-  protected _currentTurnEnv: TurnEnvelope | null = null;
 
   /**
    * Idle progress fallback of the run in flight (progress-fallback.ts): every
@@ -197,9 +198,14 @@ export class ClaudeWorkerBase {
     workspaceDir: string,
     ctx: SystemContext,
     skills: SkillRegistry,
+    /**
+     * 这个实例的持久化对象（对话 + runtime-state），由派任务的引擎建好、注入进来。
+     * 实例的 id 就是它的名字。
+     */
+    own: WorkerPersistence,
     model?: ResolvedModel,
   ) {
-    this.id = generateId('cw');
+    this.id = own.id;
     this.ctx = ctx;
     this.config = config;
     this.workspaceDir = workspaceDir;
@@ -210,12 +216,7 @@ export class ClaudeWorkerBase {
     // Workspace identity is stamped into runtime-state (see WorkerState) and
     // reused for the turn envelope's `workspaceSlug`.
     this.workspaceRef = resolveWorkspaceRef(ctx.storagePaths.dataDir, workspaceDir);
-    this.state = new WorkerState(
-      sessionDir,
-      this.id,
-      ctx.logger,
-      this.workspaceRef,
-    );
+    this.state = new WorkerState(ctx, own, this.workspaceRef);
   }
 
   /** Set signal context for permission requests. Called by engine before run(). */
@@ -263,15 +264,19 @@ export class ClaudeWorkerBase {
     return { resultReceived: this._terminalResult !== null, streamEnded: this._streamEnded };
   }
 
-  /** Get conversation entries. */
-  getConversation(): import('@wayang-ai/protocol/types/conversation').ConversationEntry[] {
-    return this.state.get<import('@wayang-ai/protocol/types/conversation').ConversationEntry[]>('conversation') ?? [];
+  getConversationList(): AppendOnlyList<ConversationEntry> {
+    return this.state.conversation;
   }
+
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {

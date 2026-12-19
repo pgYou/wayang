@@ -228,7 +228,7 @@ describe('e2e: turn index across server restarts', () => {
 });
 
 describe('e2e: compaction on a long session', () => {
-  it('PERFORM_COMPACTION on a long conversation appends the marker and the summary user entry', async () => {
+  it('PERFORM_COMPACTION on a long conversation appends one record — the marker, whose content is the summary', async () => {
     // The default 256k window gives the retained verbatim zone an 8k-16k
     // token budget. Two ~20k-token assistant entries (one riding the
     // add_task step, one as the final reply) push the conversation far past
@@ -261,16 +261,18 @@ describe('e2e: compaction on a long session', () => {
 
     // Long enough for the compaction guard (< 4 entries is skipped outright).
     expect(s.state.conversation.length).toBeGreaterThanOrEqual(4);
+    const before = s.state.conversation.length;
 
     await s.client.request(METHOD.PERFORM_COMPACTION);
-    await s.waitFor('compact marker and summary appended', (snapshot) =>
-      JSON.stringify(snapshot.conversation).includes('[Context compacted]')
-      && JSON.stringify(snapshot.conversation).includes(summaryText));
+    await s.waitFor('compact marker appended', (snapshot) =>
+      JSON.stringify(snapshot.conversation).includes(summaryText));
 
     // The summarizer really ran (the skip path in the sibling test asserts
     // the exact opposite).
     expect(s.provider.requests.some(isSummarizerRequest)).toBe(true);
 
+    // Exactly one record was appended.
+    expect(s.state.conversation).toHaveLength(before + 1);
     const entries = s.state.conversation as Array<{
       type: string;
       uuid: string;
@@ -280,19 +282,29 @@ describe('e2e: compaction on a long session', () => {
       message?: { role: string; content: string };
     }>;
     const markerIdx = entries.findIndex(e => e.type === 'system' && e.subtype === 'compact');
-    const summaryIdx = entries.findIndex(e =>
-      e.type === 'user' && e.message?.role === 'user'
-      && e.message.content.startsWith('[Conversation Summary]'));
     expect(markerIdx).toBeGreaterThanOrEqual(0);
-    // New format: marker first, the summary user entry right after it.
-    expect(summaryIdx).toBe(markerIdx + 1);
-
+    // The marker's content is the summary; nobody "said" it, so there is no
+    // summary user entry (the 0.9.9 – 1.0.1 format) anywhere in the list.
     const marker = entries[markerIdx]!;
-    const summaryEntry = entries[summaryIdx]!;
-    expect(marker.content).toContain('[Context compacted]');
-    // compactMeta.summaryEntryUuid points at the summary entry that follows.
-    expect(marker.compactMeta?.summaryEntryUuid).toBe(summaryEntry.uuid);
+    expect(marker.content).toBe(summaryText);
+    expect(marker.compactMeta?.summaryEntryUuid).toBeUndefined();
     expect(marker.compactMeta?.summarizedTokenCount).toBeGreaterThan(0);
-    expect(summaryEntry.message?.content).toBe(`[Conversation Summary]\n${summaryText}`);
+    expect(entries.some(e =>
+      e.type === 'user' && e.message?.content.startsWith('[Conversation Summary]'))).toBe(false);
+
+    // --- The compacted session keeps working, and the next request carries
+    // the summary the way the gateway needs it: a user message, first, once. ---
+    s.provider.reset([{ match: isControllerRequest, text: 'Still operational after the compaction.' }]);
+    await s.submit('ping after the compaction');
+    await s.waitFor('post-compaction controller reply', (snapshot) =>
+      JSON.stringify(snapshot.conversation).includes('Still operational after the compaction.'));
+
+    const request = s.provider.requests.filter(isControllerRequest).at(-1)!;
+    // messages[0] is the system prompt; the summary opens the conversation.
+    expect(request.messages[1]?.role).toBe('user');
+    expect(String(request.messages[1]?.content)).toContain(summaryText);
+    expect(JSON.stringify(request.messages).split(summaryText)).toHaveLength(2);
+    // A summary already satisfies the gateway — no request-only seed on top.
+    expect(request.messages.some((m) => String(m.content).includes('[Context reduced]'))).toBe(false);
   }, 120_000);
 });

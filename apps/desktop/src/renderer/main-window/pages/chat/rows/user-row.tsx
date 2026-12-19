@@ -1,9 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CheckIcon, CopyIcon } from 'lucide-react';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { FOLD_THRESHOLD_PX, formatMessageTime } from '@/renderer/shared/lib/chat-metrics';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { cn } from '@/renderer/shared/lib/cn';
+import { useSkillCatalog } from '../prompt-editor/use-skill-catalog';
+import { splitForBubble } from '../prompt-editor/skill-token';
+import { MentionChip } from './mention-chip';
 
 export interface UserRowProps {
   item: DisplayItem;
@@ -50,6 +53,10 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
   // 任务说明是「标题 / 空行 / 正文」：折叠时空行会白占一行、省略号孤零零落在那一行，
   // 所以收起时把多出来的空行并掉；展开后是原文。
   const text = variant === 'prompt' && !expanded ? item.content.replace(/\n{2,}/g, '\n') : item.content;
+
+  // 消息里的 `@skill 名字`（issue 128 2.11）：名字在 skill 列表里才画成块，其余照原文。
+  const { skills } = useSkillCatalog();
+  const parts = useMemo(() => splitForBubble(text, (name) => skills.some((skill) => skill.name === name)), [text, skills]);
 
   const expandable = height !== null && height > fold.thresholdPx;
   const folded = expandable && !expanded;
@@ -103,7 +110,15 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
         >
           {/* 省略号截断放在文字块上，不放在气泡上：气泡有上下留白，截断落在留白外沿，
               被截掉的那一行会从底部留白里露出字头。 */}
-          <div className={cn('whitespace-pre-wrap', clamped && fold.clamp)}>{text}</div>
+          <div className={cn('whitespace-pre-wrap', clamped && fold.clamp)}>
+            {parts.map((part, index) =>
+              part.type === 'skill' ? (
+                <MentionChip key={index} name={part.name} />
+              ) : (
+                <Fragment key={index}>{part.text}</Fragment>
+              ),
+            )}
+          </div>
         </div>
         {/* 操作条与气泡同宽（self-stretch）：缘对齐气泡外缘。左对齐的气泡把两端镜像过来。 */}
         <div className={cn('flex self-stretch h-6 items-center justify-between gap-2', fold.actions)}>

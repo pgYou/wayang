@@ -163,7 +163,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     // Replay: every subscribed slice re-pulled via GET_SNAPSHOT and pushed
     // through the state channel (the renderer converges on resumed state).
     await vi.waitFor(() => {
-      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(10);
+      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
     });
     expect(stateEvents.length).toBeGreaterThan(0);
     await host.stop();
@@ -320,7 +320,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     expect(host.currentSessionId).toBe('session-2');
     // Snapshot replay restored the target session's slices.
     await vi.waitFor(() => {
-      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(10);
+      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
     });
     await host.stop();
   });
@@ -359,10 +359,10 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     const host = makeHost();
     await host.start();
     // The SUBSCRIBE handshake seeds the main-side cache (one event per slice).
-    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(10));
+    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     const before = stateEvents.length;
     host.resendSnapshot();
-    expect(stateEvents.length).toBe(before + 10);
+    expect(stateEvents.length).toBe(before + Object.values(SLICE).length);
     await host.stop();
   });
 
@@ -378,10 +378,10 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     expect(stateEvents.length).toBe(0);
     await starting;
     // Once ready the replay works as usual.
-    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(10));
+    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     const before = stateEvents.length;
     host.resendSnapshot();
-    expect(stateEvents.length).toBe(before + 10);
+    expect(stateEvents.length).toBe(before + Object.values(SLICE).length);
     await host.stop();
   });
 });

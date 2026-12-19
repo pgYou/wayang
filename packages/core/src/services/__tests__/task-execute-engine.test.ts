@@ -14,13 +14,17 @@ const constructedWorkers: any[] = [];
 vi.mock('@/services/agents/worker-agent', () => ({
   WorkerAgent: class FakeWorker {
     readonly id = `fake-${constructedWorkers.length}`;
-    /** Mirror the real ctor: (provider, ctx, skills, toolChoice, workspaceDir). */
+    /** Mirror the real ctor: (model, ctx, skills, own, toolChoice, workspaceDir). */
     readonly workspaceDir: string;
     conversation: any[] = [];
     private deferred: { resolve: (r: any) => void } | null = null;
     run = vi.fn(() => new Promise<any>((resolve) => { this.deferred = { resolve }; }));
     abort = vi.fn();
-    getConversation = () => this.conversation;
+    getConversationList = () => {
+      const list = new MemoryAppendOnlyList<any>('conversation', (e: any) => e.uuid);
+      list.appendAll(this.conversation);
+      return list;
+    };
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -32,7 +36,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
       this.deferred = null;
     };
     constructor(...args: any[]) {
-      this.workspaceDir = args[4];
+      this.workspaceDir = args[5];
       constructedWorkers.push(this);
     }
   },
@@ -44,6 +48,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 
@@ -85,7 +90,7 @@ function lastWorker(): any {
  * fake timers interfere with microtask flushing. The TTL/reaper scenarios
  * switch to fake timers only after the worker has settled into idle.
  */
-async function resolveAndSettle(worker: any, result: { status: string; summary?: string; error?: string }): Promise<void> {
+async function resolveAndSettle(worker: any, result: { status: 'completed' | 'failed'; summary?: string; error?: string; completionSource?: 'done' | 'natural'; finishReason?: string }): Promise<void> {
   worker.resolveRun(result);
   // Yield a few macrotask ticks so the full async chain (.then(handleDone) →
   // scheduleNext → any deferred setTimeout(0) cleanup) runs to completion.
@@ -118,6 +123,52 @@ describe('TaskExecuteEngine — multi-stage worker lifecycle', () => {
 
     expect(engine.getActiveWorkers()).toHaveLength(0);
     expect(engine.list('completed')).toHaveLength(1);
+  });
+
+  // issue #131: a completion classified from a natural finish (no done call)
+  // flows through handleDone exactly like an explicit done — task.result gets
+  // the summary, and the worker_completed signal carries the annotation so
+  // the controller/UI can tell the two apart.
+  it('T9 (issue #131): a natural-finish completion lands in task.result and the worker_completed signal carries the annotation', async () => {
+    const { engine, signalQueue } = makeEngine();
+    await engine.restore();
+
+    engine.add(makeTask('t-nf'));
+    const worker = lastWorker();
+    await resolveAndSettle(worker, {
+      status: 'completed',
+      summary: 'finished without calling done',
+      completionSource: 'natural',
+      finishReason: 'stop',
+    });
+
+    const done = engine.list('completed').find((t) => t.id === 't-nf');
+    expect(done?.status).toBe('completed');
+    expect(done?.result).toBe('finished without calling done');
+
+    const completedSignals = signalQueue
+      .getUnreadSignals()
+      .filter((s): s is Extract<ControllerSignal, { type: 'completed' }> => s.type === 'completed');
+    expect(completedSignals).toHaveLength(1);
+    expect(completedSignals[0].payload.completionSource).toBe('natural');
+    expect(completedSignals[0].payload.finishReason).toBe('stop');
+    expect(completedSignals[0].payload.summary).toBe('finished without calling done');
+  });
+
+  it('T9 (issue #131): an explicit done completion emits worker_completed WITHOUT the annotation', async () => {
+    const { engine, signalQueue } = makeEngine();
+    await engine.restore();
+
+    engine.add(makeTask('t-nf-done'));
+    const worker = lastWorker();
+    await resolveAndSettle(worker, { status: 'completed', summary: 'explicit done summary' });
+
+    const completedSignals = signalQueue
+      .getUnreadSignals()
+      .filter((s): s is Extract<ControllerSignal, { type: 'completed' }> => s.type === 'completed');
+    expect(completedSignals).toHaveLength(1);
+    expect(completedSignals[0].payload.completionSource).toBeUndefined();
+    expect(completedSignals[0].payload.finishReason).toBeUndefined();
   });
 
   it('multiStage task: completes and parks worker in idle (not disposed)', async () => {
@@ -406,23 +457,22 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     const engineId = engine.getActiveWorkers()[0].workerId;
     expect(engineId).toMatch(/^w-/);
 
-    // The engine worker id and the worker instance's own id are different
-    // namespaces — the engine exposes the mapping while it tracks the worker.
+    // The task remembers both ids: the engine worker id and the instance's own
+    // id (the persistence group's name). The engine exposes the mapping while
+    // it tracks the worker.
     expect(worker.id).toMatch(/^fake-/);
-    expect(worker.id).not.toBe(engineId);
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
     expect(engine.get('t1')?.workerSessionId).toBe(engineId);
     expect(engine.get('t1')?.workerTranscriptId).toBe(worker.id);
 
-    // The in-memory conversation is reachable by worker id too.
-    worker.conversation = [{ type: 'user' } as any];
-    expect(engine.getWorkerConversationByWorkerId(engineId)).toEqual([{ type: 'user' }]);
+    // The conversation is reachable by engine worker id, live or not.
+    worker.conversation = [{ type: 'user', uuid: 'u-1' } as any];
+    expect(engine.resolveWorkerConversation(engineId)?.readAll()).toEqual([{ type: 'user', uuid: 'u-1' }]);
 
     await resolveAndSettle(worker, { status: 'completed', summary: 'done' });
 
-    // After disposal the live lookup is gone, but the persisted task field
-    // still locates the on-disk transcript directory.
-    expect(engine.getWorkerTranscriptId(engineId)).toBeUndefined();
+    // After disposal the live instance is gone, but the persisted task field
+    // still locates the conversation.
+    expect(engine.getWorkerAgentState(engineId)).toBeNull();
     const done = engine.list('completed').find(t => t.id === 't1');
     expect(done?.workerSessionId).toBe(engineId);
     expect(done?.workerTranscriptId).toBe(worker.id);
@@ -443,8 +493,8 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     expect(t2?.status).toBe('running');
     expect(t2?.workerSessionId).toBe(engineId);
     expect(t2?.workerTranscriptId).toBe(worker.id);
-    // Same instance keeps the same transcript directory across stages.
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
+    // Same instance keeps the same conversation across stages.
+    expect(engine.resolveWorkerConversation(engineId)).toBeDefined();
   });
 });
 

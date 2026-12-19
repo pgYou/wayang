@@ -14,10 +14,10 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 三组版本序列各自独立：`apps/desktop`、`apps/cli`、`packages/core` + `packages/protocol` + `packages/shared`（core、protocol 与 shared 同组、同步升降）。发版只看实际 diff：相对上一个对应 tag 没有变更的组不 bump、不占版本号、不发。
 - CHANGELOG 放各自子包内：桌面端记在 `apps/desktop/CHANGELOG.md`（自 1.0.1 起），CLI 记在 `apps/cli/CHANGELOG.md`（含 ≤1.0.0 的合并历史）；根目录 `CHANGELOG.md` 只是拆分指引。
 
-| 产品 | release 线              | 版本组                                           | tag              | 发布物                                                              | CHANGELOG                    |
-| ---- | ----------------------- | ------------------------------------------------ | ---------------- | ------------------------------------------------------------------- | ---------------------------- |
-| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol`、`packages/shared` | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol / shared 内联进 bundle，不单独发） | `apps/cli/CHANGELOG.md`      |
-| 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                   | `desktop-vX.Y.Z` | dmg → GitHub Release                                                | `apps/desktop/CHANGELOG.md`  |
+| 产品 | release 线              | 版本组                                                              | tag              | 发布物                                                                      | CHANGELOG                   |
+| ---- | ----------------------- | ------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------- | --------------------------- |
+| CLI  | `release/cli/x.y.z`     | `apps/cli`、`packages/core`、`packages/protocol`、`packages/shared` | `vX.Y.Z`         | `@wayang-ai/cli` 发 npm（core / protocol / shared 内联进 bundle，不单独发） | `apps/cli/CHANGELOG.md`     |
+| 桌面 | `release/desktop/x.y.z` | `apps/desktop`                                                      | `desktop-vX.Y.Z` | dmg → GitHub Release                                                        | `apps/desktop/CHANGELOG.md` |
 
 ### 版本准备
 
@@ -49,11 +49,12 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 ### 需求开发与合流
 
 - feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
-- 跨产品变更（一个需求同时改桌面与 CLI / 核心）先落 main（`feat/xxx` → main 开 PR），合入后另一条线 `git rebase main` 同步；不要在一条产品线里夹带另一个产品的改动。
+- 跨产品变更（一个需求同时改桌面与 CLI / 核心），还是遵守 feat -> release -> main 的代码合流路线。比如迭代 desktop 时 需要修改core，不可避免的影响、改动。整体改动依然随 release/desktop/xxx 合流。但是不 release分支合入main后，不发cli版本。
 - 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入对应产品的 release 线并推送，例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`。
-- 合入 release 线走本地合并，不开 feat → release 的 PR（issue 关联与进度跟踪统一放在版本规划时开好的那一个 release → main PR 上，见「版本规划」）；需要评审的场景、跨产品变更（feat → main）以及 release 线最终合回 main（release → main）才走 PR 合并。
+- 合入 release 线。风险较小的feat改动走本地合并，不开 feat → release 的 PR（issue 关联与进度跟踪统一放在版本规划时开好的那一个 release → main PR 上，见「版本规划」）；大需求、需要评审的场景 （改动大的feat -> release，不确定可以询问user意见）以及 release 线最终合回 main（release → main）才走 PR 合并。
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
 - release 收口：按「版本准备」对一次 diff，只给有变更的组保留 bump（最终没变更的组撤回）；版本号与对应 CHANGELOG 段落按实际交付校准、门槛全绿后，把版本规划时开好的那一个 PR（`release/cli/x.y.z` → `main` 或 `release/desktop/x.y.z` → `main`）更新到位并取消 Draft，交维护者 review。
+- 不要过度验证，小改动不跑全量验证。多轮改动 每一轮只跑局部必要验证（或者完全不用验证，比如改文案、注释等），全改完一起跑大范围验证。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
 - 维护者合入后：切到 main、`git pull` 拉最新，只给本次有变更的产品打 tag——CLI 线打 `vX.Y.Z`，桌面线打 `desktop-vX.Y.Z`（push tag 即正式发布，见下节）。
 - 小改动（文档、文案、单文件修补）可直接在 release 分支上提交，不必单开 feat 分支。
@@ -68,10 +69,10 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 tag 必须在 main 分支且已 pull 到最新后创建，不要在 release 分支上打 tag。两个产品靠 tag 前缀分流，各触发各的 workflow（`v*` 与 `desktop-v*` 互不重叠，推哪个 tag 只跑哪一条）：
 
-| tag              | 触发                   | 结果                                                                              |
-| ---------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| `vX.Y.Z`         | `release.yml`          | 立即正式发布 `@wayang-ai/cli` 到 npm（core / protocol 内联在包里，不单独发）       |
-| `desktop-vX.Y.Z` | `desktop-release.yml`  | 在 GitHub 的 arm64 macOS runner 上构建 dmg，建 GitHub Release 并挂上 `Wayang-<version>-arm64.dmg` |
+| tag              | 触发                  | 结果                                                                                              |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------- |
+| `vX.Y.Z`         | `release.yml`         | 立即正式发布 `@wayang-ai/cli` 到 npm（core / protocol 内联在包里，不单独发）                      |
+| `desktop-vX.Y.Z` | `desktop-release.yml` | 在 GitHub 的 arm64 macOS runner 上构建 dmg，建 GitHub Release 并挂上 `Wayang-<version>-arm64.dmg` |
 
 只给本次有变更的产品打 tag：桌面线收口只推 `desktop-v*`，CLI 线收口只推 `v*`。两条线的版本号互不绑定，各自独立发版。
 
@@ -155,23 +156,27 @@ The controller does NOT poll. `mainControllerLoop` calls `signalQueue.waitForSig
 ### State System (`src/infra/state/`)
 
 - **BaseWayangState** — observable state tree using lodash `get/set` with path-based subscriptions. Changes auto-persist and notify subscribers.
-- Persistence helpers: `JsonFilePersistence` (full overwrite) and `JsonlFilePersistence` (append-only, used for conversation logs).
+- Persistence objects (issue #124): every piece of persisted data is a property of the plain object `ctx.persistence` (`PersistenceManager`), named after its business meaning — `controllerConversation`, `controllerRuntime`, `tasks`, `workers[<id>].conversation`, … Two interfaces by shape: `AppendOnlyList` (append-only, paged by cursor, one pending entry) and `MutableObject` (whole-value replace). Only `FilePersistenceManager` creates the file implementations (`JsonlAppendOnlyList` / `JsonMutableObject`); state classes declare which top-level field persists to which object and never know file paths. Persistence objects live as long as the session, state only as long as its agent.
 - **ControllerAgentState** / **WorkerState** — concrete state classes with conversation, runtimeState, and dynamicState sections.
 
 ### TUI (`src/tui/`)
 
 Built with React + Ink (terminal UI). Key structure:
+
 - `App` → `SupervisorProvider` → `RouteProvider` → pages (controller-page, worker-detail-page)
 - State bridge: `use-wayang-state` hook subscribes to `BaseWayangState` paths and triggers React re-renders.
 
 ### Tools (`src/services/tools/`)
 
 Two tool sets created via dependency injection:
+
 - **Controller tools**: add_task, list_tasks, cancel_task, get_task_detail, read_worker_conversation, get_worker_status, update_task, query_signals, skip_reply, chat_worker, respond_permission, respond_inquiry, dispose_worker, read_notebook, update_notebook, search_files, ask_user_question, use_skill
 - **Worker tools**: bash, read_file, write_file, edit_file, search_files, search_content, web_search, list_tasks, update_progress, done, fail, use_skill
 
-The controller reads worker transcripts through `<sessionDir>/workers/<workerId>/conversation.jsonl`
-(`src/services/worker-transcript.ts`), so a worker stays inspectable after it finished or was cancelled.
+The controller reads a worker's conversation through that worker's own conversation list — the engine
+resolves it (`resolveWorkerConversation(workerId)`), and it outlives the worker, so a worker stays
+inspectable after it finished or was cancelled. `src/services/worker-transcript.ts` holds the
+formatting helpers those tools render with.
 Conversation output is always paginated with explicit truncation markers (limit / offset / maxChars / full).
 
 ### Path Alias
@@ -192,7 +197,7 @@ Config file (`~/.wayang.config.json` or `--config`): defines providers (connecti
 - **SystemContext as shared infrastructure**: `SystemContext` carries logger, config, hooks, sessionDir, etc. All domain objects receive `ctx` in their constructor — never pass individual properties like `ctx.logger` or `ctx.sessionDir` separately.
 - **State subscriptions for UI reactivity**: TUI components subscribe to specific state paths; state changes trigger React re-renders through the `use-wayang-state` hook.
 - **Hooks are for non-core side effects only**: `LifecycleHooks` is for optional, peripheral concerns (e.g. metrics, debugging, UI notifications) — things you could remove without breaking the main flow. **Core logic flow (task scheduling, worker lifecycle, signal processing) must use direct method calls, not hooks.** If removing a hook listener would break the system, that logic does not belong in hooks.
-- **Session persistence**: sessions are stored under `~/.wayang/` with JSONL conversation logs for crash recovery and resume (`--resume`).
+- **Session persistence**: sessions are stored under `~/.wayang/` with JSONL conversation logs for crash recovery and resume (`--resume`). A conversation is one `AppendOnlyList` per agent that outlives the agent: clients read it by cursor (`list_read`) and subscribe to its changes through the agent's state (`STATE_EVENT` carries deltas — appended / pending / committed — never the whole array).
 - **Context compaction**: ControllerAgent uses LLM-based summarization when context window fills up, with fallback to half-truncation.
 
 ## 文件规模

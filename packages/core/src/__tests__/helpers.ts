@@ -4,6 +4,9 @@ import type { ResolvedModel } from '@/services/config/model-resolution';
 import type { Logger } from '@/infra/logger';
 import type { SystemContext } from '@/infra/system-context';
 import { LifecycleHooks } from '@/services/lifecycle-hooks';
+import { FilePersistenceManager } from '@/infra/persistence/file-persistence-manager';
+import type { WorkerPersistence } from '@/infra/persistence/persistence-manager';
+import {  } from '@/utils/id';
 
 /** Shared ResolvedModel fixture for tests (issue #88). */
 export const mockModel: ResolvedModel = {
@@ -33,6 +36,9 @@ export function createMockCtx(overrides?: Partial<SystemContext>): SystemContext
   // workspacePolicy follows an overridden workspaceDir so the two never drift.
   const workspaceDir = overrides?.workspaceDir ?? '/tmp/workspace';
   const dataDir = overrides?.storagePaths?.dataDir ?? '/tmp/wayang-mock-data';
+  // The same file-backed persistence a real SystemContext builds (paths only —
+  // nothing touches the disk until a read/write), rooted at the mock session dir.
+  const persistence = new FilePersistenceManager(overrides?.sessionDir ?? '/tmp/test-session');
   return {
     logger,
     sessionId: 'test-session',
@@ -55,8 +61,20 @@ export function createMockCtx(overrides?: Partial<SystemContext>): SystemContext
     controllerModel: mockModel,
     workerModel: mockModel,
     maxConcurrency: 1,
+    persistence,
     ...overrides,
   } as any;
+}
+
+let workerPersistenceSeq = 0;
+
+/**
+ * 直接构造一个 worker 时用它：给这个实例建一组持久化对象（对话 + runtime-state）。
+ * 正常运行时这是派任务的引擎做的事（`ctx.persistence.addWorker(workerId)`）。
+ */
+export function workerPersistence(ctx: SystemContext, id?: string): WorkerPersistence {
+  workerPersistenceSeq += 1;
+  return ctx.persistence.addWorker(id ?? `w-test-${workerPersistenceSeq}`);
 }
 
 /** Create a TaskDetail fixture. */

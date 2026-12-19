@@ -7,9 +7,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import { ControllerAgent } from '@/services/agents/controller-agent';
-import type { ControllerAgentState } from '@/services/agents/controller-state';
+import { ControllerAgentState } from '@/services/agents/controller-state';
 import { SkillRegistry } from '@/services/skills/registry';
 import { mockModel, createMockCtx } from '@/__tests__/helpers';
+import { MemoryPersistenceManager } from '@/__tests__/helpers/memory-persistence';
 
 vi.mock('../model-factory.js', () => ({
   createModel: () => ({}),
@@ -63,12 +64,9 @@ describe('beforeLLM fast path when DEBUG is off (issue #52)', () => {
   let state: any;
 
   beforeEach(() => {
-    state = {
-      get: vi.fn((path: string) => (path === 'conversation' ? [] : null)),
-      set: vi.fn(),
-      append: vi.fn(),
-      restore: vi.fn(async () => {}),
-    };
+    // A real state over in-memory persistence: the agent writes through the
+    // same methods production does.
+    state = new ControllerAgentState(createMockCtx({ persistence: new MemoryPersistenceManager() } as any));
     vi.mocked(streamText).mockReset();
     vi.mocked(buildLlmCallStartPayload).mockClear();
     mockStreamResponse('ok');

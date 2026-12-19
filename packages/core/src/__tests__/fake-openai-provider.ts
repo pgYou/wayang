@@ -36,6 +36,11 @@ export interface ScriptEntry {
   match: (body: ChatRequestBody) => boolean;
   text?: string;
   toolCalls?: ScriptedToolCall[];
+  /**
+   * If set, awaited before anything of the response is written: holds the
+   * response open until the test releases it (a slow summarizer, issue #101).
+   */
+  hold?: () => Promise<void>;
 }
 
 export interface FakeProvider {
@@ -101,6 +106,7 @@ export async function startFakeProvider(script: ScriptEntry[] = []): Promise<Fak
           name: call.name,
           args: await (typeof call.args === 'function' ? call.args() : call.args),
         })));
+        if (entry.hold) await entry.hold();
 
         // Non-streaming request (generateText): plain JSON chat.completion.
         if (body.stream !== true) {
@@ -183,14 +189,26 @@ function encodeChatCompletionJson(entry: ScriptEntry, toolCalls: ResolvedToolCal
   };
 }
 
+/** Characters per streamed text piece — about one token, like a real delta. */
+const STREAM_PIECE_CHARS = 8;
+/** Cap on pieces per streamed response, whatever the text length (see encodeChatCompletionSSE). */
+const MAX_STREAM_PIECES = 400;
+
 export function* encodeChatCompletionSSE(entry: ScriptEntry, toolCalls: ResolvedToolCall[]): Generator<string> {
   const base = { id: 'chatcmpl-fake', object: 'chat.completion.chunk', created: 1700000000, model: 'fake' };
 
   yield sseFrame({ ...base, choices: [{ index: 0, delta: { role: 'assistant', content: '' }, finish_reason: null }] });
 
   if (entry.text) {
-    // Chunk the text so streaming paths are exercised.
-    for (const piece of entry.text.match(/.{1,8}/gs) ?? []) {
+    // Chunk the text so streaming paths are exercised: STREAM_PIECE_CHARS a
+    // piece, like a real delta — but at most MAX_STREAM_PIECES per response.
+    // Every delta makes the server push the whole entry being generated to
+    // each subscriber, so a 100k-character reply in 8-character pieces came to
+    // 26k state events (1.3 GB) in one e2e case and timed out on CI. A real
+    // model never delivers that many tokens that fast; long replies here are
+    // filler for token budgets, not a streaming test.
+    const pieceSize = Math.max(STREAM_PIECE_CHARS, Math.ceil(entry.text.length / MAX_STREAM_PIECES));
+    for (const piece of entry.text.match(new RegExp(`.{1,${pieceSize}}`, 'gs')) ?? []) {
       yield sseFrame({ ...base, choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] });
     }
   }

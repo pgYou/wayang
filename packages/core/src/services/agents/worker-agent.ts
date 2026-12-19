@@ -3,44 +3,40 @@ import { ContextManager } from './context-manager';
 import { compactContext, truncateHistoryHalf, MAX_COMPACTIONS_PER_RUN } from './context/compaction';
 import { WorkerState, type InboxMessage } from './worker-state';
 import { buildAssistantEntry } from './utils/build-assistant-entry';
-import { applyTurnEnvelope, syncStepTimestamps, type TurnEnvelope } from './utils/entry-envelope';
+import { syncStepTimestamps, type TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder, recordToolCalls } from './utils/tool-call-recorder';
 import { controllerMessageContent, createInboxInjection } from './utils/inbox-injection';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
-import type { WorkerResult, TaskDetail, ToolChoice, WorkerLiveStatus, ContextUsage, ContextLastUsage } from '@wayang-ai/protocol';
+import type { WorkerResult, TaskDetail, ToolChoice, WorkerLiveStatus, ContextUsage } from '@wayang-ai/protocol';
+import type { WorkerPersistence } from '../../infra/persistence/persistence-manager';
+import { lastStepUsage, normalizeStepUsage } from '../conversation/list-read';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { IWorkerInstance } from './worker-instance';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
 import type { StateEvent } from '../../infra/state/base-state';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
 import { resolveMaxTurns } from './max-turns';
 import { checkControllerMessagesTool } from '../tools/check-messages';
 import { ProgressFallbackTracker } from './progress-fallback';
 
-import { buildWorkerSystemPrompt } from './prompts/index';
+import { buildWorkerSystemPrompt, logPromptInjection, promptInjectionOf } from './prompts/index';
+import { MIN_RESIDUE_TURN_TEXT_CHARS } from './acp/turn-attribution';
 import { SystemContext } from '../../infra/system-context';
 import type { SkillRegistry } from '../skills/registry';
 import { resolveWorkspaceRef } from '../../infra/workspace-registry';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
+import { COMPACTION_CONTINUATION } from './utils/conversation-to-sdk-messages';
 
-/**
- * Request-only turn seeded after a compaction leaves nothing verbatim: the
- * provider rejects an empty messages array, and the model still needs a turn
- * to answer. It is never written to the conversation. The wording names the
- * summary's location and tells the model to re-inspect state instead of
- * re-running finished work from memory — the verbatim zone may be empty, so
- * "don't repeat" alone would leave the model guessing what is already done.
- *
- * Kept identical to COMPACTION_CONTINUATION in conversation-to-sdk-messages.ts;
- * change both together.
- */
-const COMPACTION_CONTINUATION =
-  '[Conversation compacted] The context has just been compacted: the summary of completed work is the user message that begins with [Conversation Summary]. '
-  + 'If that summary is not enough to continue safely, re-inspect the necessary state first — '
-  + 'do not re-run an operation that already succeeded just because you do not remember its result.';
+/** Facts of one completed LLM step, as recorded by WorkerAgent's onStep (issue #131). */
+interface StepFacts {
+  finishReason: string | undefined;
+  text: string;
+  toolCallCount: number;
+}
 
 export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   private readonly state: WorkerState;
@@ -95,11 +91,25 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   private _progressFallback: ProgressFallbackTracker<number> | null = null;
   /** Reply counter — the position of each sealed step text in the run's stream. */
   private _replySeq = 0;
+  /**
+   * Facts of the last COMPLETED step of the current run (issue #131): the
+   * loop-level StreamLoopResult only has whole-run aggregates (text is every
+   * step's text concatenated, toolResults span the run), so onStep records
+   * the final step's finishReason / text / tool-call count here for the
+   * natural-finish classification. Null before the first step completes and
+   * outside a run; reset together with _terminalResult.
+   */
+  private _lastStep: StepFacts | null = null;
 
   constructor(
     model: ResolvedModel,
     ctx: SystemContext,
     skills: SkillRegistry,
+    /**
+     * 这个实例的持久化对象（对话 + runtime-state），由派任务的引擎建好、注入进来。
+     * 实例的 id 就是它的名字。
+     */
+    own: WorkerPersistence,
     /** Tool-choice mode (worker.toolChoice in config). Falls back to 'auto' —
      *  thinking endpoints (DeepSeek/GLM) reject `tool_choice: "required"` with
      *  HTTP 400, so the safe default lets the model decide; the system prompt
@@ -110,7 +120,7 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
      *  for callers without a task context (legacy tasks, direct construction). */
     workspaceDir?: string,
   ) {
-    super(model);
+    super(model, own.id);
     this.ctx = ctx;
     this.logger = ctx.logger;
     this.workspaceDir = workspaceDir ?? ctx.workspaceDir;
@@ -119,20 +129,19 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     // stay attributable after it finished (registry slug keeps it stable). The
     // same ref feeds the turn envelope's `workspaceSlug`.
     this.workspaceRef = resolveWorkspaceRef(ctx.storagePaths.dataDir, this.workspaceDir);
-    this.state = new WorkerState(
-      ctx.sessionDir,
-      this.id,
-      ctx.logger,
-      this.workspaceRef,
-    );
+    this.state = new WorkerState(ctx, own, this.workspaceRef);
     // The model's context window drives worker-side compaction (issue #90):
     // ContextManager compares it against the real per-step usage and the
     // local estimate. The prompt is built for THIS worker's workspace, not
     // the process workspace: project rules (AGENTS.md) and the Environment
     // section must describe the directory the worker's tools actually run in.
+    // The worker's one prompt injection (issue #120): `config.worker.prompt`.
+    const injection = promptInjectionOf(ctx.config.worker?.prompt);
+    const systemPrompt = buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir, { injection });
+    logPromptInjection(this.logger, 'puppet', injection, systemPrompt, { workerId: this.id });
     this.contextManager = new ContextManager(
       this.state,
-      buildWorkerSystemPrompt(this.ctx, skills, this.workspaceDir),
+      systemPrompt,
       model.contextWindowTokens,
     );
   }
@@ -169,6 +178,9 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
 
     // Reset terminal result for this run
     this._terminalResult = null;
+    // Fresh last-step facts for this run (issue #131) — same lifetime as
+    // _terminalResult: a multi-stage worker runs several tasks.
+    this._lastStep = null;
     // Per-run compaction bookkeeping: a new run starts with a fresh budget and
     // no step override (a compaction from an earlier stage already lives in
     // this run's initial messages).
@@ -197,11 +209,13 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       ...(workspaceSlug !== undefined && { workspaceSlug }),
     };
     this.recorder.beginTurn();
+    // 记下这一轮：之后的追加由 state 盖上轮次信息。
+    this.state.beginTurn(turnEnv);
 
     // Add task description as initial user message. The task prompt is written
     // by the orchestration engine, not the human user — actor reflects that.
     const promptTs = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.User,
       uuid: this.currentTaskEntryUuid,
       parentUuid: null,
@@ -211,13 +225,13 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       // Delivery of the task prompt completes at write time.
       endedAt: promptTs,
       message: { role: 'user', content: task.description },
-    } satisfies ConversationEntry, turnEnv));
+    } satisfies ConversationEntry);
 
     // Multi-stage opening: unread controller messages parked in the inbox
     // during a previous stage are written into the conversation now —
     // getMessages() below rebuilds from it, so they reach the model at once.
     for (const m of this.drainInbox()) {
-      this.appendControllerMessageEntry(m.content, turnEnv);
+      this.appendControllerMessageEntry(m.content);
     }
 
     // Publish the opening context snapshot (estimate) so the usage state is
@@ -233,7 +247,7 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     // so instructions stay in context exactly once, never as a tail duplicate.
     const injection = createInboxInjection({
       drainInbox: () => this.drainInbox(),
-      onInject: (content) => this.appendControllerMessageEntry(content, turnEnv),
+      onInject: (content) => this.appendControllerMessageEntry(content),
     });
 
     // Add internal tools for controller communication; wrap everything with
@@ -283,9 +297,18 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
           maxOutputTokens: this.resolvedModel.maxOutputTokens,
           recordedToolCalls: (toolCallId) => this.recorder.lookup(toolCallId),
         });
-        applyTurnEnvelope(entry, turnEnv);
         syncStepTimestamps(entry);
-        this.state.append('conversation', entry);
+        this.state.appendEntry(entry);
+
+        // Final-step facts for the natural-finish classification (issue #131):
+        // recorded from the sealed entry so C3 counts exactly the tool calls
+        // that landed in the conversation (a filtered/rewritten toolCalls
+        // array would be counted, an absent one reads as zero).
+        this._lastStep = {
+          finishReason: event.finishReason,
+          text: event.text ?? '',
+          toolCallCount: entry.toolCalls?.length ?? 0,
+        };
 
         // Feed this step's real prompt size to the context manager and refresh
         // the usage snapshot. The next prepareStep reads it and compacts when
@@ -325,19 +348,63 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       return { status: 'failed', error: 'Aborted' };
     }
 
-    // Loop ended without done/fail — the worker never declared success, so
-    // this is a failure, never a completion. A finite cap that was hit is a
-    // hard stop; otherwise the model simply stopped calling tools.
+    // Loop ended without done/fail — classify the ending (issue #131). A
+    // natural finish counts as completed only when ALL of:
+    //   C1 done/fail were never called (reaching this branch implies it — the
+    //      explicit-result and abort branches sit above),
+    //   C2 the last step's finishReason is 'stop',
+    //   C3 the last step made no tool calls,
+    //   C4 the step cap was not hit (capped ends stay failures),
+    //   C5 the last step's text survives trim at MIN_RESIDUE_TURN_TEXT_CHARS
+    //      — the same effective-body bar as the ACP turn classification.
+    // Anything else is still a failure — the worker never declared success.
     const stepCount = result.steps ?? '?';
     const finish = result.finishReason ?? 'unknown';
     const lastTools = result.toolResults?.map(tr => tr.toolCallId).filter(Boolean) ?? [];
     const capped = maxTurns !== Infinity && result.steps !== undefined && result.steps >= maxTurns;
+    const last = this.lastStepFacts();
+    const lastText = last?.text ?? '';
+    const naturalFinish =
+      last !== null &&
+      last.finishReason === 'stop' &&
+      last.toolCallCount === 0 &&
+      !capped &&
+      lastText.trim().length >= MIN_RESIDUE_TURN_TEXT_CHARS;
+    if (naturalFinish) {
+      this.logger.warn({
+        workerId: this.id,
+        steps: stepCount,
+        finishReason: finish,
+        lastToolCount: lastTools.length,
+        capped,
+        text: lastText.slice(0, 200) || '(empty)',
+      }, 'Worker finished without done — classified completed');
+      return {
+        status: 'completed',
+        // The final step's text verbatim — no trim, no prefix, no earlier
+        // steps or tool output mixed in (issue #131: task.result equals the
+        // last step's text; the bar is the trim length, not the raw value).
+        summary: lastText,
+        completionSource: 'natural',
+        finishReason: last.finishReason,
+        finalTextChars: lastText.length,
+        ...(result.steps !== undefined && { steps: result.steps }),
+      };
+    }
     this.logger.warn({
       workerId: this.id,
       steps: stepCount,
       finishReason: finish,
       lastToolCount: lastTools.length,
       capped,
+      // Which C-conditions the ending missed (issue #131) — log-only, the
+      // failed message text itself stays unchanged.
+      unmet: {
+        noLastStep: last === null,
+        lastFinishReason: last?.finishReason ?? null,
+        lastToolCount: last?.toolCallCount ?? null,
+        lastTextTrimmedChars: lastText.trim().length,
+      },
       text: result.text?.slice(0, 200) || '(empty)',
     }, capped ? 'Worker reached its step limit without done/fail' : 'Worker finished without done/fail');
     return {
@@ -365,6 +432,17 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   /** Progress (fallback or explicit) is allowed only while the run is alive and undecided. */
   private progressGuardsOpen(): boolean {
     return this._terminalResult === null && !this.abortController.signal.aborted;
+  }
+
+  /**
+   * Read the current run's last-step facts. A dedicated method instead of a
+   * direct `this._lastStep` read inside run(): run()'s own reset assignment
+   * narrows the property to null along run()'s control flow (TS does not
+   * track that the onStep closure overwrites it later), so the classifier
+   * must cross a method boundary to see the declared type.
+   */
+  private lastStepFacts(): StepFacts | null {
+    return this._lastStep;
   }
 
   /**
@@ -399,22 +477,23 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
   /** Messages + system prompt for a step served from the compacted context. */
   private rebuiltStep(): { messages: ModelMessage[]; system: string } {
     const messages = this.contextManager.getMessages();
-    // A compaction between two steps leaves the verbatim zone empty (the
-    // summary lives in the system prompt) — providers reject an empty messages
-    // array, and a truncated window may start mid-turn. Seed a request-only
-    // continuation turn in that case; it is not persisted, so the next rebuild
-    // is driven by the reply alone.
-    const needsSeed = messages.length === 0 || messages[0]?.role !== 'user';
+    // Providers reject an empty messages array, and the GLM MaaS gateway
+    // rejects a request without a single `user` message — the same rule the
+    // controller's ensureUserTurn applies. A summarizing compaction always
+    // leaves the summary as the first message, so this only hits after a
+    // half-truncation (or a restored zone) left nothing but assistant / tool
+    // steps. Seed a request-only continuation turn then; it is not persisted,
+    // so the next rebuild is driven by the reply alone.
+    const needsSeed = messages.length === 0 || !messages.some((message) => message.role === 'user');
     if (needsSeed) {
       return {
         messages: [{ role: 'user', content: this.seedContent() }, ...messages],
         system: this.contextManager.getSystemPrompt(),
       };
     }
-    // The verbatim zone starts with a user turn (e.g. after a truncation that
-    // kept the task prompt). If the CURRENT task description was still cut,
-    // re-inject it ahead of the surviving history so the model always knows
-    // what it is working on.
+    // The zone carries a user turn (the summary, or a surviving task prompt).
+    // If the CURRENT task description was cut, re-inject it ahead of the
+    // surviving history so the model always knows what it is working on.
     if (this.currentTaskDescription !== undefined && !this.messagesContainTask(messages)) {
       return {
         messages: [{ role: 'user', content: `[Current task]\n${this.currentTaskDescription}` }, ...messages],
@@ -450,13 +529,11 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
         'Compaction limit reached — truncating history instead of summarizing',
       );
       truncateHistoryHalf({
-        state: this.state,
         contextManager: this.contextManager,
         logger: this.logger,
       });
     } else {
       const result = await compactContext({
-        state: this.state,
         contextManager: this.contextManager,
         model: this.model,
         modelName: this.resolvedModel.modelName,
@@ -496,7 +573,7 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       this.contextManager.reportRealUsage(reported);
     }
     const usedTokens = hasReported ? reported : this.contextManager.getEstimatedTokens();
-    const lastUsage = this.findLastStepUsage() ?? this.toLastUsage(stepUsage);
+    const lastUsage = lastStepUsage(this.state.conversation) ?? normalizeStepUsage(stepUsage);
     const usage: ContextUsage = {
       usedTokens,
       contextWindowTokens,
@@ -506,36 +583,6 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       ...(lastUsage && { lastUsage }),
     };
     this.state.set('dynamicState.contextUsage', usage);
-  }
-
-  /** Newest provider-reported usage in the conversation, if any. */
-  private findLastStepUsage(): ContextLastUsage | undefined {
-    const conversation = this.state.get<ConversationEntry[]>('conversation') ?? [];
-    for (let i = conversation.length - 1; i >= 0; i--) {
-      const entry = conversation[i]!;
-      if (entry.type !== EEntryType.Assistant) continue;
-      const usage = this.toLastUsage(entry.message.usage);
-      if (usage) return usage;
-    }
-    return undefined;
-  }
-
-  /** Normalize a step usage payload, or undefined when the provider gave none. */
-  private toLastUsage(usage?: {
-    inputTokens?: number;
-    outputTokens?: number;
-    cachedInputTokens?: number;
-  }): ContextLastUsage | undefined {
-    if (!usage) return undefined;
-    const { inputTokens, outputTokens, cachedInputTokens } = usage;
-    if (inputTokens === undefined && outputTokens === undefined && cachedInputTokens === undefined) {
-      return undefined;
-    }
-    return {
-      inputTokens: inputTokens ?? 0,
-      outputTokens: outputTokens ?? 0,
-      cachedInputTokens: cachedInputTokens ?? 0,
-    };
   }
 
   /** Called by done tool callback — saves result. Loop stops via stopWhen. */
@@ -565,15 +612,19 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
     return { resultReceived: this._terminalResult !== null, streamEnded: null };
   }
 
-  /** Get conversation entries. */
-  getConversation(): ConversationEntry[] {
-    return this.state.get<ConversationEntry[]>('conversation') ?? [];
+  getConversationList() {
+    return this.state.conversation;
   }
+
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {
@@ -614,9 +665,9 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
    * what makes injected instructions survive context rebuilds (getMessages()
    * derives from conversation) and future multi-stage runs.
    */
-  private appendControllerMessageEntry(content: string, turnEnv: TurnEnvelope): void {
+  private appendControllerMessageEntry(content: string): void {
     const ts = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.User,
       uuid: generateId('u'),
       parentUuid: null,
@@ -626,6 +677,6 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       // Delivery of the message completes at write time.
       endedAt: ts,
       message: { role: 'user', content: controllerMessageContent(content) },
-    } satisfies ConversationEntry, turnEnv));
+    } satisfies ConversationEntry);
   }
 }

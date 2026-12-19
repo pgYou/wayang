@@ -16,8 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskDetail, WorkerConfig } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx, makeTask } from '@/__tests__/helpers';
-import { workerDir } from '@/services/agents/worker-state';
+import { createMockCtx, makeTask, workerPersistence } from '@/__tests__/helpers';
+import { workerDir } from '@/infra/persistence/file-persistence-manager';
 
 // findExecutableOnPath reads the real process PATH — mock it so the cbc
 // fallback and the fail-fast wording are deterministic on any machine.
@@ -33,11 +33,23 @@ import type { AcpLaunchConfig } from '@/services/acp/config';
 import type { AcpHandshake } from '@/services/acp/types';
 import { AcpError } from '@/services/acp/errors';
 
+import type { SystemContext } from '@/infra/system-context';
 const mockFind = vi.mocked(findExecutableOnPath);
 const skills = new SkillRegistry([]);
 
 /** Expose the protected hooks for direct assertion. */
 class ExposedCodebuddy extends CodebuddyAcpWorker {
+  /** Tests build workers with the pre-#124 shape; the persistence group is built on the ctx, as the engine does. */
+  constructor(
+    config: import('@wayang-ai/protocol').WorkerConfig,
+    sessionDir: string,
+    workspaceDir: string,
+    ctx: import('@/infra/system-context').SystemContext,
+    skills: import('@/services/skills/registry').SkillRegistry,
+  ) {
+    super(config, sessionDir, workspaceDir, ctx, skills, workerPersistence(ctx));
+  }
+
   launch(view: AcpWorkerEnvView): AcpLaunchConfig {
     return this.buildLaunch(view);
   }
@@ -50,6 +62,17 @@ class ExposedCodebuddy extends CodebuddyAcpWorker {
 }
 
 class ExposedOpenCode extends OpenCodeAcpWorker {
+  /** Tests build workers with the pre-#124 shape; the persistence group is built on the ctx, as the engine does. */
+  constructor(
+    config: import('@wayang-ai/protocol').WorkerConfig,
+    sessionDir: string,
+    workspaceDir: string,
+    ctx: import('@/infra/system-context').SystemContext,
+    skills: import('@/services/skills/registry').SkillRegistry,
+  ) {
+    super(config, sessionDir, workspaceDir, ctx, skills, workerPersistence(ctx));
+  }
+
   launch(view: AcpWorkerEnvView): AcpLaunchConfig {
     return this.buildLaunch(view);
   }
@@ -92,6 +115,17 @@ function makeRunTask(id: string): TaskDetail & { workerId: string } {
 /** The worker-scoped gate file path of a given worker in a session dir. */
 function gatePathOf(sessionDir: string, workerId: string): string {
   return join(workerDir(sessionDir, workerId), 'opencode-acp-gate.json');
+}
+
+/** Build an opencode worker the way the engine does: its persistence group comes from its own ctx. */
+function makeOpencodeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+): OpenCodeAcpWorker {
+  return new OpenCodeAcpWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx));
 }
 
 describe('CodebuddyAcpWorker (main path, measured)', () => {
@@ -250,7 +284,7 @@ describe('OpenCodeAcpWorker (experimental, unmeasured)', () => {
 
   it('an unwritable gate file fails the run with the injection reason (#62 fail-closed)', async () => {
     mockFind.mockReturnValue('/usr/local/bin/opencode');
-    const worker = new OpenCodeAcpWorker(
+    const worker = makeOpencodeWorker(
       makeProviderConfig('opencode'),
       tempDir,
       tempDir,
@@ -270,7 +304,7 @@ describe('OpenCodeAcpWorker (experimental, unmeasured)', () => {
     mockFind.mockReturnValue('/usr/local/bin/opencode');
     const inherited = join(tempDir, 'user-opencode.json');
     writeFileSync(inherited, JSON.stringify({ permissions: [{ action: '*', resource: '*', effect: 'allow' }] }), 'utf8');
-    const worker = new OpenCodeAcpWorker(
+    const worker = makeOpencodeWorker(
       makeProviderConfig('opencode', { env: { OPENCODE_CONFIG: inherited } } as Partial<WorkerConfig>),
       tempDir,
       tempDir,
@@ -287,7 +321,7 @@ describe('OpenCodeAcpWorker (experimental, unmeasured)', () => {
 
   it('removes the gate file when the run ends — including the failure path (#62 lifecycle)', async () => {
     mockFind.mockReturnValue(undefined); // preflight fails AFTER buildLaunch wrote the gate
-    const worker = new OpenCodeAcpWorker(
+    const worker = makeOpencodeWorker(
       makeProviderConfig('opencode'),
       tempDir,
       tempDir,
@@ -310,7 +344,7 @@ describe('OpenCodeAcpWorker (experimental, unmeasured)', () => {
 
   it('a missing CLI fails fast with the generic opencode hint (never silent degradation)', async () => {
     mockFind.mockReturnValue(undefined);
-    const worker = new OpenCodeAcpWorker(
+    const worker = makeOpencodeWorker(
       makeProviderConfig('opencode'),
       tempDir,
       tempDir,

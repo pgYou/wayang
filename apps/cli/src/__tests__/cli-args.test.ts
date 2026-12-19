@@ -180,6 +180,13 @@ describe('parseCliArgs — valid long forms keep working', () => {
     expect(result.flags.logLevel).toBe('debug');
   });
 
+  it('--ready-timeout parses as the raw value; bootstrap resolves it (issue #101)', () => {
+    const result = parseCliArgs(['--ready-timeout', '90000']);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.flags.readyTimeout).toBe('90000');
+  });
+
   it('`--` passthrough keeps later tokens positional', () => {
     const result = parseCliArgs(['--resume', '--', '-v']);
     expect(result.status).toBe('ok');
@@ -297,6 +304,7 @@ describe('parseCliArgs — string flags missing a value are rejected', () => {
     ['--workspace-dir'],
     ['--log-level'],
     ['--session'],
+    ['--ready-timeout'],
   ])('%j errors with "requires a value"', (...argv) => {
     const result = parseCliArgs(argv);
     expect(result.status).toBe('error');

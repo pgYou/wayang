@@ -3,6 +3,7 @@
  */
 
 import * as fs from 'node:fs';
+import { conversationFileOf } from './persistence/file-persistence-manager';
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 import type { WorkspaceRef } from './workspace-registry';
@@ -70,13 +71,10 @@ export function getSession(dataDir: string, sessionId: string): { sessionId: str
 // Last-activity resolution (issue #40)
 // ---------------------------------------------------------------------------
 
-/** File holding a session's controller conversation (mirrors ControllerAgentState). */
-const CONVERSATION_FILENAME = 'conversation.jsonl';
-
 /** First tail window read when resolving activity; doubled up to the cap. */
 const ACTIVITY_WINDOW_BYTES = 64 * 1024;
 
-/** Hard cap on bytes pulled from the tail of `conversation.jsonl`. */
+/** Hard cap on bytes pulled from the tail of the conversation file. */
 const MAX_ACTIVITY_WINDOW_BYTES = 2 * 1024 * 1024;
 
 /** Which signal produced an activity timestamp. */
@@ -116,7 +114,7 @@ function entryTimestamp(entry: unknown): number | null {
  * session's transcript reaches tens of MB, so the whole file is never loaded.
  * The first line of a partial window is the tail of an older entry and is
  * dropped; unparsable lines (torn append, corrupt record) are skipped the same
- * way `JSONLFileHelper.read()` skips them. The maximum timestamp seen wins —
+ * way a JSONL list skips them. The maximum timestamp seen wins —
  * entries are appended in write order, so that is the session's last activity.
  */
 function readTailEntryTimestamp(filePath: string): number | null {
@@ -198,7 +196,7 @@ function usableTimestamp(value: unknown): number | null {
  * sessionless default resume (`getLatestSessionForWorkspace`, issue #40).
  *
  * Signals, most authoritative first:
- *  1. `conversation.jsonl` — the newest entry's `timestamp`, i.e. when the
+ *  1. the conversation file — the newest entry's `timestamp`, i.e. when the
  *     session last actually did something (a message was written).
  *  2. `meta.lastActiveAt` — bumped on every user input; covers sessions whose
  *     transcript is missing, and any input not yet reflected in content.
@@ -219,7 +217,7 @@ export function readSessionLastActivity(sessionDir: string): SessionActivity | n
   const meta = readMetaForActivity(sessionDir);
   const candidates: SessionActivity[] = [];
 
-  const conversationAt = readTailEntryTimestamp(path.join(sessionDir, CONVERSATION_FILENAME));
+  const conversationAt = readTailEntryTimestamp(conversationFileOf(sessionDir));
   if (conversationAt !== null) candidates.push({ at: conversationAt, source: 'conversation' });
 
   const lastActiveAt = usableTimestamp(meta?.lastActiveAt);
@@ -277,7 +275,7 @@ function activityAtForEntry(entry: SessionEntry): number {
  * Used by the sessionless default: `wayang` (no flags) resumes the session the
  * user was last working in, if one exists.
  *
- * Ranking key is last activity — the newest `conversation.jsonl` entry
+ * Ranking key is last activity — the newest conversation entry
  * timestamp, then `meta.lastActiveAt`, then `meta.createdAt` (full fallback
  * rules in `readSessionLastActivity`). Creation order is deliberately *not*
  * the key: a session created later but used only once must not displace the

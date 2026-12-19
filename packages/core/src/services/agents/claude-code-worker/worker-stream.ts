@@ -6,7 +6,6 @@ import type { SDKMessage, SDKResultSuccess, SDKResultError, SDKAssistantMessage,
 import { EEntryType } from '@wayang-ai/protocol';
 import type { AssistantEntry, ConversationEntry, ToolCallRecord } from '@wayang-ai/protocol/types/conversation';
 import { toolUseBlockToRecord, toolResultBlockToRecord, type SdkToolUseBlock, type SdkToolResultBlock } from '../utils/claude-tool-records';
-import { applyTurnEnvelope } from '../utils/entry-envelope';
 import { ProgressFallbackTracker } from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
@@ -26,9 +25,9 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
     // Ignore other message types (system, status, stream events, etc.)
   }
 
-  /** Append one entry to the conversation under the current turn envelope. */
+  /** Append one entry to the conversation; the state stamps the current turn. */
   private appendConversationEntry(entry: ConversationEntry): void {
-    this.state.append('conversation', applyTurnEnvelope(entry, this._currentTurnEnv ?? undefined));
+    this.state.appendEntry(entry);
   }
 
   /**

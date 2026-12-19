@@ -22,6 +22,8 @@ import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import type { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import type { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import { listSessions, getSession, sessionDisplayTitle, type SessionMeta } from '@wayang-ai/core/infra/session-helpers';
+import { SkillRegistry } from '@wayang-ai/core/services/skills/registry';
+import { resolveSkillDirs } from '@wayang-ai/core/services/skills/skill-dir';
 import {
   IPC,
   IPC_INVOKE_CHANNELS,
@@ -30,6 +32,7 @@ import {
   type ChooseDirectoryResult,
   type ConnectionStatus,
   type InitialStateSnapshot,
+  type ListSkillsResult,
   type OnboardState,
   type ReadConfigResult,
   type RendererLogEntry,
@@ -299,6 +302,20 @@ export class SessionService {
     return { applied: plan.ops.map((op) => op.method), restartRequired: plan.restartRequired, booted: false };
   }
 
+  /**
+   * skill 列表（issue 128 2.6）：和 Supervisor 建注册表用同一个函数、同一组入参，列出来的
+   * 就是 agent 能加载的。不经过 server，所以懒新会话在首条消息之前也能回答。
+   */
+  async listSkills(): Promise<ListSkillsResult> {
+    const envelope = await this.configStore().load();
+    const dirs = resolveSkillDirs(this.deps.options.dataDir, this.deps.options.workspaceDir, envelope?.wayangConfig.skillsDirs);
+    const skills = new SkillRegistry(dirs)
+      .list()
+      .map(({ name, description }) => ({ name, description }));
+    skills.sort((a, b) => a.name.localeCompare(b.name));
+    return { skills };
+  }
+
   /** Settings-page read (§4.3 工作项②): the current envelope. */
   async readConfig(): Promise<ReadConfigResult> {
     const envelope = await this.configStore().load();
@@ -384,8 +401,14 @@ export class SessionService {
     });
     typedHandle(IPC.listTasks, router, ([status]) => this.requireSupervisor().engine.list(status));
     typedHandle(IPC.cancelTask, router, ([taskId]) => this.requireSupervisor().engine.cancel(taskId));
-    typedHandle(IPC.readWorkerConversation, router, ([request]) =>
-      this.requireSupervisor().engine.readWorkerConversation(request.workerId, request.offset, request.taskId),
+    // Conversations as lists (issue #124): read by cursor, locate, and follow a worker's.
+    typedHandle(IPC.readList, router, ([request]) => this.requireRpc().request(METHOD.LIST_READ, { ...request }));
+    typedHandle(IPC.locateList, router, ([request]) => this.requireRpc().request(METHOD.LIST_LOCATE, { ...request }));
+    typedHandle(IPC.subscribeWorkerConversation, router, ([request]) =>
+      this.requireHost().subscribeWorkerConversation(request.workerId, request.limit),
+    );
+    typedHandle(IPC.unsubscribeWorkerConversation, router, ([workerId]) =>
+      this.requireHost().unsubscribeWorkerConversation(workerId),
     );
     typedHandle(IPC.contextUsage, router, () => this.requireSupervisor().getContextUsage());
     typedHandle(IPC.getInitialState, router, () => this.getInitialState());
@@ -408,6 +431,8 @@ export class SessionService {
       else controls.close();
     });
     typedHandle(IPC.getAppInfo, router, () => this.deps.appInfo);
+    typedHandle(IPC.listSkills, router, () => this.listSkills());
+    typedHandle(IPC.performCompaction, router, () => this.requireSupervisor().controllerAgent.performCompaction());
   }
 
   private unregisterIpc(): void {

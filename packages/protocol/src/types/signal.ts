@@ -22,6 +22,14 @@ export interface CompletedSignalPayload {
   emoji?: string;
   /** Brief summary of completed work. */
   summary?: string;
+  /**
+   * How the completion was produced (issue #131): 'done' = the worker called
+   * done; 'natural' = the run ended without done/fail and the final step was
+   * classified a natural finish. Absent on explicit done results.
+   */
+  completionSource?: 'done' | 'natural';
+  /** finishReason of the run's last step, natural finishes only. */
+  finishReason?: string;
 }
 
 /** Worker task failed signal payload. */
