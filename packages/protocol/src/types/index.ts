@@ -49,6 +49,8 @@ export type {
   ConversationListRef,
   ConversationEntryType,
   ListReadRequest,
+  ListLocateRequest,
+  ListLocation,
   ListPage,
   ListChange,
   PermissionRequestMeta,

@@ -13,10 +13,11 @@ import { nowISO } from '../../utils/time';
 import { join } from 'node:path';
 import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
-import type { ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
+import type { AssistantEntry, ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import type { StateEvent } from '../../infra/state/base-state';
-import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
+import type { Subscribable, SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 
 import { loadControllerRules } from './prompts/index';
 import { createControllerTools } from '../tools/index';
@@ -203,6 +204,16 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
     this.state.appendEntry(entry);
   }
 
+  /** This agent's conversation — the list that lives as long as the session (issue #124). */
+  get conversationList(): AppendOnlyList<ConversationEntry> {
+    return this.state.conversation;
+  }
+
+  /** The entry being generated, as the page should show it; null when nothing is being generated. */
+  pendingEntry(): AssistantEntry | null {
+    return this.state.pendingEntry();
+  }
+
   /**
    * 全部正式记录，旧到新。
    * @deprecated 过渡出口（issue #124 第 5 步删）：老的 conversation 切片和 worker_conversation
@@ -224,8 +235,8 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(path: string, callback: (event: StateEvent) => void, options?: SubscribeOptions): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {

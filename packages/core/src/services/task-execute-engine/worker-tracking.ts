@@ -12,6 +12,7 @@ import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
 import { summarizeTranscript } from '../worker-transcript';
+import type { WorkerState } from '../agents/worker-state';
 import { WorkerAgent } from '../agents/worker-agent';
 import type { PermissionResolutionStatus } from '../permission/permission-transport';
 import { generateId } from '../../utils/id';
@@ -80,6 +81,11 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
   getWorkerState(workerId: string): Subscribable | null {
     const worker = this.workers.get(workerId);
     return worker ?? null;
+  }
+
+  /** The live worker instance's agent state (runtime state, the conversation list, its pending entry); null once it is gone. */
+  getWorkerAgentState(workerId: string): WorkerState | null {
+    return (this.workers.get(workerId)?.getState() as WorkerState | null) ?? null;
   }
 
   /**
@@ -376,6 +382,9 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
       this.cleanupInquiryRegistry(workerId);
       this.workers.delete(workerId);
       this.workerTaskMap.delete(workerId);
+      // The instance is gone; its conversation is final. Side-effect hook only:
+      // nothing in the engine's own flow depends on it.
+      this.ctx.hooks.emit('worker:removed', { workerId });
     }, 0);
   }
 }

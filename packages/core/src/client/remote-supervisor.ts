@@ -9,7 +9,17 @@
 
 import { RemoteSubscribable, type RpcClient, type RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
 import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
-import type { ActiveWorkerInfo, ContextUsage, NewSignalInput, TaskDetail, WorkerConversationPage } from '@wayang-ai/protocol';
+import type {
+  ActiveWorkerInfo,
+  ContextUsage,
+  ListLocation,
+  ListLocateRequest,
+  ListPage,
+  ListReadRequest,
+  NewSignalInput,
+  TaskDetail,
+  WorkerConversationPage,
+} from '@wayang-ai/protocol';
 import type { WorkspaceRef } from '../infra/workspace-registry';
 
 /**
@@ -42,6 +52,11 @@ export class RemoteSupervisor {
     enqueue(sig: NewSignalInput): void;
   };
   readonly engine: RemoteSubscribable & {
+    /**
+     * One live worker's subscribable state (issue #124), e.g. to follow its
+     * conversation: `worker(workerId).subscribe('conversation', cb, { limit })`.
+     */
+    worker(workerId: string): RemoteSubscribable;
     list(status?: TaskDetail['status']): Promise<TaskDetail[]>;
     cancel(taskId: string): Promise<void>;
     getActiveWorkers(): ActiveWorkerInfo[];
@@ -83,6 +98,7 @@ export class RemoteSupervisor {
     });
 
     this.engine = Object.assign(new RemoteSubscribable(store, 'engine'), {
+      worker: (workerId: string) => new RemoteSubscribable(store, 'worker', { workerId }),
       list: (status?: TaskDetail['status']) =>
         this.rpc.request<TaskDetail[]>(METHOD.LIST_TASKS, status ? { status } : {}),
       cancel: async (taskId: string) => {
@@ -95,6 +111,21 @@ export class RemoteSupervisor {
 
     // session bookkeeping for user input happens server-side in submit_input.
     this.sessionManager = { onUserInput: () => { /* handled server-side */ } };
+  }
+
+  /**
+   * Read one page of a conversation (issue #124): the controller's
+   * (`list: 'controller'`) or a worker's (`list: { worker: workerId, taskId? }`).
+   * Works for running and for ended workers alike — the conversation outlives
+   * the worker. `found: false` means the worker never wrote anything.
+   */
+  readList(request: ListReadRequest): Promise<ListPage> {
+    return this.rpc.request<ListPage>(METHOD.LIST_READ, { ...request });
+  }
+
+  /** The cursor of an entry (`id`) or of a turn's first entry (`turnId`) in a conversation. */
+  locateList(request: ListLocateRequest): Promise<ListLocation> {
+    return this.rpc.request<ListLocation>(METHOD.LIST_LOCATE, { ...request });
   }
 
   /**

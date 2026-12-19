@@ -89,8 +89,8 @@ export class MemoryAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     if (count === 0 || start > end) return { entries: [], before: null, after: null };
     return {
       entries: this.entries.slice(start - 1, end),
-      before: start === 1 ? null : this.cursorAt(start),
-      after: end >= count ? null : this.cursorAt(end + 1),
+      before: start === 1 ? null : this.cursorOf(start),
+      after: end >= count ? null : this.cursorOf(end + 1),
     };
   }
 
@@ -106,9 +106,13 @@ export class MemoryAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     return [...this.entries];
   }
 
+  cursorAt(position: number): ListCursor | null {
+    return this.entries[position - 1] === undefined ? null : this.cursorOf(position);
+  }
+
   locate(id: string): ListCursor | null {
     const index = this.entries.findIndex((entry) => this.idOf(entry) === id);
-    return index === -1 ? null : this.cursorAt(index + 1);
+    return index === -1 ? null : this.cursorOf(index + 1);
   }
 
   beginPending(entry: T): PendingEntry<T> {
@@ -148,7 +152,7 @@ export class MemoryAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     return this.pendingEntry === null ? null : structuredClone(this.pendingEntry);
   }
 
-  private cursorAt(position: number): ListCursor {
+  private cursorOf(position: number): ListCursor {
     return encodeCursor(position, this.idOf(this.entries[position - 1]) ?? '');
   }
 

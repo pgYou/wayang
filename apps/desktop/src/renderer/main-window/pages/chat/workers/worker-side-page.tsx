@@ -10,7 +10,7 @@ import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { formatGroupDuration } from '../signal-groups';
 import { TaskDetailCard } from './task-detail-card';
 import { useNow } from './use-now';
-import { useWorkerConversation } from './use-worker-conversation';
+import { useWorkerConversation } from '../use-conversation-stream';
 import { clampSideWidth, type WorkerPanelController } from './use-worker-panel';
 import { WorkerConversation } from './worker-conversation';
 import './worker-side-page.scss';
@@ -68,7 +68,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
   );
   const active = tabs.find((tab) => tab.workerId === panel.side.activeTab) ?? tabs[0];
   const running = active?.running ?? false;
-  const conversation = useWorkerConversation(active?.workerId ?? null, active?.task?.id, running);
+  const conversation = useWorkerConversation(active?.workerId ?? null);
   const now = useNow(running);
   // 工作区锚点（issue #130 / #129）：会话根给 WorkerConversation（范围字段补全绝对路径），
   // 默认工作区给任务详情卡（「默认」徽标判定）。锚点未取回时两者都按缺省处理。

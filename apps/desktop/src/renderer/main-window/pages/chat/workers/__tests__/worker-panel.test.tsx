@@ -17,6 +17,9 @@ import type { WorkerPanelController } from '../use-worker-panel';
 
 // 2026-11-30 20:00 local: the fixtures are stamped that day, so times print without a date.
 const NOW = new Date(2026, 10, 30, 20, 0).getTime();
+/** A conversation slice value as the server sends it: a tail page (issue 124). */
+const page = (entries: unknown[]): unknown => ({ entries, pending: null, before: null, after: null, found: true });
+
 const START = new Date(2026, 10, 30, 8, 10).getTime();
 
 const WORKERS: ActiveWorkerInfo[] = [
@@ -70,7 +73,7 @@ describe('WorkerPanel', () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([]) });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -150,8 +153,7 @@ describe('WorkerPanel', () => {
   it('cards: one per worker — title, emoji + type + elapsed, and the latest progress with its time first', () => {
     wayangStore.applyState({
       target: 'controllerAgent',
-      path: 'conversation',
-      data: [progressEntry('w1', '待归档 2.1 TB，按天打包中', 12), progressEntry('w1', '已打包 11 月，共 380 GB', 19)],
+      path: 'conversation', data: page([progressEntry('w1', '待归档 2.1 TB，按天打包中', 12), progressEntry('w1', '已打包 11 月，共 380 GB', 19)],)
     });
     render(makeController({ mode: 'pinned' }));
     const card = byTestId('worker-card-w1', container);

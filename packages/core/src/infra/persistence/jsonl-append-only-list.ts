@@ -243,8 +243,8 @@ export class JsonlAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
 
     return {
       entries: picked,
-      before: pickedStart === 1 ? null : this.cursorAt(pickedStart),
-      after: pickedEnd >= count ? null : this.cursorAt(pickedEnd + 1),
+      before: pickedStart === 1 ? null : this.cursorOf(pickedStart),
+      after: pickedEnd >= count ? null : this.cursorOf(pickedEnd + 1),
     };
   }
 
@@ -268,12 +268,19 @@ export class JsonlAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     return this.readFrom(1);
   }
 
+  cursorAt(position: number): ListCursor | null {
+    const count = this.count();
+    if (!Number.isInteger(position) || position < 1 || position > count) return null;
+    this.ensureCached(position);
+    return this.cursorOf(position);
+  }
+
   locate(id: string): ListCursor | null {
     const count = this.count();
     // 新的更可能被找：从尾部往前找，找到为止；只有真的要更早的才去补内存。
     for (let position = count; position >= 1; position--) {
       this.ensureCached(position);
-      if (this.idOf(this.entryAt(position)) === id) return this.cursorAt(position);
+      if (this.idOf(this.entryAt(position)) === id) return this.cursorOf(position);
     }
     return null;
   }
@@ -330,7 +337,7 @@ export class JsonlAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     return this.cache[position - this.cacheStart];
   }
 
-  private cursorAt(position: number): ListCursor {
+  private cursorOf(position: number): ListCursor {
     return encodeCursor(position, this.idOf(this.entryAt(position)) ?? '');
   }
 

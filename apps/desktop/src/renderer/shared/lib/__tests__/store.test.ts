@@ -1,7 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SLICE, type ConnectionStatus, type StateUpdate } from '@/shared/ipc-contract';
-import { WayangStore, selectTasks, type SliceStore } from '../store';
-import type { TaskDetail } from '@wayang-ai/protocol';
+import { WayangStore, selectTasks, isConversationKey, type SliceStore } from '../store';
+import { workerConversationKey } from '@/shared/ipc-contract';
+import { EMPTY_CONVERSATION_STREAM } from '@wayang-ai/shared/conversation-stream';
+import type { ConversationEntry, TaskDetail } from '@wayang-ai/protocol';
+
+/** A conversation slice value as the server sends it: a tail page. */
+const page = (entries: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  entries,
+  pending: null,
+  before: null,
+  after: null,
+  found: true,
+  ...extra,
+});
 
 const task = (id: string, status: TaskDetail['status']): TaskDetail =>
   ({ id, status, description: `task ${id}`, priority: 'normal', createdAt: 1 }) as TaskDetail;
@@ -89,13 +101,14 @@ describe('WayangStore boot sequence', () => {
   it('seeds every slice and the current status from the initial snapshot', async () => {
     const bridge = new FakeBridge();
     bridge.snapshot = readySnapshot({
-      [SLICE.conversation]: [{ uuid: 'u1' }],
+      [SLICE.conversation]: page([{ uuid: 'u1' }]),
       [SLICE.busy]: true,
       [SLICE.tasksHistory]: [task('c1', 'completed')],
     });
     const store = new WayangStore(bridge);
     await store.boot();
-    expect(store.getSlice(SLICE.conversation)).toEqual([{ uuid: 'u1' }]);
+    // A conversation slice holds the applied stream, not the raw page (issue 124).
+    expect(store.getSlice(SLICE.conversation)).toEqual({ entries: [{ uuid: 'u1' }], pending: null, before: null, closed: false });
     expect(store.getSlice(SLICE.busy)).toBe(true);
     expect(store.getStatus()).toEqual({ phase: 'ready', sessionId: 's-1' });
     expect(bridge.pullCount).toBe(1);
@@ -140,26 +153,63 @@ describe('WayangStore boot sequence', () => {
 });
 
 describe('WayangStore subscription granularity', () => {
-  it('a streaming update notifies only the streaming slice listeners', async () => {
+  it('a conversation delta notifies only the conversation slice listeners — it is applied, not replaced', async () => {
     const bridge = new FakeBridge();
-    bridge.snapshot = readySnapshot({});
+    bridge.snapshot = readySnapshot({ [SLICE.conversation]: page([{ uuid: 'u1' }]) });
     const store = new WayangStore(bridge);
     await store.boot();
-    const streamingListener = vi.fn();
     const conversationListener = vi.fn();
+    const busyListener = vi.fn();
     const statusListener = vi.fn();
-    store.subscribeSlice(SLICE.streaming, streamingListener);
     store.subscribeSlice(SLICE.conversation, conversationListener);
+    store.subscribeSlice(SLICE.busy, busyListener);
     store.subscribeStatus(statusListener);
 
-    store.applyState(update('controllerAgent', 'dynamicState.streamingEntries', [{ uuid: 'a1' }]));
-    expect(streamingListener).toHaveBeenCalledTimes(1);
-    expect(conversationListener).not.toHaveBeenCalled();
+    // The entry being generated arrives as a delta on the conversation list
+    // (issue 124); there is no separate streaming slice any more.
+    store.applyState(update('controllerAgent', 'conversation', { pending: { uuid: 's1' } }));
+    expect(conversationListener).toHaveBeenCalledTimes(1);
+    expect(busyListener).not.toHaveBeenCalled();
     expect(statusListener).not.toHaveBeenCalled();
+    expect(store.getSlice(SLICE.conversation)).toMatchObject({ entries: [{ uuid: 'u1' }], pending: { uuid: 's1' } });
+
+    store.applyState(update('controllerAgent', 'conversation', { committed: { uuid: 's1' } }));
+    expect(store.getSlice(SLICE.conversation)).toMatchObject({ entries: [{ uuid: 'u1' }, { uuid: 's1' }], pending: null });
 
     store.applyStatus({ phase: 'ready', sessionId: 's-1' });
     expect(statusListener).toHaveBeenCalledTimes(1);
-    expect(streamingListener).toHaveBeenCalledTimes(1);
+    expect(conversationListener).toHaveBeenCalledTimes(2);
+  });
+
+  it('a worker conversation is the same kind of slice, addressed by worker id', () => {
+    expect(isConversationKey(SLICE.conversation)).toBe(true);
+    expect(isConversationKey(workerConversationKey('w-1'))).toBe(true);
+    expect(workerConversationKey('w-1')).toBe('worker:w-1:conversation');
+    expect(isConversationKey(SLICE.busy)).toBe(false);
+    expect(isConversationKey('engine:tasks.running')).toBe(false);
+  });
+
+  it('prependConversation puts an earlier page in front and moves the cursor back', async () => {
+    const bridge = new FakeBridge();
+    bridge.snapshot = readySnapshot({ [SLICE.conversation]: page([{ uuid: 'u3' }, { uuid: 'u4' }], { before: 'c3' }) });
+    const store = new WayangStore(bridge);
+    await store.boot();
+    const listener = vi.fn();
+    store.subscribeSlice(SLICE.conversation, listener);
+
+    store.prependConversation(SLICE.conversation, { entries: [{ uuid: 'u1' }, { uuid: 'u2' }] as unknown as ConversationEntry[], pending: null, before: null, after: 'c3', found: true });
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getSlice(SLICE.conversation)).toMatchObject({
+      entries: [{ uuid: 'u1' }, { uuid: 'u2' }, { uuid: 'u3' }, { uuid: 'u4' }],
+      before: null,
+    });
+  });
+
+  it('nothing loaded yet reads as the empty stream', () => {
+    const store = new WayangStore(new FakeBridge());
+    expect(store.conversationOf(SLICE.conversation)).toBe(EMPTY_CONVERSATION_STREAM);
+    expect(store.conversationOf(workerConversationKey('w-1'))).toBe(EMPTY_CONVERSATION_STREAM);
   });
 
   it('unsubscribing stops notifications for that slice', async () => {
@@ -180,16 +230,16 @@ describe('WayangStore subscription granularity', () => {
 describe('WayangStore session-switch rehydrate', () => {
   it('clears the old session and seeds the new one via the same snapshot pull', async () => {
     const bridge = new FakeBridge();
-    bridge.snapshot = readySnapshot({ [SLICE.conversation]: [{ uuid: 'old-1' }], [SLICE.busy]: true });
+    bridge.snapshot = readySnapshot({ [SLICE.conversation]: page([{ uuid: 'old-1' }]), [SLICE.busy]: true });
     const store = new WayangStore(bridge);
     await store.boot();
-    expect(store.getSlice(SLICE.conversation)).toEqual([{ uuid: 'old-1' }]);
+    expect(store.getSlice(SLICE.conversation)).toMatchObject({ entries: [{ uuid: 'old-1' }] });
 
     // The switch completed (host ready): point the bridge at the new session.
-    bridge.snapshot = readySnapshot({ [SLICE.conversation]: [{ uuid: 'new-1' }], [SLICE.busy]: false });
+    bridge.snapshot = readySnapshot({ [SLICE.conversation]: page([{ uuid: 'new-1' }]), [SLICE.busy]: false });
     bridge.snapshot.status = { phase: 'ready', sessionId: 's-2' };
     await store.rehydrate();
-    expect(store.getSlice(SLICE.conversation)).toEqual([{ uuid: 'new-1' }]);
+    expect(store.getSlice(SLICE.conversation)).toMatchObject({ entries: [{ uuid: 'new-1' }] });
     expect(store.getSlice(SLICE.busy)).toBe(false);
     expect(store.getStatus()).toEqual({ phase: 'ready', sessionId: 's-2' });
     // The old session's value is gone.

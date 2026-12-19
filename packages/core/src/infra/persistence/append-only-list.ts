@@ -118,6 +118,8 @@ export interface AppendOnlyList<T = unknown> {
   readAll(): T[];
   /** 按 id 找那一条的游标；没有就 null。 */
   locate(id: string): ListCursor | null;
+  /** 第 position 条的游标；没有这一条就 null。 */
+  cursorAt(position: number): ListCursor | null;
   /** 在尾部放一条待转正的，返回它的句柄。上一条没结束就报错。 */
   beginPending(entry: T): PendingEntry<T>;
   /** 待转正的那条的快照；没有就 null。 */

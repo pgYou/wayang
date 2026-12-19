@@ -8,7 +8,8 @@ import { entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/disp
 import { renderRow } from '../rows/render-row';
 import { WorkspaceRootContext } from '../rows/tool-renderers';
 import { useScrollLock } from '../use-scroll-lock';
-import type { WorkerConversationState } from './use-worker-conversation';
+import { usePrependAnchor, useAutoLoadEarlier } from '../use-prepend-anchor';
+import type { WorkerConversationState } from '../use-conversation-stream';
 import './worker-side-page.scss';
 
 /** 末尾这几条不进缓存：最可能被原地改写（中断标记、工具结果回填）。 */
@@ -72,7 +73,12 @@ export function WorkerConversation({
   // 翻页键）一出现就同步置 ref 停掉吸底；scroll 事件只负责「往下走并落回距底 ≤ 64px」时解锁。
   const { refreshAtBottom } = useScrollLock(scrollerRef, pinnedRef, setAtBottom);
 
-  const items = useDisplayItems(state.entries);
+  const items = useDisplayItems(state.stream.entries);
+
+  // 往上翻（issue #124）：顶部露出「加载更早」时取上一页，接在最前面，视口不动。
+  const loadEarlier = usePrependAnchor(scrollerRef, state.stream.entries[0]?.uuid, state.loadEarlier);
+  const earlierRef = useRef<HTMLDivElement>(null);
+  useAutoLoadEarlier(earlierRef, scrollerRef, state.hasEarlier && !state.loading, loadEarlier);
   const lastAssistantId = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) if (items[i].role === 'assistant') return items[i].id;
     return undefined;
@@ -115,7 +121,7 @@ export function WorkerConversation({
   }, [items, refreshAtBottom]);
 
   let body: ReactNode;
-  if (state.loading) {
+  if (state.loading && items.length === 0) {
     body = (
       <div className="flex justify-center py-10" data-testid="worker-conversation-loading">
         <WayangMark size={48} animated />
@@ -138,6 +144,13 @@ export function WorkerConversation({
   } else {
     body = (
       <div className="flex flex-col gap-3">
+        {state.hasEarlier && (
+          <div ref={earlierRef} className="flex justify-center">
+            <Button variant="ghost" size="sm" data-testid="worker-load-earlier" onClick={loadEarlier}>
+              加载更早
+            </Button>
+          </div>
+        )}
         {items.map((item, index) => {
           const next = items[index + 1];
           return renderRow(item, next?.role !== 'assistant', {
@@ -155,7 +168,7 @@ export function WorkerConversation({
       <div className="relative min-h-0 flex-1">
         <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
           {body}
-          {active && !state.loading && (
+          {active && !state.loading && !state.stream.closed && (
             <div className="pt-3" data-testid="worker-busy-indicator">
               <LoadingDots />
             </div>

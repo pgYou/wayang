@@ -90,6 +90,10 @@ export const METHOD = {
   CONVERSATION_GET_TURN: 'conversation_get_turn',
   /** Read-only: a worker's conversation (live while tracked, else its on-disk transcript), paged by entry offset. */
   WORKER_CONVERSATION: 'worker_conversation',
+  /** Read-only: one page of a conversation (the controller's or a worker's), by cursor. */
+  LIST_READ: 'list_read',
+  /** Read-only: the cursor of an entry or of a turn's first entry in a conversation. */
+  LIST_LOCATE: 'list_locate',
   // --- Runtime config hot-update (monorepo-design 4.1 运行时热更) ---
   /** updateProvider(name, patch) — declared-value only, effective next turn/spawn. */
   UPDATE_PROVIDER: 'update_provider',
@@ -116,6 +120,9 @@ export const NOTIFY = {
   STATE_EVENT: 'state.event',
 } as const;
 
-/** Subscribable state targets exposed over RPC. */
-export const RPC_TARGETS = ['controllerAgent', 'signalQueue', 'engine'] as const;
+/**
+ * Subscribable state targets exposed over RPC. `worker` addresses one live
+ * worker instance's state — the request names it with `workerId`.
+ */
+export const RPC_TARGETS = ['controllerAgent', 'signalQueue', 'engine', 'worker'] as const;
 export type RpcTarget = (typeof RPC_TARGETS)[number];

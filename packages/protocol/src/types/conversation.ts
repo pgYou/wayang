@@ -447,6 +447,20 @@ export interface ListReadRequest {
   type?: ConversationEntryType;
 }
 
+/** `list_locate` arguments: find an entry by id, or the first entry of a turn. */
+export interface ListLocateRequest {
+  list: ConversationListRef;
+  id?: string;
+  turnId?: string;
+}
+
+/** `list_locate` result: the cursor, or null when there is no such entry / turn. */
+export interface ListLocation {
+  cursor: string | null;
+  /** False when the conversation itself does not exist (unknown worker). */
+  found: boolean;
+}
+
 /** One page of a conversation, plus the entry still being generated. */
 export interface ListPage {
   /** Committed entries, oldest → newest. */

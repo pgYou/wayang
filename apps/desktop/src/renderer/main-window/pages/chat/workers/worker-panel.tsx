@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ActiveWorkerInfo, ConversationEntry, ControllerSignal } from '@wayang-ai/protocol';
+import type { ActiveWorkerInfo, ControllerSignal } from '@wayang-ai/protocol';
 import { RevealColumn } from '@/renderer/shared/components/ui/reveal-column';
-import { SLICE, useSliceValue } from '@/renderer/shared/lib/store';
+import { SLICE, useConversation, useSliceValue } from '@/renderer/shared/lib/store';
 import { cn } from '@/renderer/shared/lib/cn';
 import { formatGroupDuration } from '../signal-groups';
 import { WorkerCard } from './worker-card';
@@ -53,7 +53,8 @@ function WorkerCardList({
 
 /** 一种形态下的卡片内容：只在面板露着的时候挂载，所以这里的订阅（会话、信号、每秒的表）也只在那期间生效。 */
 function PanelCards({ panel, workers, variant }: { panel: WorkerPanelController; workers: ActiveWorkerInfo[]; variant: 'floating' | 'pinned' }) {
-  const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation) ?? [];
+  // 进展从已加载的对话记录里算（issue #124：对话是分页加载的列表）。
+  const conversation = useConversation().entries;
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals) ?? [];
   const now = useNow(true);
   // 进展来自进度信号：会话每来一条信号这里都会重算一遍，所以只在面板露着时算。

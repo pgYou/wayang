@@ -5,6 +5,7 @@ import type { WorkerConfig, WorkerResult, TaskDetail } from '@wayang-ai/protocol
 import type { WorkerLiveStatus } from '@wayang-ai/protocol/types/worker';
 import type { Logger } from '../../../infra/logger';
 import type { StateEvent } from '../../../infra/state/base-state';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 import type { AssistantEntry, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../../infra/persistence/append-only-list';
 import type { WorkerPersistence } from '../../../infra/persistence/persistence-manager';
@@ -274,8 +275,12 @@ export class ClaudeWorkerBase {
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {

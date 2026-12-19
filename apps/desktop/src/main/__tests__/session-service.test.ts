@@ -181,7 +181,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     // The typed surface: every contract invoke channel is registered.
     expect(new Set(electronState.handlers.keys())).toEqual(new Set(IPC_INVOKE_CHANNELS));
     // State events reach the renderer on the contract's state channel.
-    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(10));
+    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     expect(stateEvents()[0]).toMatchObject({ target: 'controllerAgent', path: 'conversation' });
     await service.stop();
     // The IPC surface is dropped on stop (late invokes fail fast).

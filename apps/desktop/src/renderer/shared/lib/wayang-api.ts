@@ -23,11 +23,12 @@ import type {
   ReadWorkerConversationRequest,
   SaveConfigResult,
   StateUpdate,
+  SubscribeWorkerConversationRequest,
   WayangConfig,
   WindowControlAction,
   WindowStateUpdate,
 } from '@/shared/ipc-contract';
-import type { WorkerConversationPage } from '@wayang-ai/protocol';
+import type { ListLocateRequest, ListReadRequest, WorkerConversationPage } from '@wayang-ai/protocol';
 
 function bridge(): WayangBridge {
   if (typeof window === 'undefined' || !window.wayang) {
@@ -51,6 +52,13 @@ export const wayang = {
   cancelTask: (taskId: string): Promise<void> => bridge().cancelTask(taskId),
   readWorkerConversation: (request: ReadWorkerConversationRequest): Promise<WorkerConversationPage> =>
     bridge().readWorkerConversation(request),
+  readList: (request: ListReadRequest): ReturnType<WayangBridge['readList']> => bridge().readList(request),
+  locateList: (request: ListLocateRequest): ReturnType<WayangBridge['locateList']> => bridge().locateList(request),
+  subscribeWorkerConversation: (
+    request: SubscribeWorkerConversationRequest,
+  ): ReturnType<WayangBridge['subscribeWorkerConversation']> => bridge().subscribeWorkerConversation(request),
+  unsubscribeWorkerConversation: (workerId: string): ReturnType<WayangBridge['unsubscribeWorkerConversation']> =>
+    bridge().unsubscribeWorkerConversation(workerId),
   getContextUsage: (): ReturnType<WayangBridge['getContextUsage']> => bridge().getContextUsage(),
   getInitialState: (): ReturnType<WayangBridge['getInitialState']> => bridge().getInitialState(),
   newSession: (): ReturnType<WayangBridge['newSession']> => bridge().newSession(),

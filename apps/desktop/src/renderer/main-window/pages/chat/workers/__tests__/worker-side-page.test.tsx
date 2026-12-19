@@ -2,16 +2,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import type { ActiveWorkerInfo, ConversationEntry, TaskDetail, WorkerConversationPage } from '@wayang-ai/protocol';
+import type { ActiveWorkerInfo, ConversationEntry, ListPage, TaskDetail } from '@wayang-ai/protocol';
 import { EEntryType, type AssistantEntry, type UserEntry } from '@wayang-ai/protocol/types/conversation';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { WorkerSidePage } from '../worker-side-page';
 import type { WorkerPanelController } from '../use-worker-panel';
+import { wayangStore } from '@/renderer/shared/lib/store';
 
-const { readWorkerConversation, cancelTask, getAppInfo } = vi.hoisted(() => ({ readWorkerConversation: vi.fn(), cancelTask: vi.fn(), getAppInfo: vi.fn() }));
+const { subscribeWorkerConversation, unsubscribeWorkerConversation, readList, cancelTask, getAppInfo } = vi.hoisted(() => ({
+  subscribeWorkerConversation: vi.fn(),
+  unsubscribeWorkerConversation: vi.fn(),
+  readList: vi.fn(),
+  cancelTask: vi.fn(),
+  getAppInfo: vi.fn(),
+}));
 
 vi.mock('@/renderer/shared/lib/wayang-api', () => ({
-  wayang: { readWorkerConversation, cancelTask, getAppInfo },
+  wayang: { subscribeWorkerConversation, unsubscribeWorkerConversation, readList, cancelTask, getAppInfo },
 }));
 
 /**
@@ -60,7 +67,9 @@ const stepEntry: ConversationEntry = {
   message: { role: 'assistant', content: '先看源库大小。' },
 } as AssistantEntry;
 
-const page = (entries: ConversationEntry[], found = true): WorkerConversationPage => ({ entries, total: entries.length, head: entries[0]?.uuid ?? null, found });
+/** A conversation page as the server sends it (issue 124). */
+const page = (entries: ConversationEntry[], found = true): ListPage => ({ entries, pending: null, before: null, after: null, found });
+const subscribed = (entries: ConversationEntry[], found = true) => ({ key: 'unused', page: page(entries, found) });
 
 function makeController(overrides: Partial<WorkerPanelController> = {}): WorkerPanelController {
   return {
@@ -92,7 +101,10 @@ describe('WorkerSidePage', () => {
 
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    readWorkerConversation.mockReset().mockResolvedValue(page([userEntry, stepEntry]));
+    subscribeWorkerConversation.mockReset().mockResolvedValue(subscribed([userEntry, stepEntry]));
+    unsubscribeWorkerConversation.mockReset().mockResolvedValue(undefined);
+    readList.mockReset().mockResolvedValue(page([]));
+    wayangStore.resetSlices();
     cancelTask.mockReset().mockResolvedValue(undefined);
     // 工作区锚点（issue #129 / 130）：任务详情卡的 defaultWorkspace 与会话区的根都来自它。
     getAppInfo.mockReset().mockResolvedValue({
@@ -261,7 +273,8 @@ describe('WorkerSidePage', () => {
   it('a running worker: the conversation is read for it and the status bar offers to cancel its task', async () => {
     render();
     await flush();
-    expect(readWorkerConversation).toHaveBeenCalledWith({ workerId: 'w1', offset: 0, taskId: 't1' });
+    expect(subscribeWorkerConversation).toHaveBeenCalledTimes(1);
+    expect(subscribeWorkerConversation).toHaveBeenCalledWith({ workerId: 'w1', limit: 200 });
     expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
     expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
     const status = byTestId('worker-status', container);
@@ -276,8 +289,9 @@ describe('WorkerSidePage', () => {
   it('a finished worker keeps its tab and shows the banner for how it ended', async () => {
     render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: 'w2' } }));
     await flush();
-    // The transcript of a worker that is gone is looked up through its task.
-    expect(readWorkerConversation).toHaveBeenCalledWith({ workerId: 'w2', offset: 0, taskId: 't2' });
+    // A worker that is gone is followed the same way: the server reads its
+    // conversation through the task; the opening page is all there is.
+    expect(subscribeWorkerConversation).toHaveBeenCalledWith({ workerId: 'w2', limit: 200 });
     expect(byTestId('worker-finished-banner', container).textContent).toBe('任务完成，worker 已停止运行');
     expect(byTestId('worker-finished-banner', container).dataset.tone).toBe('done');
     expect(queryByTestId('worker-status', container)).toBeNull();
@@ -295,7 +309,7 @@ describe('WorkerSidePage', () => {
   });
 
   it('says so when the server has no transcript for the worker', async () => {
-    readWorkerConversation.mockResolvedValue(page([], false));
+    subscribeWorkerConversation.mockResolvedValue(subscribed([], false));
     render();
     await flush();
     expect(byTestId('worker-conversation-missing', container).textContent).toBe('没有这个 worker 的会话记录');
@@ -357,8 +371,8 @@ describe('WorkerSidePage', () => {
    */
   it('switching to another worker while locked restores following: its conversation pins to the bottom and the back-to-bottom button goes away', async () => {
     const w2Step = { ...stepEntry, uuid: 'a-w2', message: { role: 'assistant', content: 'w2 的第一步。' } } as AssistantEntry;
-    readWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
-      Promise.resolve(page(workerId === 'w2' ? [userEntry, stepEntry, w2Step] : [userEntry, stepEntry])),
+    subscribeWorkerConversation.mockImplementation(({ workerId }: { workerId: string }) =>
+      Promise.resolve(subscribed(workerId === 'w2' ? [userEntry, stepEntry, w2Step] : [userEntry, stepEntry])),
     );
     render();
     await flush();
@@ -395,5 +409,68 @@ describe('WorkerSidePage', () => {
     expect(scroller.textContent).toContain('w2 的第一步');
     expect(scroller.scrollTop).toBe(bottom());
     expect(queryByTestId('worker-conversation-bottom', container)).toBeNull();
+  });
+
+  it('no polling: the conversation is read once on open, then only pushed deltas update it', async () => {
+    render();
+    await flush();
+    expect(subscribeWorkerConversation).toHaveBeenCalledTimes(1);
+    expect(readList).not.toHaveBeenCalled();
+
+    // A step the worker finishes arrives as a delta on the subscription — no read.
+    const step2 = { ...stepEntry, uuid: 'a2', message: { role: 'assistant', content: '第二步。' } } as AssistantEntry;
+    act(() => {
+      wayangStore.applyState({ target: 'worker:w1', path: 'conversation', data: { appended: [step2] } });
+    });
+    expect(byTestId('worker-conversation', container).textContent).toContain('第二步。');
+    expect(subscribeWorkerConversation).toHaveBeenCalledTimes(1);
+    expect(readList).not.toHaveBeenCalled();
+  });
+
+  it('the entry being generated shows as the pending row and turns into a committed one in place', async () => {
+    render();
+    await flush();
+    const partial = { ...stepEntry, uuid: 's-live', message: { role: 'assistant', content: '先看' } } as AssistantEntry;
+    act(() => {
+      wayangStore.applyState({ target: 'worker:w1', path: 'conversation', data: { pending: partial } });
+    });
+    expect(byTestId('worker-conversation', container).textContent).toContain('先看');
+
+    const done = { ...partial, message: { role: 'assistant', content: '先看源库大小。' } } as AssistantEntry;
+    act(() => {
+      wayangStore.applyState({ target: 'worker:w1', path: 'conversation', data: { committed: done } });
+    });
+    const text = byTestId('worker-conversation', container).textContent ?? '';
+    // The committed row is there (besides the first step's identical text), and
+    // the partial never stays behind as a second copy of the same step.
+    expect(text).toContain('先看源库大小。');
+    expect(text.split('先看源库大小。')).toHaveLength(3);
+    expect(text.split('先看')).toHaveLength(3);
+  });
+
+  it('when the worker ends the server sends one closing page and the stream stops', async () => {
+    render();
+    await flush();
+    const final = { ...stepEntry, uuid: 'a-final', message: { role: 'assistant', content: '收尾。' } } as AssistantEntry;
+    act(() => {
+      wayangStore.applyState({
+        target: 'worker:w1',
+        path: 'conversation',
+        data: { ...page([userEntry, stepEntry, final], true), closed: true },
+      });
+    });
+    const text = byTestId('worker-conversation', container).textContent ?? '';
+    expect(text).toContain('收尾。');
+    expect(text.split('先看源库大小。')).toHaveLength(2);
+  });
+
+  it('closing the side page ends the subscription', async () => {
+    render();
+    await flush();
+    await act(async () => {
+      root.unmount();
+      root = createRoot(container);
+    });
+    expect(unsubscribeWorkerConversation).toHaveBeenCalledWith('w1');
   });
 });

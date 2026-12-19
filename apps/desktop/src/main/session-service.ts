@@ -404,6 +404,15 @@ export class SessionService {
     typedHandle(IPC.readWorkerConversation, router, ([request]) =>
       this.requireSupervisor().engine.readWorkerConversation(request.workerId, request.offset, request.taskId),
     );
+    // Conversations as lists (issue #124): read by cursor, locate, and follow a worker's.
+    typedHandle(IPC.readList, router, ([request]) => this.requireRpc().request(METHOD.LIST_READ, { ...request }));
+    typedHandle(IPC.locateList, router, ([request]) => this.requireRpc().request(METHOD.LIST_LOCATE, { ...request }));
+    typedHandle(IPC.subscribeWorkerConversation, router, ([request]) =>
+      this.requireHost().subscribeWorkerConversation(request.workerId, request.limit),
+    );
+    typedHandle(IPC.unsubscribeWorkerConversation, router, ([workerId]) =>
+      this.requireHost().unsubscribeWorkerConversation(workerId),
+    );
     typedHandle(IPC.contextUsage, router, () => this.requireSupervisor().getContextUsage());
     typedHandle(IPC.getInitialState, router, () => this.getInitialState());
     typedHandle(IPC.newSession, router, () => this.newSession());

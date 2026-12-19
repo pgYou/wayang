@@ -130,6 +130,10 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     for (const task of running) {
       this.cancel(task.id);
     }
+    // Same side-effect hook as removeWorkerTracking: every instance is gone at once.
+    for (const workerId of this.workers.keys()) {
+      this.ctx.hooks.emit('worker:removed', { workerId });
+    }
     this.workers.clear();
     this.workerTaskMap.clear();
     // Drop all active worker entries (idle + running)

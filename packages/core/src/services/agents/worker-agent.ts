@@ -17,6 +17,7 @@ import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
 import type { StateEvent } from '../../infra/state/base-state';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 import type { ModelMessage, PrepareStepFunction, ToolSet } from 'ai';
 import { resolveMaxTurns } from './max-turns';
 import { checkControllerMessagesTool } from '../tools/check-messages';
@@ -636,8 +637,12 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {
