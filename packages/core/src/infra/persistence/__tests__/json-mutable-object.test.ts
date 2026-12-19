@@ -2,56 +2,66 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { JSONFileHelper } from '@/infra/state/persistence/json-file';
+import { JsonMutableObject } from '@/infra/persistence/json-mutable-object';
 
-describe('JSONFileHelper', () => {
+describe('JsonMutableObject', () => {
   let tempDir: string;
   let filePath: string;
-  let helper: JSONFileHelper<any>;
+  let object: JsonMutableObject<any>;
 
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'wayang-test-'));
     filePath = join(tempDir, 'data.json');
-    helper = new JSONFileHelper(filePath);
+    object = new JsonMutableObject('data', filePath);
   });
 
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  const write = (value: unknown) => helper.write({ path: 'data', op: 'set', value });
+  const write = (value: unknown) => object.write(value as any);
+
+  it('reports its name', () => {
+    expect(object.name).toBe('data');
+  });
 
   it('should return null when file does not exist', () => {
-    expect(helper.read()).toBeNull();
+    expect(object.read()).toBeNull();
+    expect(object.exists()).toBe(false);
+    expect(object.sizeBytes()).toBe(0);
   });
 
   it('should write and read back data', () => {
     const data = { name: 'test', count: 42 };
     write(data);
-    expect(helper.read()).toEqual(data);
+    expect(object.read()).toEqual(data);
+    expect(object.exists()).toBe(true);
+    expect(object.sizeBytes()).toBe(`{\n  "name": "test",\n  "count": 42\n}`.length);
   });
 
   it('should overwrite previous data', () => {
     write({ version: 1 });
     write({ version: 2 });
-    expect(helper.read()).toEqual({ version: 2 });
+    expect(object.read()).toEqual({ version: 2 });
   });
 
   it('should handle nested objects', () => {
     const data = { a: { b: { c: [1, 2, 3] } } };
     write(data);
-    expect(helper.read()).toEqual(data);
+    expect(object.read()).toEqual(data);
   });
 
   it('should create parent directories automatically', () => {
     const deepPath = join(tempDir, 'a', 'b', 'c', 'data.json');
-    const deepHelper = new JSONFileHelper(deepPath);
-    deepHelper.write({ path: 'data', op: 'set', value: { ok: true } });
-    expect(deepHelper.read()).toEqual({ ok: true });
+    const deep = new JsonMutableObject('deep', deepPath);
+    deep.write({ ok: true });
+    expect(deep.read()).toEqual({ ok: true });
   });
 
-  it('should report mode as save', () => {
-    expect(helper.mode).toBe('save');
+  it('clears to null', () => {
+    write({ name: 'test' });
+    object.write(null);
+    expect(object.read()).toBeNull();
   });
 
   // --- Atomic write ---
@@ -68,7 +78,7 @@ describe('JSONFileHelper', () => {
     cyclic.self = cyclic;
     expect(() => write(cyclic)).toThrow();
     // The old snapshot must survive a failed write.
-    expect(helper.read()).toEqual({ ok: true });
+    expect(object.read()).toEqual({ ok: true });
   });
 
   it('should leave no temp file when the write fails', () => {
@@ -82,12 +92,12 @@ describe('JSONFileHelper', () => {
 
   it('should throw on corrupt snapshot instead of returning empty state', () => {
     writeFileSync(filePath, '{ not valid json');
-    expect(() => helper.read()).toThrow(/Corrupt snapshot/);
+    expect(() => object.read()).toThrow(/Corrupt snapshot/);
   });
 
   it('should quarantine the corrupt file so it can be inspected', () => {
     writeFileSync(filePath, '{ broken');
-    expect(() => helper.read()).toThrow();
+    expect(() => object.read()).toThrow();
     const corrupt = readdirSync(tempDir).filter(f => f.includes('.corrupt.'));
     expect(corrupt).toHaveLength(1);
     expect(readFileSync(join(tempDir, corrupt[0]), 'utf-8')).toBe('{ broken');
@@ -95,17 +105,6 @@ describe('JSONFileHelper', () => {
 
   it('should treat an empty file as absent', () => {
     writeFileSync(filePath, '   ');
-    expect(helper.read()).toBeNull();
-  });
-
-  it('should not throw in raw() on corruption', () => {
-    writeFileSync(filePath, 'nope');
-    expect(helper.raw()).toBeNull();
-  });
-
-  it('should clear file to null', () => {
-    write({ name: 'test' });
-    helper.clear();
-    expect(helper.read()).toBeNull();
+    expect(object.read()).toBeNull();
   });
 });

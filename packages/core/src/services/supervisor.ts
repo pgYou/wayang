@@ -118,16 +118,21 @@ export class Supervisor {
     // pre-4.2 field kept for direct/test construction).
     const dataDir = options.storagePaths?.dataDir ?? options.dataDir;
 
-    // Create session manager
+    // Plan the session identity first — no disk access. The directory is
+    // needed for the lock and for SystemContext, and the session meta object
+    // lives on ctx.persistence, so the session state can only be built once
+    // ctx exists (see bind below).
     if (options.resume) {
-      this.sessionManager = SessionManager.resume(
+      this.sessionManager = SessionManager.plan(
         options.resume.sessionId,
         options.resume.sessionDir,
+        true,
         dataDir ?? null,
       );
     } else {
       if (!dataDir) throw new Error('dataDir is required for new sessions');
-      this.sessionManager = SessionManager.create(dataDir, workspaceDir);
+      const planned = SessionManager.planNew(dataDir);
+      this.sessionManager = SessionManager.plan(planned.sessionId, planned.sessionDir, false, dataDir);
     }
 
     // Take ownership of the session directory BEFORE anything writes into it.
@@ -157,6 +162,11 @@ export class Supervisor {
       logLevel,
       paths,
     );
+
+    // ctx.persistence exists from here on: build the session state on it. A new
+    // session's first meta write happens in bind (the directory itself was
+    // created by the lock above); a resumed session writes nothing until restore().
+    this.sessionManager.bind(this.ctx.persistence, workspaceDir);
 
     if (lockResult.staleTakeover) {
       // The previous owner died without releasing (SIGKILL, power loss). We

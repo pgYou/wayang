@@ -1,26 +1,20 @@
-import { join } from 'node:path';
 import type { TaskDetail } from '@wayang-ai/protocol';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
 import type { Logger } from '../../infra/logger';
+import type { MutableObject } from '../../infra/persistence/mutable-object';
+import type { TasksSnapshot } from '../../infra/persistence/persistence-manager';
 import { BaseWayangState } from '../../infra/state/base-state';
-import { JSONFileHelper } from '../../infra/state/persistence/json-file';
 import type { SystemContext } from '../../infra/system-context';
 
 interface TaskPoolData {
-  tasks: {
-    pending: TaskDetail[];
-    running: TaskDetail[];
-    history: TaskDetail[];
-  };
+  tasks: TasksSnapshot;
 }
 
-export class TaskPoolState extends BaseWayangState {
-  private jsonFile: JSONFileHelper;
+export class TaskPoolState extends BaseWayangState<TaskPoolData> {
   private readonly logger: Logger;
+  private readonly tasks: MutableObject<TasksSnapshot>;
 
   constructor(ctx: SystemContext) {
-    const jsonFile = new JSONFileHelper(join(ctx.sessionDir, 'tasks.json'));
-
     super(
       {
         tasks: {
@@ -29,15 +23,15 @@ export class TaskPoolState extends BaseWayangState {
           history: [],
         },
       },
-      [{ path: 'tasks', helper: jsonFile }],
+      { objects: { tasks: ctx.persistence.tasks } },
     );
 
-    this.jsonFile = jsonFile;
+    this.tasks = ctx.persistence.tasks;
     this.logger = ctx.logger;
   }
 
   async restore(): Promise<void> {
-    const data = this.jsonFile.read() as TaskPoolData['tasks'] | null;
+    const data = this.tasks.read();
     if (data) {
       this.data.tasks = data;
     }
@@ -57,7 +51,7 @@ export class TaskPoolState extends BaseWayangState {
    * unaffected.
    */
   fillWorkspaceInMemory(fallback: WorkspaceRef): void {
-    const buckets = this.data.tasks as TaskPoolData['tasks'] | undefined;
+    const buckets = this.data.tasks as TasksSnapshot | undefined;
     if (!buckets) return;
     for (const bucket of [buckets.pending, buckets.running, buckets.history]) {
       if (!Array.isArray(bucket)) continue;

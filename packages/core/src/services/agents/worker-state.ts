@@ -1,23 +1,15 @@
-import { join } from 'node:path';
 import type { ConversationEntry, ContextUsage } from '@wayang-ai/protocol';
 import { isCompactMarker } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
+import type { MutableObject } from '../../infra/persistence/mutable-object';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+import { FilePersistenceManager, workerDir } from '../../infra/persistence/file-persistence-manager';
+import type { WorkerRuntimeState } from '../../infra/persistence/persistence-manager';
 import { BaseWayangState } from '../../infra/state/base-state';
-import { JSONFileHelper } from '../../infra/state/persistence/json-file';
-import { JSONLFileHelper } from '../../infra/state/persistence/jsonl-file';
+import { applyAppendEnvelope } from '../../infra/state/conversation-envelope';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, recentTokenBudget } from './context-manager';
 import { estimateEntryTokens } from './utils/estimate-tokens';
-
-interface WorkerRuntimeState {
-  session: { id: string; startedAt: number };
-  task: { id: string; description: string };
-  /**
-   * Workspace this worker runs in. Optional: runtime-state.json files written
-   * before workspaces existed have no entry, and are read as-is.
-   */
-  workspace?: WorkspaceRef;
-}
 
 export interface InboxMessage {
   id: string;
@@ -25,14 +17,7 @@ export interface InboxMessage {
   timestamp: number;
 }
 
-/**
- * Directory holding one worker's persisted state.
- * `conversation.jsonl` / `runtime-state.json` live here; read-only consumers
- * (e.g. the controller's transcript tools) use this to avoid hardcoding the layout.
- */
-export function workerDir(sessionDir: string, workerId: string): string {
-  return join(sessionDir, 'workers', workerId);
-}
+export { workerDir };
 
 interface WorkerStateData {
   runtimeState: WorkerRuntimeState;
@@ -51,9 +36,9 @@ interface WorkerDynamicState {
   contextUsage: ContextUsage | null;
 }
 
-export class WorkerState extends BaseWayangState {
-  private jsonFile: JSONFileHelper;
-  private jsonlFile: JSONLFileHelper;
+export class WorkerState extends BaseWayangState<WorkerStateData> {
+  private readonly runtime: MutableObject<WorkerRuntimeState>;
+  private readonly conversation: AppendOnlyList<ConversationEntry>;
   /** Identity stamped on construction, re-applied if a restored file lacks it. */
   private readonly workspace: WorkspaceRef | undefined;
 
@@ -68,9 +53,7 @@ export class WorkerState extends BaseWayangState {
     private logger: Logger,
     workspace?: WorkspaceRef,
   ) {
-    const dir = workerDir(sessionDir, workerId);
-    const jsonFile = new JSONFileHelper(join(dir, 'runtime-state.json'));
-    const jsonlFile = new JSONLFileHelper(join(dir, 'conversation.jsonl'));
+    const { runtime, conversation } = new FilePersistenceManager(sessionDir).addWorker(workerId);
 
     const initialData: WorkerStateData = {
       runtimeState: {
@@ -83,13 +66,15 @@ export class WorkerState extends BaseWayangState {
       dynamicState: { contextUsage: null },
     };
 
-    super(initialData, [
-      { path: 'runtimeState', helper: jsonFile },
-      { path: 'conversation', helper: jsonlFile },
-    ]);
+    super(initialData, {
+      objects: { runtimeState: runtime },
+      lists: {
+        conversation: { list: conversation, beforeAppend: applyAppendEnvelope },
+      },
+    });
 
-    this.jsonFile = jsonFile;
-    this.jsonlFile = jsonlFile;
+    this.runtime = runtime;
+    this.conversation = conversation;
     this.workspace = workspace;
   }
 
@@ -100,7 +85,7 @@ export class WorkerState extends BaseWayangState {
    * 20k budget. Same windowing as ControllerAgentState.restore.
    */
   async restore(windowTokens?: number): Promise<void> {
-    const runtimeState = this.jsonFile.read() as WorkerRuntimeState | null;
+    const runtimeState = this.runtime.read();
     if (runtimeState) {
       // A pre-workspace runtime-state.json has no `workspace`; keep the one
       // resolved for this run instead of dropping the identity on restore.
@@ -109,7 +94,7 @@ export class WorkerState extends BaseWayangState {
           ? runtimeState
           : { ...runtimeState, workspace: this.workspace };
     }
-    const allEntries = this.jsonlFile.read() as ConversationEntry[];
+    const allEntries = this.conversation.readAll();
 
     // Same windowing as ControllerAgentState.restore: structural marker check
     // (only system entries carrying compactMeta count), then walk backwards

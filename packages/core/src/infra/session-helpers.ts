@@ -116,7 +116,7 @@ function entryTimestamp(entry: unknown): number | null {
  * session's transcript reaches tens of MB, so the whole file is never loaded.
  * The first line of a partial window is the tail of an older entry and is
  * dropped; unparsable lines (torn append, corrupt record) are skipped the same
- * way `JSONLFileHelper.read()` skips them. The maximum timestamp seen wins —
+ * way a JSONL list skips them. The maximum timestamp seen wins —
  * entries are appended in write order, so that is the session's last activity.
  */
 function readTailEntryTimestamp(filePath: string): number | null {

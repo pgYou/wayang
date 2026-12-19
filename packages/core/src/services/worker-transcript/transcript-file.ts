@@ -3,10 +3,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConversationEntry } from '@wayang-ai/protocol';
-import { JSONLFileHelper } from '../../infra/state/persistence/jsonl-file';
-import { workerDir } from '../agents/worker-state';
+import { readJsonlLines } from '../../infra/persistence/jsonl-append-only-list';
+import { workerDir } from '../../infra/persistence/file-persistence-manager';
 
-/** File name of a worker's append-only conversation log (mirrors WorkerState). */
+/** File name of a worker's append-only conversation log (mirrors the persistence layout). */
 export const WORKER_TRANSCRIPT_FILE = 'conversation.jsonl';
 
 /**
@@ -47,6 +47,6 @@ export function readWorkerTranscript(sessionDir: string, workerId: string): Conv
   if (!isValidWorkerId(workerId)) return null;
   const path = workerTranscriptPath(sessionDir, workerId);
   if (!existsSync(path)) return null;
-  // Reuse the JSONL helper: torn/corrupt lines are skipped, not fatal.
-  return new JSONLFileHelper<ConversationEntry>(path).read();
+  // Torn/corrupt lines are skipped, not fatal.
+  return readJsonlLines<ConversationEntry>(path);
 }

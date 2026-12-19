@@ -4,6 +4,8 @@ import type { Logger } from './logger';
 import { createFileLogger, type FileLogger } from './logger';
 import { LifecycleHooks } from '../services/lifecycle-hooks';
 import { resolveModelRef, type ResolvedModel } from '../services/config/model-resolution';
+import { FilePersistenceManager } from './persistence/file-persistence-manager';
+import type { PersistenceManager } from './persistence/persistence-manager';
 
 /**
  * The deployment facts SystemContext runs on (monorepo-design 4.2 改造二).
@@ -38,6 +40,11 @@ export class SystemContext {
   readonly abortController: AbortController;
   readonly config: WayangConfig;
   readonly hooks: LifecycleHooks;
+  /**
+   * 这个会话的持久化对象，一个会话一个（issue #124）。每份要落盘的数据是它上面的一个属性，
+   * 按业务含义命名；它跟会话走，和文件一样长——worker 的 agent 结束了，`workers[id]` 还在。
+   */
+  readonly persistence: PersistenceManager;
   /** The log sink this context owns; `logger` above is a child of it. */
   private readonly logSink: FileLogger;
   private closeLoggerPromise?: Promise<void>;
@@ -59,6 +66,8 @@ export class SystemContext {
     this.logLevel = logLevel ?? 'info';
     this.abortController = new AbortController();
     this.hooks = new LifecycleHooks();
+    // 建对象只是记下文件路径，不碰磁盘：文件到第一次读写才打开。
+    this.persistence = new FilePersistenceManager(sessionDir);
 
     // The sink writes <logDir>/wayang.log through pino-pretty on the main
     // thread, rotating by size (config `logging`, defaults 10MB × 3 backups —

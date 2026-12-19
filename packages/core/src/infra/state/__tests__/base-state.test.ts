@@ -3,18 +3,20 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { BaseWayangState } from '@/infra/state/base-state';
-import type { PersistMapping } from '@/infra/state/base-state';
-import { JSONFileHelper } from '@/infra/state/persistence/json-file';
-import { JSONLFileHelper } from '@/infra/state/persistence/jsonl-file';
+import type { StatePersistence } from '@/infra/state/base-state';
+import { JsonMutableObject } from '@/infra/persistence/json-mutable-object';
+import { JsonlAppendOnlyList } from '@/infra/persistence/jsonl-append-only-list';
+import { applyAppendEnvelope } from '@/infra/state/conversation-envelope';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import type { StateEvent } from '@wayang-ai/protocol';
 
 // Minimal concrete subclass for testing
 class TestState extends BaseWayangState {
   constructor(
     initialData: Record<string, any>,
-    persistMappings: PersistMapping[] = [],
+    persistence: StatePersistence = {},
   ) {
-    super(initialData, persistMappings);
+    super(initialData, persistence);
   }
 
   async restore(): Promise<void> {
@@ -112,16 +114,23 @@ describe('BaseWayangState', () => {
     });
   });
 
-  // --- append: conversation envelope auto-fill ---
+  // --- append: conversation envelope via the list declaration ---
 
   describe('append (conversation envelope)', () => {
     let convState: TestState;
 
     beforeEach(() => {
-      convState = new TestState({
-        conversation: [],
-        runtimeState: [] as Array<Record<string, unknown>>,
-      });
+      convState = new TestState(
+        {
+          conversation: [],
+          runtimeState: [] as Array<Record<string, unknown>>,
+        },
+        {
+          // v / parentId are stamped by the declaration's beforeAppend hook — the
+          // base class itself knows nothing about conversations.
+          lists: { conversation: { list: new MemoryAppendOnlyList('conversation'), beforeAppend: applyAppendEnvelope } },
+        },
+      );
     });
 
     /** Minimal conversation entry shaped like the persisted JSONL records. */
@@ -187,7 +196,7 @@ describe('BaseWayangState', () => {
       expect(after[3].parentId).toBe('u2');
     });
 
-    it('should not chain or stamp version on non-conversation paths', () => {
+    it('should not chain or stamp version on a path that declared no stamping', () => {
       convState.append('runtimeState', { note: 'a' });
       convState.append('runtimeState', { note: 'b' });
 
@@ -292,27 +301,30 @@ describe('BaseWayangState', () => {
     });
   });
 
-  // --- Auto Persistence ---
+  // --- Persistence by field name ---
 
-  describe('auto persistence', () => {
+  describe('persistence by field name', () => {
     let tempDir: string;
-    let jsonFile: JSONFileHelper;
-    let jsonlFile: JSONLFileHelper;
+    let snapshot: JsonMutableObject<any>;
+    let list: JsonlAppendOnlyList<any>;
+    let logs: JsonlAppendOnlyList<any>;
 
     beforeEach(() => {
       tempDir = mkdtempSync(join(tmpdir(), 'wayang-test-'));
-      jsonFile = new JSONFileHelper(join(tempDir, 'state.json'));
-      jsonlFile = new JSONLFileHelper(join(tempDir, 'log.jsonl'));
+      snapshot = new JsonMutableObject<any>('config', join(tempDir, 'state.json'));
+      list = new JsonlAppendOnlyList<any>('entries', join(tempDir, 'log.jsonl'));
+      logs = new JsonlAppendOnlyList<any>('logs', join(tempDir, 'events.jsonl'));
 
       state = new TestState(
         {
           config: { name: 'test' },
           entries: [],
+          nested: { logs: [] },
         },
-        [
-          { path: 'config', helper: jsonFile },
-          { path: 'entries', helper: jsonlFile },
-        ],
+        {
+          objects: { config: snapshot },
+          lists: { entries: list, nested: { list: logs } },
+        },
       );
     });
 
@@ -320,19 +332,109 @@ describe('BaseWayangState', () => {
       rmSync(tempDir, { recursive: true, force: true });
     });
 
+    // --- Snapshot fields (MutableObject) ---
+
     it('should auto-persist to JSON on set', () => {
       state.set('config', { name: 'updated' });
-      expect(jsonFile.read()).toEqual({ name: 'updated' });
+      expect(snapshot.read()).toEqual({ name: 'updated' });
     });
 
     it('should auto-persist to JSON on update', () => {
       state.update('config', { extra: true });
-      expect(jsonFile.read()).toEqual({ name: 'test', extra: true });
+      expect(snapshot.read()).toEqual({ name: 'test', extra: true });
     });
 
     it('should auto-persist to JSON on deep set', () => {
       state.set('config.name', 'new');
-      expect(jsonFile.read()).toEqual({ name: 'new' });
+      expect(snapshot.read()).toEqual({ name: 'new' });
+    });
+
+    it('persists the whole top-level value after an append under a snapshot field', () => {
+      state.append('nested.logs', { id: 1 });
+      expect(logs.readAll()).toEqual([{ id: 1 }]);
+    });
+
+    it('persists the whole top-level value after a remove under a snapshot field', () => {
+      const items = new JsonMutableObject<any>('items', join(tempDir, 'items.json'));
+      const s = new TestState({ items: { list: [1, 2, 3] } }, { objects: { items } });
+      s.remove('items.list', 0);
+      expect(items.read()).toEqual({ list: [2, 3] });
+    });
+
+    it('writes the projected shape when the declaration carries a project', () => {
+      const store = new JsonMutableObject<any>('window', join(tempDir, 'window.json'));
+      const s = new TestState(
+        { window: [1], mark: 7 },
+        {
+          objects: {
+            window: { object: store, project: (value, data) => ({ window: value, mark: data.mark }) },
+          },
+        },
+      );
+      s.set('window', [1, 2]);
+      expect(store.read()).toEqual({ window: [1, 2], mark: 7 });
+      s.set('mark', 9);
+      s.set('window', [3]);
+      expect(store.read()).toEqual({ window: [3], mark: 9 });
+    });
+
+    it('does not persist a field that declared nothing', () => {
+      state.set('nested.logs', []);
+      expect(state.get('nested.logs')).toEqual([]);
+      expect(snapshot.exists()).toBe(false);
+    });
+
+    // --- Append-only list fields ---
+
+    it('appends to the list and keeps the in-memory array in step', () => {
+      state.append('entries', { id: 1 });
+      state.append('entries', { id: 2 });
+      expect(list.readAll()).toEqual([{ id: 1 }, { id: 2 }]);
+      expect(state.get('entries')).toEqual([{ id: 1 }, { id: 2 }]);
+    });
+
+    it('stamps the entry through beforeAppend before it reaches both the memory and the list', () => {
+      const stamped = new JsonlAppendOnlyList<any>('stamped', join(tempDir, 'stamped.jsonl'));
+      const s = new TestState(
+        { stamped: [] },
+        {
+          lists: {
+            stamped: {
+              list: stamped,
+              beforeAppend: (entry: any, current: any[]) => ({ ...entry, parentId: current.at(-1)?.id ?? null }),
+            },
+          },
+        },
+      );
+      s.append('stamped', { id: 'a' });
+      s.append('stamped', { id: 'b' });
+      expect(stamped.readAll()).toEqual([
+        { id: 'a', parentId: null },
+        { id: 'b', parentId: 'a' },
+      ]);
+      expect(s.get('stamped')).toEqual(stamped.readAll());
+    });
+
+    it('never rewrites the list on set / remove — only the in-memory window changes', () => {
+      state.append('entries', { id: 1 });
+      state.append('entries', { id: 2 });
+      state.append('entries', { id: 3 });
+
+      state.set('entries', [{ id: 3 }]);
+      expect(list.readAll()).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+
+      state.remove('entries', 0);
+      expect(state.get('entries')).toEqual([]);
+      expect(list.readAll()).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+    });
+
+    it('still notifies subscribers of a list field append', () => {
+      const events: StateEvent[] = [];
+      state.on('entries', (event) => events.push(event));
+      state.append('entries', { id: 1 });
+      expect(events).toHaveLength(1);
+      expect(events[0].type).toBe('append');
+      expect(events[0].data).toEqual([{ id: 1 }]);
     });
   });
 });

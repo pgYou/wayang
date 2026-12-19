@@ -1,6 +1,6 @@
 /**
  * TaskDetail.workspace persistence — exercises the real production read/write
- * path (TaskPoolState + JSONFileHelper) instead of hand-rolled JSON round-trips.
+ * path (TaskPoolState + its persistence object) instead of hand-rolled JSON round-trips.
  * A task is written through `state.set`, then reloaded by a fresh state via
  * `restore()`, which is exactly how the engine persists and recovers tasks.
  */
@@ -75,7 +75,7 @@ describe('TaskDetail workspace persistence (TaskPoolState)', () => {
   it('reads a legacy tasks.json written before workspaces existed', async () => {
     // Seed the on-disk shape an older Wayang version produced (no workspace
     // key), then read it through the production restore path.
-    // tasks.json holds the `tasks` object itself (JSONFileHelper replaces it
+    // tasks.json holds the `tasks` object itself (the snapshot object replaces it
     // wholesale), so the legacy document is the three buckets, unwrapped.
     const legacy = {
       pending: [],

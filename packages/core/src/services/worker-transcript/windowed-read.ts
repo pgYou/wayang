@@ -42,7 +42,7 @@ export interface WorkerTranscriptWindow {
  *   first `\n` is the tail of an older entry and is dropped (never a half entry).
  * - The file's last line without a trailing `\n` that fails to parse is a
  *   concurrent append in progress: kept out of `entries`, flagged instead.
- * - Corrupt lines elsewhere are skipped, matching `JSONLFileHelper.read()`.
+ * - Corrupt lines elsewhere are skipped, matching the list implementations.
  */
 function parseWindow(text: string, startsAtFileHead: boolean): { entries: ConversationEntry[]; incompleteTail: boolean } {
   let body = text;

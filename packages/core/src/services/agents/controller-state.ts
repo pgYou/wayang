@@ -1,24 +1,17 @@
-import { join } from 'node:path';
-import type { ConversationEntry, ConversationIndex, InquireQuestion, PendingInquiry, SystemEntry, TurnView } from '@wayang-ai/protocol';
+import type { ConversationEntry, ConversationIndex, InquireQuestion, SystemEntry, TurnView } from '@wayang-ai/protocol';
 import { isCompactMarker } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
+import type { MutableObject } from '../../infra/persistence/mutable-object';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+import type { ControllerRuntimeState } from '../../infra/persistence/persistence-manager';
 import { BaseWayangState } from '../../infra/state/base-state';
-import { JSONFileHelper } from '../../infra/state/persistence/json-file';
-import { JSONLFileHelper } from '../../infra/state/persistence/jsonl-file';
+import { applyAppendEnvelope } from '../../infra/state/conversation-envelope';
 import { ConversationIndexBuilder } from '../conversation/conversation-index';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, recentTokenBudget } from './context-manager';
 import type { TurnEnvelope } from './utils/entry-envelope';
 import { estimateEntryTokens } from './utils/estimate-tokens';
 import type { SystemContext } from '../../infra/system-context';
 
-
-interface ControllerRuntimeState {
-  session: { id: string; startedAt: number };
-  /** Controller's private scratchpad — persists across context compaction. */
-  notebook: string;
-  /** Pending ask_user_question call (all its questions + the one on screen) — null when none. */
-  pendingInquiry: PendingInquiry | null;
-}
 
 interface DynamicState {
   /** Entries currently being streamed — cleared when step completes. */
@@ -48,9 +41,9 @@ interface ControllerStateData {
   dynamicState: DynamicState;
 }
 
-export class ControllerAgentState extends BaseWayangState {
-  private jsonFile: JSONFileHelper;
-  private jsonlFile: JSONLFileHelper;
+export class ControllerAgentState extends BaseWayangState<ControllerStateData> {
+  private readonly runtime: MutableObject<ControllerRuntimeState>;
+  private readonly conversation: AppendOnlyList<ConversationEntry>;
   private readonly logger: Logger;
   /** In-memory turn index — built in restore(), fed incrementally on append. */
   private convIndex: ConversationIndexBuilder | null = null;
@@ -59,8 +52,7 @@ export class ControllerAgentState extends BaseWayangState {
   private inquiryAnswers: string[] = [];
 
   constructor(ctx: SystemContext) {
-    const jsonFile = new JSONFileHelper(join(ctx.sessionDir, 'runtime-state.json'));
-    const jsonlFile = new JSONLFileHelper(join(ctx.sessionDir, 'conversation.jsonl'));
+    const { controllerRuntime: runtime, controllerConversation: conversation } = ctx.persistence;
 
     const initialData: ControllerStateData = {
       runtimeState: {
@@ -73,13 +65,17 @@ export class ControllerAgentState extends BaseWayangState {
       dynamicState: { streamingEntries: [], busy: false, currentTurn: null, compacting: false },
     };
 
-    super(initialData, [
-      { path: 'runtimeState', helper: jsonFile },
-      { path: 'conversation', helper: jsonlFile },
-    ]);
+    super(initialData, {
+      objects: { runtimeState: runtime },
+      lists: {
+        // v / parentId are stamped by the shared envelope module — the single
+        // source of truth — right before the entry reaches the list.
+        conversation: { list: conversation, beforeAppend: applyAppendEnvelope },
+      },
+    });
 
-    this.jsonFile = jsonFile;
-    this.jsonlFile = jsonlFile;
+    this.runtime = runtime;
+    this.conversation = conversation;
     this.logger = ctx.logger;
   }
 
@@ -98,7 +94,7 @@ export class ControllerAgentState extends BaseWayangState {
 
   /** Read the full persisted conversation (all JSONL lines, ignoring the in-memory window). */
   readFullConversation(): ConversationEntry[] {
-    return this.jsonlFile.read() as ConversationEntry[];
+    return this.conversation.readAll();
   }
 
   /** Read-only turn index (live view; callers must not mutate). */
@@ -120,7 +116,7 @@ export class ControllerAgentState extends BaseWayangState {
    */
   async restore(windowTokens?: number): Promise<void> {
     // Restore runtime state from JSON
-    const runtimeState = this.jsonFile.read() as ControllerRuntimeState | null;
+    const runtimeState = this.runtime.read();
     if (runtimeState) {
       this.data.runtimeState = runtimeState;
     }
@@ -131,7 +127,7 @@ export class ControllerAgentState extends BaseWayangState {
     this.data.runtimeState.pendingInquiry = null;
 
     // Restore conversation from JSONL
-    const allEntries = this.jsonlFile.read() as ConversationEntry[];
+    const allEntries = this.conversation.readAll();
 
     // Structural marker check: only system entries carrying compactMeta count.
     // Legacy subtype='compact' records without it must not trigger windowing.

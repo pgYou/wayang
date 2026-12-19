@@ -1,18 +1,14 @@
 /**
- * Snapshot persistence helper.
+ * JsonMutableObject — MutableObject 的 JSON 文件实现。
  *
- * Semantics: the file holds the field's complete current value. Every write
- * replaces it wholesale.
+ * 文件里是这个值的完整现状，每次写整体替换。
  *
- * Writes are atomic (temp file + fsync + rename) so a crash leaves either the
- * old file or the new file, never a truncated one. This matters because a
- * snapshot is the ONLY source of truth for its field — there is no log to
- * replay as a fallback.
+ * 写是原子的（临时文件 + fsync + rename）：崩溃时留下的要么是旧文件、要么是新文件，
+ * 绝不会是一个被截断的。这一点很重要——快照是它那个字段唯一的真相来源，
+ * 没有日志可以回放来兜底。
  *
- * Read failures are surfaced, not swallowed: a corrupt snapshot must not be
- * silently treated as "empty state", otherwise the caller would overwrite good
- * intent with a blank value. On corruption we move the bad file aside (so it
- * can be inspected) and throw.
+ * 读失败会抛出来，不吞掉：一份坏掉的快照不能被悄悄当成「空状态」，
+ * 否则调用方会用一个空白值把好的意图盖掉。遇到损坏时把坏文件挪到一边（留着排查），然后抛错。
  */
 
 import {
@@ -26,16 +22,18 @@ import {
   closeSync,
   unlinkSync,
   copyFileSync,
+  statSync,
 } from 'node:fs';
 import { dirname, basename, join } from 'node:path';
-import type { IPersistenceHelper, PersistContext } from './types';
+import type { MutableObject } from './mutable-object';
 
 let tempSeq = 0;
 
-export class JSONFileHelper<T = unknown> implements IPersistenceHelper<T> {
-  readonly mode = 'save' as const;
-
-  constructor(private filePath: string) {}
+export class JsonMutableObject<T = unknown> implements MutableObject<T> {
+  constructor(
+    readonly name: string,
+    private readonly filePath: string,
+  ) {}
 
   /** Absolute path of the backing file. */
   get path(): string {
@@ -47,12 +45,11 @@ export class JSONFileHelper<T = unknown> implements IPersistenceHelper<T> {
     return existsSync(this.filePath);
   }
 
-  write(change: PersistContext<T>): void {
-    this.writeValue(change.value);
+  sizeBytes(): number {
+    return this.exists() ? statSync(this.filePath).size : 0;
   }
 
-  /** Write an arbitrary value atomically. Used by migration paths. */
-  writeValue(value: unknown): void {
+  write(value: T | null): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
     const tmp = this.tempPath();
     let fd: number | null = null;
@@ -80,8 +77,9 @@ export class JSONFileHelper<T = unknown> implements IPersistenceHelper<T> {
     }
   }
 
-  readonly(): T | null {
-    if (!existsSync(this.filePath)) return null;    let raw: string;
+  read(): T | null {
+    if (!existsSync(this.filePath)) return null;
+    let raw: string;
     try {
       raw = readFileSync(this.filePath, 'utf-8');
     } catch (err) {
@@ -99,31 +97,6 @@ export class JSONFileHelper<T = unknown> implements IPersistenceHelper<T> {
         + `The damaged file was moved to "${quarantine}". Refusing to treat it as empty state.`,
       );
     }
-  }
-
-  read(): unknown {
-    return this.readonly();
-  }
-
-  /**
-   * Read without throwing on corruption — returns null instead.
-   * Only for callers that can tolerate absence (e.g. optional side files).
-   * State-critical reads must use readonly()/read().
-   */
-  raw(): T | null {
-    if (!existsSync(this.filePath)) return null;
-    const text = readFileSync(this.filePath, 'utf-8');
-    if (text.trim().length === 0) return null;
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      return null;
-    }
-  }
-
-  clear(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    this.writeValue(null);
   }
 
   private tempPath(): string {
