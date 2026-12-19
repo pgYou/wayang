@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkerConfig } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx } from '@/__tests__/helpers';
+import { createMockCtx, workerPersistence } from '@/__tests__/helpers';
 import { GenericAcpWorker } from '@/services/agents/acp/generic-acp-worker';
 import { type AcpReadyContext, type AcpWorkerEnvView } from '@/services/agents/acp/base-acp-worker';
 import type { AcpLaunchConfig } from '@/services/acp/config';
@@ -22,6 +22,17 @@ const skills = new SkillRegistry([]);
 
 /** Expose the protected hooks for direct assertion (same pattern as provider-workers.test.ts). */
 class ExposedGeneric extends GenericAcpWorker {
+  /** Tests build workers with the pre-#124 shape; the persistence group is built on the ctx, as the engine does. */
+  constructor(
+    config: import('@wayang-ai/protocol').WorkerConfig,
+    sessionDir: string,
+    workspaceDir: string,
+    ctx: import('@/infra/system-context').SystemContext,
+    skills: import('@/services/skills/registry').SkillRegistry,
+  ) {
+    super(config, sessionDir, workspaceDir, ctx, skills, workerPersistence(ctx));
+  }
+
   launch(view: AcpWorkerEnvView): AcpLaunchConfig {
     return this.buildLaunch(view);
   }

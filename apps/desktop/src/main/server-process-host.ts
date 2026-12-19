@@ -38,7 +38,15 @@ import { RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client'
 import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
 import { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import { CONFIG_OBJECT_ENV } from '../shared/config-env';
-import { STATE_SLICE_PATHS, sliceKey, type StateUpdate } from '../shared/ipc-contract';
+import {
+  STATE_SLICE_PATHS,
+  sliceKey,
+  workerConversationKey,
+  workerConversationTarget,
+  type StateUpdate,
+  type SubscribedWorkerConversation,
+} from '../shared/ipc-contract';
+import type { ListPage } from '@wayang-ai/protocol';
 import type { MainLogger } from './logger';
 import { createLineSplitter } from './log-lines';
 
@@ -171,6 +179,12 @@ export class ServerProcessHost {
   private attempts = 0;
   private readySessionId: string | undefined;
   private wiring: ServerWiring | null = null;
+  /**
+   * Live per-worker conversation subscriptions (issue #124): each is one
+   * server subscription shared by every renderer subscriber of that worker.
+   * Dropped with the wiring it belongs to.
+   */
+  private workerConversations = new Map<string, { unsubscribe: () => void; subscribers: number }>();
   private phase: HostPhase = 'starting';
 
   constructor(deps: ServerProcessHostDeps) {
@@ -275,6 +289,49 @@ export class ServerProcessHost {
       }),
     );
     return Object.fromEntries(entries);
+  }
+
+  /**
+   * Follow a worker's conversation (issue #124): one server subscription per
+   * worker, shared by every subscriber. Later changes arrive on `wayang:state`
+   * under `worker:<id>:conversation` — a delta while the worker lives, and
+   * one closing tail page when the server drops the worker.
+   *
+   * The opening page is a plain `list_read`, so it reads the same whether the
+   * worker is still live or already gone (then only the read has an answer
+   * and nothing will ever be pushed). It is taken after subscribing, so no
+   * change can slip between the two.
+   */
+  async subscribeWorkerConversation(workerId: string, limit = 200): Promise<SubscribedWorkerConversation> {
+    const wiring = this.phase === 'ready' ? this.wiring : null;
+    if (!wiring?.store) throw new Error(`no live server for a subscription (phase: ${this.phase})`);
+    const store = wiring.store;
+    let subscription = this.workerConversations.get(workerId);
+    if (subscription) {
+      subscription.subscribers += 1;
+    } else {
+      const unsubscribe = store.subscribe('worker', 'conversation', (event) => {
+        this.sendState({
+          target: workerConversationTarget(workerId),
+          path: 'conversation',
+          data: (event as { data?: unknown }).data,
+        });
+      }, { workerId, limit });
+      subscription = { unsubscribe, subscribers: 1 };
+      this.workerConversations.set(workerId, subscription);
+    }
+    const page = await wiring.rpc.request<ListPage>(METHOD.LIST_READ, { list: { worker: workerId }, limit });
+    return { key: workerConversationKey(workerId), page };
+  }
+
+  /** Stop following a worker's conversation; the last subscriber ends the server subscription. */
+  async unsubscribeWorkerConversation(workerId: string): Promise<void> {
+    const subscription = this.workerConversations.get(workerId);
+    if (!subscription) return;
+    subscription.subscribers -= 1;
+    if (subscription.subscribers > 0) return;
+    this.workerConversations.delete(workerId);
+    subscription.unsubscribe();
   }
 
   /**
@@ -387,6 +444,10 @@ export class ServerProcessHost {
       stderrTail: () => stderrTail,
     };
     this.wiring = wiring;
+    // Worker-conversation subscriptions belong to the server they were made
+    // on; a (re)boot starts from none and the renderer asks again.
+    for (const subscription of this.workerConversations.values()) subscription.unsubscribe();
+    this.workerConversations.clear();
 
     // A boot death before ready is owned by the boot promise (it rejects);
     // the exit listener only self-heals exits of servers that HAD reached

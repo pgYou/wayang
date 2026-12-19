@@ -17,127 +17,63 @@
  *                     out of the window.
  *
  * The in-memory `signals` array is a WINDOW over `signals.jsonl`, never the
- * whole history. That is why appends to the log go through the entry, and why
- * window edits never rewrite the log.
+ * whole history. That is why appends to the log go through the history list
+ * (`ctx.persistence.signalHistory`), and why window edits never rewrite the log.
+ *
+ * Both files are persistence objects owned by `ctx.persistence` (issue #124):
+ * the snapshot is a MutableObject declared on the `signals` field, the history
+ * an AppendOnlyList this state appends to.
  */
 
 import { join } from 'node:path';
 import type { ControllerSignal, SignalStatus } from '@wayang-ai/protocol';
 import type { Logger } from '../../infra/logger';
+import type { MutableObject } from '../../infra/persistence/mutable-object';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+import { readJsonlLines } from '../../infra/persistence/jsonl-append-only-list';
+import type { SignalHistoryEntry, SignalSnapshot } from '../../infra/persistence/persistence-manager';
 import { BaseWayangState } from '../../infra/state/base-state';
-import { JSONFileHelper } from '../../infra/state/persistence/json-file';
-import { JSONLFileHelper } from '../../infra/state/persistence/jsonl-file';
-import type { IPersistenceHelper, PersistContext } from '../../infra/state/persistence/types';
 import type { SystemContext } from '../../infra/system-context';
+
+export type { SignalHistoryEntry, SignalSnapshot };
 
 /** Default number of processed (read/discarded) signals kept in the hot window. */
 export const DEFAULT_SIGNAL_WINDOW_SIZE = 2_000;
-
-/** On-disk shape of the signal snapshot. */
-export interface SignalSnapshot {
-  /** Hot window: all unread signals plus the most recent processed ones. */
-  signals: ControllerSignal[];
-  /**
-   * Highest signal id ever issued, independent of window contents.
-   * Guarantees ids are never reused after trimming.
-   */
-  idHighWaterMark: number;
-}
-
-/** One line in the append-only signal history. */
-export interface SignalHistoryEntry {
-  /** Monotonic entry id, for ordering. */
-  seq: number;
-  signalId: string;
-  /** 'enqueued' when the signal first appears, else the transition target. */
-  status: SignalStatus | 'enqueued';
-  /** Previous status, when this entry records a transition. */
-  from?: SignalStatus;
-  timestamp: number;
-  /** Full signal body, present only on the 'enqueued' entry. */
-  signal?: ControllerSignal;
-}
 
 interface SignalStateData {
   signals: ControllerSignal[];
   idHighWaterMark: number;
 }
 
-/**
- * Persistence adapter for the signals field.
- *
- * The field's on-disk representation is the whole snapshot object, but the
- * state tree exposes only `signals`. This adapter bridges the two: the base
- * class hands it the field value, and it composes the snapshot with the
- * high-water mark that lives alongside it.
- */
-class SignalSnapshotHelper implements IPersistenceHelper {
-  readonly mode = 'save' as const;
-
-  /** Supplies the current high-water mark from live state (not from disk). */
-  private markProvider: () => number = () => 0;
-
-  constructor(private readonly file: JSONFileHelper<SignalSnapshot>) {}
-
-  /** Bind the adapter to the state's live high-water mark. */
-  bindMark(provider: () => number): void {
-    this.markProvider = provider;
-  }
-
-  write(change: PersistContext): void {
-    const snapshot: SignalSnapshot = {
-      signals: (change.value as ControllerSignal[]) ?? [],
-      idHighWaterMark: this.markProvider(),
-    };
-    this.file.writeValue(snapshot);
-  }
-
-  /** Persist an explicit snapshot (window + mark) in one atomic write. */
-  writeSnapshot(snapshot: SignalSnapshot): void {
-    this.file.writeValue(snapshot);
-  }
-
-  read(): unknown {
-    const snapshot = this.file.readonly();
-    return snapshot?.signals ?? null;
-  }
-
-  clear(): void {
-    this.file.clear();
-  }
-}
-
-export class SignalState extends BaseWayangState {
-  private readonly snapshotFile: JSONFileHelper<SignalSnapshot>;
-  private readonly snapshotHelper: SignalSnapshotHelper;
-  private readonly historyFile: JSONLFileHelper<SignalHistoryEntry>;
+export class SignalState extends BaseWayangState<SignalStateData> {
+  /** signals.json：盘上写的是 { signals, idHighWaterMark } 整个快照。 */
+  private readonly snapshot: MutableObject<SignalSnapshot>;
+  /** signals.jsonl：只追加的历史。 */
+  private readonly history: AppendOnlyList<SignalHistoryEntry>;
   private readonly logger: Logger;
-  private readonly snapshotPath: string;
-  private readonly historyPath: string;
+  private readonly sessionDir: string;
   private historySeq = 0;
 
   constructor(ctx: SystemContext) {
-    const snapshotPath = join(ctx.sessionDir, 'signals.json');
-    const historyPath = join(ctx.sessionDir, 'signals.jsonl');
+    const { signals: snapshot, signalHistory: history } = ctx.persistence;
 
-    const snapshotFile = new JSONFileHelper<SignalSnapshot>(snapshotPath);
-    const snapshotHelper = new SignalSnapshotHelper(snapshotFile);
-    const historyFile = new JSONLFileHelper<SignalHistoryEntry>(historyPath);
+    super(
+      { signals: [], idHighWaterMark: 0 },
+      {
+        // state 里只有 `signals`；落盘时带上不在 state 树上的 high-water mark。
+        objects: {
+          signals: {
+            object: snapshot,
+            project: (value, data) => ({ signals: value ?? [], idHighWaterMark: data.idHighWaterMark }),
+          },
+        },
+      },
+    );
 
-    const initialData: SignalStateData = { signals: [], idHighWaterMark: 0 };
-
-    super(initialData, [{ path: 'signals', helper: snapshotHelper }]);
-
-    this.snapshotFile = snapshotFile;
-    this.snapshotHelper = snapshotHelper;
-    this.historyFile = historyFile;
-    this.snapshotPath = snapshotPath;
-    this.historyPath = historyPath;
+    this.snapshot = snapshot;
+    this.history = history;
     this.logger = ctx.logger;
-
-    // The snapshot must always carry the live mark, even when the write is
-    // triggered by the base class (e.g. set('signals', ...)).
-    snapshotHelper.bindMark(() => this.data.idHighWaterMark);
+    this.sessionDir = ctx.sessionDir;
   }
 
   // --- Snapshot access ---
@@ -157,7 +93,7 @@ export class SignalState extends BaseWayangState {
    * status updates land together.
    */
   commit(): void {
-    this.snapshotHelper.writeSnapshot({
+    this.snapshot.write({
       signals: this.data.signals,
       idHighWaterMark: this.data.idHighWaterMark,
     });
@@ -167,7 +103,7 @@ export class SignalState extends BaseWayangState {
 
   /** Record that a signal was created, including its full body. */
   recordEnqueued(signal: ControllerSignal): void {
-    this.historyFile.append({
+    this.history.append({
       seq: ++this.historySeq,
       signalId: signal.id,
       status: 'enqueued',
@@ -178,7 +114,7 @@ export class SignalState extends BaseWayangState {
 
   /** Record a status transition (read / discarded). */
   recordTransition(signalId: string, from: SignalStatus, to: SignalStatus): void {
-    this.historyFile.append({
+    this.history.append({
       seq: ++this.historySeq,
       signalId,
       status: to,
@@ -189,7 +125,7 @@ export class SignalState extends BaseWayangState {
 
   /** Full history, for history queries. Never used to rebuild live state. */
   readHistory(): SignalHistoryEntry[] {
-    return this.historyFile.read();
+    return this.history.readAll();
   }
 
   /** History entries for one signal, oldest first. */
@@ -216,7 +152,7 @@ export class SignalState extends BaseWayangState {
     // Presence must be judged by the FILE, not by a successful parse: a corrupt
     // snapshot still means "this session already has a snapshot", so it must go
     // to the error path rather than the migration path.
-    const hasSnapshot = this.snapshotFile.exists();
+    const hasSnapshot = this.snapshot.exists();
 
     if (!hasSnapshot && this.hasLegacyLog()) {
       this.migrateLegacy();
@@ -233,12 +169,12 @@ export class SignalState extends BaseWayangState {
 
     let snapshot: SignalSnapshot | null;
     try {
-      snapshot = this.snapshotFile.readonly();
+      snapshot = this.snapshot.read();
     } catch (err) {
       // A corrupt snapshot must never be read as empty state: doing so would
       // let the next write discard every pending signal.
       throw new Error(
-        `SignalState: cannot restore from corrupt snapshot "${this.snapshotPath}". `
+        `SignalState: cannot restore from corrupt snapshot "${this.snapshot.name}". `
         + `Inspect the quarantined copy, or delete the file to start from an empty window. `
         + `Cause: ${(err as Error).message}`,
       );
@@ -257,13 +193,13 @@ export class SignalState extends BaseWayangState {
   }
 
   private hasLegacyLog(): boolean {
-    return this.historyFile.read().length > 0;
+    return this.history.readAll().length > 0;
   }
 
   /** Derive the next history seq from existing history. */
   private inferHistorySeq(): number {
     let max = 0;
-    for (const entry of this.historyFile.read()) {
+    for (const entry of this.history.readAll()) {
       if (typeof entry?.seq === 'number' && entry.seq > max) max = entry.seq;
     }
     return max;
@@ -287,7 +223,7 @@ export class SignalState extends BaseWayangState {
    * After the snapshot is written, this path is never taken for this session.
    */
   private migrateLegacy(): void {
-    const legacySignals = this.historyFile.read() as unknown as ControllerSignal[];
+    const legacySignals = this.history.readAll() as unknown as ControllerSignal[];
 
     const byId = new Map<string, ControllerSignal>();
     for (const sig of legacySignals) {
@@ -306,7 +242,7 @@ export class SignalState extends BaseWayangState {
     this.logger.info({
       signalCount: this.data.signals.length,
       idHighWaterMark: this.data.idHighWaterMark,
-      historyPath: this.historyPath,
+      history: this.history.name,
     }, 'SignalState migrated from legacy logs');
   }
 
@@ -316,9 +252,9 @@ export class SignalState extends BaseWayangState {
    * whole signals array after a `set`.
    */
   private replayLegacyStateEvents(byId: Map<string, ControllerSignal>): void {
-    const eventsPath = join(this.snapshotPath, '..', 'state-events.jsonl');
-    const eventsFile = new JSONLFileHelper<{ type?: string; path?: string; data?: unknown }>(eventsPath);
-    const events = eventsFile.read();
+    const eventsPath = join(this.sessionDir, 'state-events.jsonl');
+    // A one-time read of a file nothing writes any more — no list is created for it.
+    const events = readJsonlLines<{ type?: string; path?: string; data?: unknown }>(eventsPath);
     if (events.length === 0) return;
 
     for (const event of events) {

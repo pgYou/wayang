@@ -22,6 +22,13 @@ export interface HookMap {
   // --- Worker lifecycle ---
   /** Emitted when a multi-stage worker parks in idle (not disposed). */
   'worker:idle': { workerId: string; taskId: string };
+  /**
+   * Emitted when the engine drops a worker instance (finished, failed,
+   * cancelled, disposed, or abortAll). Its conversation is final from here on
+   * and stays readable through ctx.persistence — hosts close what they hung
+   * on the live instance (issue #124: a worker page's subscription).
+   */
+  'worker:removed': { workerId: string };
 
   // --- Controller loop lifecycle ---
   'controller:loop-start': { signals: ControllerSignal[] };

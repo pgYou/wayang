@@ -11,9 +11,19 @@ import { getSession } from '../infra/session-helpers';
 import { RpcServer } from '@wayang-ai/protocol/rpc/rpc-server';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget } from '@wayang-ai/protocol/rpc/protocol';
+import type { ConversationEntry, ListPage } from '@wayang-ai/protocol';
+import {
+  DEFAULT_PAGE_LIMIT,
+  ListCursorError,
+  MAX_PAGE_LIMIT,
+  type AppendOnlyList,
+  type ListPageOptions,
+} from '../infra/persistence/append-only-list';
+import { CONVERSATION_PATH } from '../services/agents/agent-state';
+import { entryMatchesType } from '../services/conversation/list-read';
+import { locateTurn } from '../services/conversation/turn-index';
 import { parseConfigUpdateRequest } from '@wayang-ai/protocol';
 import { serializeTurnView, summarizeTurn, DEFAULT_TURN_TEXT_LIMIT } from '../services/conversation/turn-serialize';
-import { readWorkerTranscript } from '../services/worker-transcript';
 import { ConfigUpdateService, applyConfigUpdate } from '../services/config/config-update';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
 import type { StoragePaths, TaskDetail, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
@@ -84,40 +94,150 @@ export async function runWayangServer(
   const transport = createStreamTransport(io.stdin, io.stdout);
   const rpc = new RpcServer(transport);
 
-  const targets: Record<RpcTarget, Subscribable> = {
+  type FixedTarget = Exclude<RpcTarget, 'worker'>;
+  const fixedTargets: Record<FixedTarget, Subscribable> = {
     controllerAgent: supervisor.controllerAgent,
     signalQueue: supervisor.signalQueue,
     engine: supervisor.engine,
   };
-  const resolveTarget = (name: unknown): Subscribable => {
-    const target = targets[name as RpcTarget];
-    if (!target) throw new RpcError(RPC_ERROR.INVALID_PARAMS, `Unknown target: ${String(name)}`);
+  /** `worker` addresses one live worker instance, named by `workerId` in the request. */
+  const workerIdOf = (params: Record<string, unknown>): string => requiredString(params, 'workerId');
+  const resolveTarget = (params: Record<string, unknown>): Subscribable => {
+    if (params.target === 'worker') {
+      const workerId = workerIdOf(params);
+      const worker = supervisor.engine.getWorkerState(workerId);
+      if (!worker) throw new RpcError(RPC_ERROR.INVALID_PARAMS, `Unknown worker: ${workerId}`);
+      return worker;
+    }
+    const target = params.target === undefined ? undefined : fixedTargets[params.target as FixedTarget];
+    if (!target) throw new RpcError(RPC_ERROR.INVALID_PARAMS, `Unknown target: ${String(params.target)}`);
     return target;
   };
 
+  // --- Conversations as lists (issue #124) ---
+  // One conversation is one AppendOnlyList that lives as long as the session.
+  // Reading it needs no agent: a worker's conversation stays readable after
+  // the worker is gone.
+
+  type ListRef = { kind: 'controller' } | { kind: 'worker'; workerId: string; taskId?: string };
+
+  function parseListRef(value: unknown): ListRef {
+    if (value === 'controller') return { kind: 'controller' };
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const ref = value as { worker?: unknown; taskId?: unknown };
+      if (typeof ref.worker === 'string' && ref.worker.length > 0) {
+        return { kind: 'worker', workerId: ref.worker, ...(typeof ref.taskId === 'string' && { taskId: ref.taskId }) };
+      }
+    }
+    throw new RpcError(RPC_ERROR.INVALID_PARAMS, 'Param list must be "controller" or { worker: workerId, taskId? }');
+  }
+
+  /** The list a request names; undefined when nothing proves the conversation exists. */
+  function resolveList(ref: ListRef): AppendOnlyList<ConversationEntry> | undefined {
+    if (ref.kind === 'controller') return supervisor.controllerAgent.conversationList;
+    return supervisor.engine.resolveWorkerConversation(ref.workerId, ref.taskId);
+  }
+
+  /** The entry being generated, when the conversation's agent is live and showing one. */
+  function resolvePending(ref: ListRef): ConversationEntry | null {
+    if (ref.kind === 'controller') return supervisor.controllerAgent.pendingEntry();
+    return supervisor.engine.getWorkerAgentState(ref.workerId)?.pendingEntry() ?? null;
+  }
+
+  /** A page the way clients receive it: the list's page plus the entry being generated. */
+  function readPage(ref: ListRef, options: ListPageOptions = {}): ListPage {
+    const list = resolveList(ref);
+    if (list === undefined) return { entries: [], pending: null, before: null, after: null, found: false };
+    let page;
+    try {
+      page = list.readPage(options);
+    } catch (err) {
+      if (err instanceof ListCursorError) throw new RpcError(RPC_ERROR.INVALID_PARAMS, err.message);
+      throw err;
+    }
+    return {
+      entries: page.entries,
+      pending: resolvePending(ref),
+      before: page.before,
+      after: page.after,
+      found: true,
+    };
+  }
+
   // --- Subscriptions ---
 
-  const subscriptions = new Map<string, () => void>();
+  interface Subscription {
+    unsubscribe: () => void;
+    target: string;
+    path: string;
+    /** The request's workerId, for a `worker` target. */
+    workerId?: string;
+    /** A list field: events carry deltas, the opening snapshot is a tail page. */
+    list: boolean;
+    limit: number;
+  }
+  const subscriptions = new Map<string, Subscription>();
   let nextSubscriptionId = 1;
 
   rpc.register(METHOD.SUBSCRIBE, (params) => {
-    const target = resolveTarget(params.target);
     const path = requiredString(params, 'path');
-    // Snapshot-then-subscribe, both synchronous — no event can slip between
-    // (JS single thread), so clients always see a monotonic value stream.
-    const data = target.getSnapshot(path);
+    const list = path === CONVERSATION_PATH;
+    const limit = list ? optionalInt(params, 'limit', DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT) : 0;
+    const target = resolveTarget(params);
+    const targetName = String(params.target);
+    const workerId = targetName === 'worker' ? workerIdOf(params) : undefined;
     const subscriptionId = `sub-${nextSubscriptionId++}`;
-    subscriptions.set(subscriptionId, target.subscribe(path, (event) => {
+
+    if (list) {
+      // Snapshot-then-subscribe, both synchronous — no event can slip between:
+      // the opening tail page is delivered inside subscribe() and goes back
+      // as this request's response; only later deltas become events.
+      let opening: unknown;
+      const unsubscribe = target.subscribe(path, (event) => {
+        if (opening === undefined) {
+          opening = event.data;
+          return;
+        }
+        rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target: params.target, ...(workerId !== undefined && { workerId }), path, data: event.data });
+      }, { limit });
+      subscriptions.set(subscriptionId, { unsubscribe, target: targetName, path, workerId, list, limit });
+      return { subscriptionId, data: opening ?? null };
+    }
+
+    // Snapshot field: the value at the path, then every change of it.
+    const data = target.getSnapshot(path);
+    const unsubscribe = target.subscribe(path, (event) => {
       rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target: params.target, path, data: event.data });
-    }));
+    });
+    subscriptions.set(subscriptionId, { unsubscribe, target: targetName, path, list: false, limit: 0 });
     return { subscriptionId, data: data === undefined ? null : data };
   });
 
   rpc.register(METHOD.UNSUBSCRIBE, (params) => {
     const id = requiredString(params, 'subscriptionId');
-    subscriptions.get(id)?.();
+    subscriptions.get(id)?.unsubscribe();
     subscriptions.delete(id);
     return {};
+  });
+
+  // A worker instance is gone: its conversation is final. Everyone watching it
+  // gets one closing tail page, then the subscription ends — a client only ever
+  // receives a tail snapshot (at the start and at the close) or a delta.
+  supervisor.ctx.hooks.on('worker:removed', ({ workerId }) => {
+    for (const [id, subscription] of subscriptions) {
+      if (subscription.workerId !== workerId) continue;
+      subscriptions.delete(id);
+      subscription.unsubscribe();
+      rpc.notify(NOTIFY.STATE_EVENT, {
+        subscriptionId: id,
+        target: 'worker',
+        workerId,
+        path: subscription.path,
+        data: subscription.list
+          ? { ...readPage({ kind: 'worker', workerId }, { limit: subscription.limit }), pending: null, closed: true }
+          : null,
+      });
+    }
   });
 
   // --- Commands ---
@@ -205,8 +325,11 @@ export async function runWayangServer(
   }));
 
   rpc.register(METHOD.GET_SNAPSHOT, (params) => {
-    const target = resolveTarget(params.target);
-    const data = target.getSnapshot(requiredString(params, 'path'));
+    const path = requiredString(params, 'path');
+    // A list field has no single value: its snapshot is the tail page.
+    if (path === CONVERSATION_PATH) return { data: readPage({ kind: 'controller' }) };
+    const target = resolveTarget(params);
+    const data = target.getSnapshot(path);
     return { data: data === undefined ? null : data };
   });
 
@@ -234,27 +357,38 @@ export async function runWayangServer(
     });
   });
 
-  // --- Worker conversation (the desktop worker view): live while the engine tracks
-  // the worker, its on-disk transcript afterwards. Polled with an entry offset. ---
+  // --- Conversations as lists: read a page, locate an entry or a turn ---
 
-  rpc.register(METHOD.WORKER_CONVERSATION, params => {
-    const workerId = requiredString(params, 'workerId');
-    const offset = optionalInt(params, 'offset', 0, 0, Number.MAX_SAFE_INTEGER);
-    const live = supervisor.engine.getWorkerConversationByWorkerId(workerId);
-    if (live !== undefined) {
-      return { entries: live.slice(offset), total: live.length, head: live[0]?.uuid ?? null, found: true };
+  rpc.register(METHOD.LIST_READ, (params) => {
+    const ref = parseListRef(params.list);
+    const page = readPage(ref, {
+      ...(params.before != null && { before: optionalCursor(params, 'before') }),
+      ...(params.from != null && { from: optionalCursor(params, 'from') }),
+      limit: optionalInt(params, 'limit', DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT),
+    });
+    // The page window is decided first; the type filter only narrows what is
+    // returned, so the cursors still describe where to continue.
+    const type = params.type;
+    if (typeof type === 'string') {
+      page.entries = page.entries.filter((entry) => entryMatchesType(entry, type));
     }
-    // No longer tracked. The transcript lives under the worker instance's OWN id,
-    // which the task remembers (workerTranscriptId); the given id is the fallback.
-    const taskId = params.taskId;
-    const task = typeof taskId === 'string' ? supervisor.engine.list().find(t => t.id === taskId) : undefined;
-    const entries = readWorkerTranscript(supervisor.ctx.sessionDir, task?.workerTranscriptId ?? workerId);
-    return {
-      entries: entries?.slice(offset) ?? [],
-      total: entries?.length ?? 0,
-      head: entries?.[0]?.uuid ?? null,
-      found: entries !== null,
-    };
+    return page;
+  });
+
+  rpc.register(METHOD.LIST_LOCATE, (params) => {
+    const ref = parseListRef(params.list);
+    const list = resolveList(ref);
+    if (list === undefined) return { cursor: null, found: false };
+    const id = params.id;
+    const turnId = params.turnId;
+    if (typeof id === 'string' && id.length > 0) {
+      return { cursor: list.locate(id), found: true };
+    }
+    if (typeof turnId === 'string' && turnId.length > 0) {
+      const span = locateTurn(list, turnId);
+      return { cursor: span === undefined ? null : list.cursorAt(span.start), found: true };
+    }
+    throw new RpcError(RPC_ERROR.INVALID_PARAMS, 'Pass either "id" or "turnId"');
   });
 
   rpc.register(METHOD.SHUTDOWN, () => {
@@ -316,6 +450,15 @@ function requiredString(params: Record<string, unknown>, key: string): string {
   const value = params[key];
   if (typeof value !== 'string' || value.length === 0) {
     throw new RpcError(RPC_ERROR.INVALID_PARAMS, `Missing required string param: ${key}`);
+  }
+  return value;
+}
+
+/** Optional opaque cursor param: absent, null or a non-empty string. */
+function optionalCursor(params: Record<string, unknown>, key: string): string {
+  const value = params[key];
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new RpcError(RPC_ERROR.INVALID_PARAMS, `Param ${key} must be a non-empty cursor string`);
   }
   return value;
 }

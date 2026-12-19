@@ -181,7 +181,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     // The typed surface: every contract invoke channel is registered.
     expect(new Set(electronState.handlers.keys())).toEqual(new Set(IPC_INVOKE_CHANNELS));
     // State events reach the renderer on the contract's state channel.
-    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(10));
+    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     expect(stateEvents()[0]).toMatchObject({ target: 'controllerAgent', path: 'conversation' });
     await service.stop();
     // The IPC surface is dropped on stop (late invokes fail fast).
@@ -296,16 +296,20 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     expect(stopped).toMatchObject({ ok: false, error: expect.stringContaining('server not ready') });
   });
 
-  it('readWorkerConversation forwards worker id, offset and task id to the server and returns the page', async () => {
+  it('readList / locateList forward the request to the server and return the page / cursor', async () => {
     const service = makeService();
     await service.start(validConfig);
-    const result = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
-    expect(result).toMatchObject({ ok: true, data: { entries: [], total: 3, head: null, found: true } });
-    expect(servers[0].workerConversationRequests).toEqual([{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
+    const request = { list: { worker: 'w-1', taskId: 'task-1' }, before: 'cursor-9', limit: 50 };
+    const result = await invoke(IPC.readList, [request]);
+    expect(result).toMatchObject({ ok: true, data: { entries: [], found: true } });
+    expect(servers[0].listReads).toEqual([{ list: { worker: 'w-1', taskId: 'task-1' }, before: 'cursor-9', limit: 50 }]);
+    const located = await invoke(IPC.locateList, [{ list: 'controller', turnId: 'turn-1' }]);
+    expect(located).toMatchObject({ ok: true, data: { cursor: null, found: true } });
+    expect(servers[0].listLocates).toEqual([{ list: 'controller', turnId: 'turn-1' }]);
     // Invalid arguments never reach the server.
-    const invalid = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: -1 }]);
+    const invalid = await invoke(IPC.readList, [{ offset: 0 }]);
     expect(invalid).toMatchObject({ ok: false });
-    expect(servers[0].workerConversationRequests).toHaveLength(1);
+    expect(servers[0].listReads).toHaveLength(1);
     await service.stop();
   });
 

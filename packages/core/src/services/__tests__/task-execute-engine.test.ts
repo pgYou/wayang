@@ -14,13 +14,17 @@ const constructedWorkers: any[] = [];
 vi.mock('@/services/agents/worker-agent', () => ({
   WorkerAgent: class FakeWorker {
     readonly id = `fake-${constructedWorkers.length}`;
-    /** Mirror the real ctor: (provider, ctx, skills, toolChoice, workspaceDir). */
+    /** Mirror the real ctor: (model, ctx, skills, own, toolChoice, workspaceDir). */
     readonly workspaceDir: string;
     conversation: any[] = [];
     private deferred: { resolve: (r: any) => void } | null = null;
     run = vi.fn(() => new Promise<any>((resolve) => { this.deferred = { resolve }; }));
     abort = vi.fn();
-    getConversation = () => this.conversation;
+    getConversationList = () => {
+      const list = new MemoryAppendOnlyList<any>('conversation', (e: any) => e.uuid);
+      list.appendAll(this.conversation);
+      return list;
+    };
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -32,7 +36,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
       this.deferred = null;
     };
     constructor(...args: any[]) {
-      this.workspaceDir = args[4];
+      this.workspaceDir = args[5];
       constructedWorkers.push(this);
     }
   },
@@ -44,6 +48,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 
@@ -452,23 +457,22 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     const engineId = engine.getActiveWorkers()[0].workerId;
     expect(engineId).toMatch(/^w-/);
 
-    // The engine worker id and the worker instance's own id are different
-    // namespaces — the engine exposes the mapping while it tracks the worker.
+    // The task remembers both ids: the engine worker id and the instance's own
+    // id (the persistence group's name). The engine exposes the mapping while
+    // it tracks the worker.
     expect(worker.id).toMatch(/^fake-/);
-    expect(worker.id).not.toBe(engineId);
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
     expect(engine.get('t1')?.workerSessionId).toBe(engineId);
     expect(engine.get('t1')?.workerTranscriptId).toBe(worker.id);
 
-    // The in-memory conversation is reachable by worker id too.
-    worker.conversation = [{ type: 'user' } as any];
-    expect(engine.getWorkerConversationByWorkerId(engineId)).toEqual([{ type: 'user' }]);
+    // The conversation is reachable by engine worker id, live or not.
+    worker.conversation = [{ type: 'user', uuid: 'u-1' } as any];
+    expect(engine.resolveWorkerConversation(engineId)?.readAll()).toEqual([{ type: 'user', uuid: 'u-1' }]);
 
     await resolveAndSettle(worker, { status: 'completed', summary: 'done' });
 
-    // After disposal the live lookup is gone, but the persisted task field
-    // still locates the on-disk transcript directory.
-    expect(engine.getWorkerTranscriptId(engineId)).toBeUndefined();
+    // After disposal the live instance is gone, but the persisted task field
+    // still locates the conversation.
+    expect(engine.getWorkerAgentState(engineId)).toBeNull();
     const done = engine.list('completed').find(t => t.id === 't1');
     expect(done?.workerSessionId).toBe(engineId);
     expect(done?.workerTranscriptId).toBe(worker.id);
@@ -489,8 +493,8 @@ describe('TaskExecuteEngine — worker transcript id', () => {
     expect(t2?.status).toBe('running');
     expect(t2?.workerSessionId).toBe(engineId);
     expect(t2?.workerTranscriptId).toBe(worker.id);
-    // Same instance keeps the same transcript directory across stages.
-    expect(engine.getWorkerTranscriptId(engineId)).toBe(worker.id);
+    // Same instance keeps the same conversation across stages.
+    expect(engine.resolveWorkerConversation(engineId)).toBeDefined();
   });
 });
 

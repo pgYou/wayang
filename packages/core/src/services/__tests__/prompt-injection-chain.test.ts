@@ -44,11 +44,19 @@ const hostLines: HostPromptText = { controller: 'HOST-C', puppet: 'HOST-P', thir
 
 type WithSystemPrompt = { contextManager: { getSystemPrompt(): string } };
 type ThirdPartyWorker = { config: WorkerConfig; skills: SkillRegistry; logger: Logger };
-type EngineInternals = { createWorker(type: string, task: ReturnType<typeof makeTask>): unknown };
+type EngineInternals = {
+  ctx: { persistence: { addWorker(id: string): unknown } };
+  createWorker(type: string, task: ReturnType<typeof makeTask>, own: unknown): unknown;
+};
 
 const systemPromptOf = (agent: unknown): string => (agent as WithSystemPrompt).contextManager.getSystemPrompt();
 const createWorker = (sup: Supervisor, type: string, id: string): unknown =>
-  (sup.engine as unknown as EngineInternals).createWorker(type, makeTask(id));
+  (sup.engine as unknown as EngineInternals).createWorker(
+    type,
+    makeTask(id),
+    // The engine builds the worker's persistence group before the worker itself.
+    (sup.engine as unknown as EngineInternals).ctx.persistence.addWorker(`w-${type}-${id}`),
+  );
 const prefixOf = (sup: Supervisor, type: string): string => {
   const worker = createWorker(sup, type, `t-${type}`) as ThirdPartyWorker;
   return buildThirdPartyRowPrefix(worker.config, worker.skills, worker.logger);

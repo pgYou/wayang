@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { applyTurnEnvelope, syncStepTimestamps } from '@/services/agents/utils/entry-envelope';
-import type { AssistantEntry, UserEntry } from '@wayang-ai/protocol';
+import { syncStepTimestamps, type TurnEnvelope } from '@/services/agents/utils/entry-envelope';
+import type { AssistantEntry, ConversationEntry, UserEntry } from '@wayang-ai/protocol';
 import { EEntryType } from '@wayang-ai/protocol';
+import { ControllerAgentState } from '@/services/agents/controller-state';
+import { createMockCtx } from '@/__tests__/helpers';
+import { MemoryPersistenceManager } from '@/__tests__/helpers/memory-persistence';
 
 const makeUser = (uuid: string): UserEntry => ({
   type: EEntryType.User,
@@ -12,7 +15,18 @@ const makeUser = (uuid: string): UserEntry => ({
   message: { role: 'user', content: 'hi' },
 });
 
-describe('applyTurnEnvelope', () => {
+/**
+ * Turn lineage is stamped by the agent state's append methods (issue #124):
+ * begin a turn, append, read back what the list stored.
+ */
+function stamped<T extends ConversationEntry>(entry: T, env: TurnEnvelope | undefined): T {
+  const state = new ControllerAgentState(createMockCtx({ persistence: new MemoryPersistenceManager() } as any));
+  if (env) state.beginTurn(env);
+  state.appendEntry(entry);
+  return state.readConversation()[0] as T;
+}
+
+describe('turn envelope (stamped by the agent state)', () => {
   const env = {
     turnId: 'T1',
     rootTurnId: 'R1',
@@ -21,7 +35,7 @@ describe('applyTurnEnvelope', () => {
   };
 
   it('fills turn lineage on a bare entry', () => {
-    const entry = applyTurnEnvelope(makeUser('u1'), env);
+    const entry = stamped(makeUser('u1'), env);
     expect(entry.turnId).toBe('T1');
     expect(entry.rootTurnId).toBe('R1');
     expect(entry.causationId).toBe('sig-1');
@@ -34,7 +48,7 @@ describe('applyTurnEnvelope', () => {
     base.rootTurnId = 'OWN-ROOT';
     base.causationId = 'OWN-CAUSE';
     base.actor = { kind: 'worker', id: 'w1', taskId: 't1' };
-    const entry = applyTurnEnvelope(base, env);
+    const entry = stamped(base, env);
     expect(entry.turnId).toBe('OWN');
     expect(entry.rootTurnId).toBe('OWN-ROOT');
     expect(entry.causationId).toBe('OWN-CAUSE');
@@ -42,30 +56,30 @@ describe('applyTurnEnvelope', () => {
   });
 
   it('is a no-op without an envelope', () => {
-    const entry = applyTurnEnvelope(makeUser('u1'), undefined);
+    const entry = stamped(makeUser('u1'), undefined);
     expect(entry.turnId).toBeUndefined();
   });
 
   it('stamps workspaceSlug from the envelope', () => {
-    const entry = applyTurnEnvelope(makeUser('u1'), { turnId: 'T1', workspaceSlug: 'my-repo' });
+    const entry = stamped(makeUser('u1'), { turnId: 'T1', workspaceSlug: 'my-repo' });
     expect(entry.workspaceSlug).toBe('my-repo');
   });
 
   it('never overwrites a workspaceSlug the producer already set', () => {
     const base = makeUser('u1');
     base.workspaceSlug = 'own-repo';
-    const entry = applyTurnEnvelope(base, { turnId: 'T1', workspaceSlug: 'other-repo' });
+    const entry = stamped(base, { turnId: 'T1', workspaceSlug: 'other-repo' });
     expect(entry.workspaceSlug).toBe('own-repo');
   });
 
   it('leaves workspaceSlug absent when the envelope carries none', () => {
-    const entry = applyTurnEnvelope(makeUser('u1'), { turnId: 'T1' });
+    const entry = stamped(makeUser('u1'), { turnId: 'T1' });
     expect(entry.workspaceSlug).toBeUndefined();
     expect('workspaceSlug' in entry).toBe(false);
   });
 
   it('round-trips workspaceSlug through JSON', () => {
-    const entry = applyTurnEnvelope(makeUser('u1'), { turnId: 'T1', workspaceSlug: 'my-repo' });
+    const entry = stamped(makeUser('u1'), { turnId: 'T1', workspaceSlug: 'my-repo' });
     const parsed = JSON.parse(JSON.stringify(entry)) as UserEntry;
     expect(parsed.workspaceSlug).toBe('my-repo');
     expect(parsed.turnId).toBe('T1');

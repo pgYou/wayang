@@ -46,6 +46,13 @@ export type {
   TurnToolCallView,
   TurnUsage,
   ConversationIndex,
+  ConversationListRef,
+  ConversationEntryType,
+  ListReadRequest,
+  ListLocateRequest,
+  ListLocation,
+  ListPage,
+  ListChange,
   PermissionRequestMeta,
   WorkerInquiryMeta,
   /** @deprecated Alias of TurnToolCallView. */
@@ -53,7 +60,7 @@ export type {
   /** @deprecated Alias of TurnUsage. */
   TurnViewUsage,
 } from './conversation';
-export { EEntryType, ESystemSubtype, ESignalSubtype, isSystemEntry, isSignalEntry, isCompactMarker, getEntryContent } from './conversation';
+export { EEntryType, ESystemSubtype, ESignalSubtype, isSystemEntry, isSignalEntry, isCompactMarker, isCompactionSummary, getEntryContent } from './conversation';
 
 export type { TaskDetail } from './task';
 
@@ -84,7 +91,7 @@ export { getSignalField } from './signal';
 
 export type { StateEvent } from './state';
 
-export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus, WorkerConversationPage } from './worker';
+export type { WorkerResult, ActiveWorkerInfo, WorkerLiveStatus } from './worker';
 
 export type { WayangLanguageModel as WayangModel } from './agent';
 

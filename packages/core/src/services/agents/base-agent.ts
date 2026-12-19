@@ -136,8 +136,12 @@ export abstract class BaseAgent {
 
   protected hooks: AgentHooks = {};
 
-  constructor(model: ResolvedModel) {
-    this.id = generateId('agent');
+  /**
+   * @param id  这个实例的 id。派任务的引擎生成后注入（它同时是持久化对象的名字）；
+   *   不给就自己生成一个（controller）。
+   */
+  constructor(model: ResolvedModel, id?: string) {
+    this.id = id ?? generateId('agent');
     this.abortController = new AbortController();
     this.resolvedModel = model;
     this.model = createModel(model);

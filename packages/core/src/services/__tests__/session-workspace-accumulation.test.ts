@@ -26,7 +26,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
     private deferred: { resolve: (r: any) => void } | null = null;
     run = vi.fn(() => new Promise<any>((resolve) => { this.deferred = { resolve }; }));
     abort = vi.fn();
-    getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -38,7 +38,7 @@ vi.mock('@/services/agents/worker-agent', () => ({
     };
     constructor(...args: any[]) {
       this.id = `agent-fake-${puppetWorkers.length}`;
-      this.workspaceDir = args[4];
+      this.workspaceDir = args[5];
       puppetWorkers.push(this);
     }
   },
@@ -53,7 +53,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
     setSignalContext = vi.fn();
     run = vi.fn(() => new Promise<any>(() => { /* stays pending */ }));
     abort = vi.fn();
-    getConversation = () => [];
+    getConversationList = () => new MemoryAppendOnlyList('conversation');
     getState = () => null;
     acceptMessage = vi.fn(() => true);
     subscribe = () => () => {};
@@ -64,6 +64,7 @@ vi.mock('@/services/agents/claude-code-worker', () => ({
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 import { SessionManager } from '@/services/session/session-manager';
 import { getLatestSessionForWorkspace } from '@/infra/session-helpers';

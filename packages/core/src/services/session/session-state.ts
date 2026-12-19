@@ -2,17 +2,17 @@
  * SessionState — persistence backing for SessionManager.
  */
 
-import { join } from 'node:path';
 import type { SessionMeta } from '../../infra/session-helpers';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
+import type { MutableObject } from '../../infra/persistence/mutable-object';
 import { BaseWayangState } from '../../infra/state/base-state';
-import { JSONFileHelper } from '../../infra/state/persistence/json-file';
 
-export class SessionState extends BaseWayangState {
-  private jsonFile: JSONFileHelper;
+interface SessionStateData {
+  meta: SessionMeta;
+}
 
-  constructor(sessionDir: string) {
-    const jsonFile = new JSONFileHelper(join(sessionDir, 'meta.json'));
+export class SessionState extends BaseWayangState<SessionStateData> {
+  constructor(private readonly meta: MutableObject<SessionMeta>) {
     super(
       {
         meta: {
@@ -24,15 +24,14 @@ export class SessionState extends BaseWayangState {
           title: undefined,
           archived: false,
           archivedAt: undefined,
-        } satisfies SessionMeta,
+        },
       },
-      [{ path: 'meta', helper: jsonFile }],
+      { objects: { meta } },
     );
-    this.jsonFile = jsonFile;
   }
 
   async restore(): Promise<void> {
-    const data = this.jsonFile.read() as SessionMeta | null;
+    const data = this.meta.read();
     if (data) {
       this.data.meta = data;
     }

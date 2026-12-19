@@ -8,7 +8,7 @@ import { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
 import { startFakeProvider, isControllerRequest, type FakeProvider } from '@/__tests__/fake-openai-provider';
-import type { WayangConfig } from '@wayang-ai/protocol';
+import type { ListChange, ListPage, WayangConfig } from '@wayang-ai/protocol';
 
 /**
  * In-process integration: runWayangServer wired to a real Supervisor over
@@ -120,19 +120,25 @@ describe('WayangServer over RPC', () => {
       const snap = await client.request<{ data: unknown[] }>(METHOD.GET_SNAPSHOT, { target: 'engine', path: 'tasks.pending' });
       expect(snap.data).toEqual([]);
 
-      // --- worker_conversation against the real Supervisor: an unknown worker is found=false, not an error ---
-      expect(await client.request(METHOD.WORKER_CONVERSATION, { workerId: 'w-nope', offset: 0 })).toEqual({
+      // --- list_read against the real Supervisor: an unknown worker is found=false, not an error ---
+      expect(await client.request(METHOD.LIST_READ, { list: { worker: 'w-nope' } })).toEqual({
         entries: [],
-        total: 0,
-        head: null,
+        pending: null,
+        before: null,
+        after: null,
         found: false,
       });
 
-      // --- subscribe: initial snapshot then live events ---
+      // --- subscribe: a snapshot field gets the whole value, a list field a tail page; then live events ---
       const signalsSeen: unknown[] = [];
       const conversationSeen: unknown[] = [];
       await client.request(METHOD.SUBSCRIBE, { target: 'signalQueue', path: 'signals' });
-      await client.request(METHOD.SUBSCRIBE, { target: 'controllerAgent', path: 'conversation' });
+      const subscribed = await client.request<{ subscriptionId: string; data: ListPage }>(
+        METHOD.SUBSCRIBE,
+        { target: 'controllerAgent', path: 'conversation', limit: 200 },
+      );
+      // The opening snapshot of a conversation is a tail page, not the whole history.
+      expect(subscribed.data).toEqual({ entries: [], pending: null, before: null, after: null, found: true });
       client.on(NOTIFY.STATE_EVENT, (params) => {
         if (params.target === 'signalQueue') signalsSeen.push(params.data);
         if (params.target === 'controllerAgent') conversationSeen.push(params.data);
@@ -141,11 +147,34 @@ describe('WayangServer over RPC', () => {
       // --- submit_input drives the controller (fake LLM replies 'ok.') ---
       await client.request(METHOD.SUBMIT_INPUT, { text: 'hello server' });
 
-      await waitFor(() => {
-        const conversation = conversationSeen.at(-1) as unknown[] | undefined;
-        return Array.isArray(conversation)
-          && conversation.some((e) => JSON.stringify(e).includes('ok.'));
-      }, 'controller reply lands in conversation');
+      // Every event on a list field is a delta (issue #124): the reply lands as
+      // exactly one `committed` (it streamed first) — never twice, never a whole array.
+      await waitFor(() => conversationSeen.some((d) => JSON.stringify(d).includes('ok.')), 'controller reply lands in conversation');
+      const carrying = (d: unknown): unknown[] => {
+        const change = d as ListChange;
+        return [...(change.appended ?? []), ...(change.committed ? [change.committed] : [])];
+      };
+      const replies = conversationSeen.flatMap(carrying).filter((e) => JSON.stringify(e).includes('ok.'));
+      expect(replies).toHaveLength(1);
+      expect(conversationSeen.every((d) => !Array.isArray(d))).toBe(true);
+
+      // --- list_read reads the same conversation by cursor, no agent needed ---
+      const page = await client.request<ListPage>(METHOD.LIST_READ, { list: 'controller' });
+      expect(page.found).toBe(true);
+      expect(page.entries.map((e) => e.type)).toEqual(expect.arrayContaining(['user', 'assistant']));
+      expect(page.before).toBeNull();
+      expect(page.after).toBeNull();
+      const earlier = await client.request<ListPage>(METHOD.LIST_READ, {
+        list: 'controller',
+        before: await client
+          .request<{ cursor: string | null; found: boolean }>(METHOD.LIST_LOCATE, { list: 'controller', turnId: page.entries.at(-1)!.turnId })
+          .then((located) => {
+            expect(located.found).toBe(true);
+            return located.cursor!;
+          }),
+      });
+      // The page before the last turn's first entry ends right where that turn begins.
+      expect(earlier.entries.every((e) => e.turnId !== page.entries.at(-1)!.turnId)).toBe(true);
 
       const signals = signalsSeen.at(-1) as Array<{ type: string; payload?: { text?: string } }>;
       expect(signals.some((s) => s.type === 'input' && s.payload?.text === 'hello server')).toBe(true);

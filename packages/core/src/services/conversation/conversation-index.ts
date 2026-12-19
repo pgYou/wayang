@@ -34,6 +34,30 @@ import type {
 } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESignalSubtype, ESystemSubtype, isCompactMarker } from '@wayang-ai/protocol/types/conversation';
 
+/** State carried along while grouping entries into turns (legacy data has no turnId). */
+export interface TurnResolutionState {
+  /** Turn id derived for the most recent entry lacking an explicit turnId. */
+  currentDerivedTurnId?: string;
+  /** Sequence for derived legacy turn ids. */
+  legacySeq: number;
+}
+
+/**
+ * Which turn an entry belongs to — the one rule every turn grouping shares.
+ * New data carries `turnId`; legacy data is backfilled: a user entry starts a
+ * new derived turn, anything else attaches to the most recent turn.
+ */
+export function resolveEntryTurnId(entry: ConversationEntry, state: TurnResolutionState): string {
+  if (entry.turnId !== undefined && entry.turnId !== null) {
+    state.currentDerivedTurnId = entry.turnId;
+    return entry.turnId;
+  }
+  if (entry.type === EEntryType.User || state.currentDerivedTurnId === undefined) {
+    state.currentDerivedTurnId = `legacy-turn-${state.legacySeq++}`;
+  }
+  return state.currentDerivedTurnId;
+}
+
 /** Internal mutable state tracked per turn. */
 interface TurnAccum {
   view: TurnView;
@@ -103,10 +127,7 @@ export class ConversationIndexBuilder {
   private byEntryIdMap = new Map<string, TurnView>();
   /** taskId → turn that dispatched it (for terminal-signal resolution). */
   private taskDispatchTurn = new Map<string, TurnAccum>();
-  /** Sequence for derived legacy turn ids. */
-  private legacySeq = 0;
-  /** Turn id derived for the most recent entry lacking an explicit turnId. */
-  private currentDerivedTurnId: string | undefined;
+  private readonly turnResolution: TurnResolutionState = { legacySeq: 0 };
 
   constructor(entries?: ConversationEntry[]) {
     for (const entry of entries ?? []) this.onAppend(entry);
@@ -120,7 +141,7 @@ export class ConversationIndexBuilder {
   onAppend(entry: ConversationEntry): void {
     if (entry.uuid !== undefined && this.byEntryIdMap.has(entry.uuid)) return;
 
-    const turnId = this.resolveTurnId(entry);
+    const turnId = resolveEntryTurnId(entry, this.turnResolution);
     let acc = this.byTurnId.get(turnId);
     if (!acc) {
       acc = newTurn(turnId);
@@ -187,22 +208,6 @@ export class ConversationIndexBuilder {
   }
 
   // --- Internals ---
-
-  /**
-   * Resolve the turn an entry belongs to. New data carries `turnId`; legacy
-   * data is backfilled: a user entry starts a new derived turn, anything else
-   * attaches to the most recent turn.
-   */
-  private resolveTurnId(entry: ConversationEntry): string {
-    if (entry.turnId !== undefined && entry.turnId !== null) {
-      this.currentDerivedTurnId = entry.turnId;
-      return entry.turnId;
-    }
-    if (entry.type === EEntryType.User || this.currentDerivedTurnId === undefined) {
-      this.currentDerivedTurnId = `legacy-turn-${this.legacySeq++}`;
-    }
-    return this.currentDerivedTurnId;
-  }
 
   private applyUserEntry(acc: TurnAccum, entry: UserEntry): void {
     if (acc.view.userEntry === undefined) acc.view.userEntry = entry;

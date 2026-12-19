@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ModelMessage } from 'ai';
 import { conversationToSdkMessages, ensureUserTurn, COMPACTION_CONTINUATION } from '@/services/agents/utils/conversation-to-sdk-messages';
+import { compactSummaryMessage } from '@/services/agents/utils/compaction-summary';
 import { buildAssistantEntry } from '@/services/agents/utils/build-assistant-entry';
 import { generateId } from '@/utils/id';
 import { EEntryType, ESignalSubtype } from '@wayang-ai/protocol';
@@ -554,35 +555,20 @@ describe('ensureUserTurn', () => {
     expect(ensureUserTurn(messages)).toBe(messages);
   });
 
-  it('prepends the seed when the first message is a system marker, even though a user turn exists later', () => {
-    // The compacted flow is [retained history][compact marker system][summary
-    // user]: the list legitimately carries a user turn at the end. Gateways
-    // that validate the message sequence (issue #95) still require the FIRST
-    // message to be user, so the seed must lead the request.
+  it('returns the same array untouched when the user message sits later — the gateway only needs one', () => {
+    // The GLM MaaS gateway rejects a request without a single `user` message;
+    // where it sits does not matter (measured, issue #124 ch. 6).
     const messages: ModelMessage[] = [
-      { role: 'system', content: '[Context compacted] ...' },
-      { role: 'user', content: '[Conversation Summary]\n...' },
-    ];
-    const seeded = ensureUserTurn(messages);
-    expect(seeded[0]).toEqual({ role: 'user', content: COMPACTION_CONTINUATION });
-    expect(seeded.slice(1)).toEqual(messages);
-  });
-
-  it('opens with the seed when a compaction leaves raw roles [assistant, tool, system, user]', () => {
-    const messages: ModelMessage[] = [
+      { role: 'system', content: '[WORKER PROGRESS SIGNAL: PROGRESS] tick' },
       { role: 'assistant', content: 'working' },
-      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'tc1', toolName: 'bash', output: { type: 'text', value: 'out' } }] },
-      { role: 'system', content: '[Context compacted] ...' },
-      { role: 'user', content: '[Conversation Summary]\n...' },
+      { role: 'user', content: 'hello' },
     ];
-    const seeded = ensureUserTurn(messages);
-    expect(seeded[0]!.role).toBe('user');
-    expect(seeded.slice(1)).toEqual(messages);
+    expect(ensureUserTurn(messages)).toBe(messages);
   });
 
-  it('a compacted conversation replays with a user message first', () => {
-    // Entry-level view of the compacted flow: retained assistant step
-    // (orphan tool call), current-format compact marker, summary user entry.
+  it('a compacted conversation opens with the summary, so no seed is added', () => {
+    // Entry-level view: a retained assistant step, then the compact marker
+    // whose content is the summary.
     const ts = new Date().toISOString();
     const entries = [
       {
@@ -596,26 +582,19 @@ describe('ensureUserTurn', () => {
       },
       {
         type: EEntryType.System,
-        uuid: 'sys-compact',
+        uuid: 'compact-1',
         parentUuid: null,
         sessionId: 's1',
         timestamp: ts,
         subtype: 'compact',
-        content: '[Context compacted] ...',
-        compactMeta: { summarizedTokenCount: 100, summaryEntryUuid: 'sum-1' },
-      },
-      {
-        type: EEntryType.User,
-        uuid: 'sum-1',
-        parentUuid: null,
-        sessionId: 's1',
-        timestamp: ts,
-        message: { role: 'user', content: '[Conversation Summary]\nolder work' },
+        content: 'older work',
+        compactMeta: { summarizedTokenCount: 100 },
       },
     ];
     const messages = ensureUserTurn(conversationToSdkMessages(entries as any));
     expect(messages[0]!.role).toBe('user');
-    expect(messages[0]!.content).toBe(COMPACTION_CONTINUATION);
+    expect(String(messages[0]!.content)).toContain('[Conversation Summary]');
+    expect(messages.some((message) => message.content === COMPACTION_CONTINUATION)).toBe(false);
   });
 
   it('uses the supplied seed text and never mutates the input', () => {
@@ -623,6 +602,91 @@ describe('ensureUserTurn', () => {
     const messages = ensureUserTurn(input, 'custom seed');
     expect(messages[0]).toEqual({ role: 'user', content: 'custom seed' });
     expect(input).toHaveLength(1);
+  });
+});
+
+// --- compaction summary in the request ---
+
+describe('conversationToSdkMessages: compaction summary', () => {
+  const ts = new Date().toISOString();
+  const base = { parentUuid: null, sessionId: 's1', timestamp: ts };
+  const user = (uuid: string, content: string) => ({ ...base, type: EEntryType.User, uuid, message: { role: 'user', content } });
+  const marker = (uuid: string, content: string, compactMeta: Record<string, unknown> = {}) => ({
+    ...base,
+    type: EEntryType.System,
+    uuid,
+    subtype: 'compact',
+    content,
+    compactMeta: { summarizedTokenCount: 100, ...compactMeta },
+  });
+  const signal = (uuid: string, content: string) => ({ ...base, type: EEntryType.Signal, uuid, subtype: 'worker_progress', content });
+  /** 0.9.9 – 1.0.1: the summary stored as a user entry of its own. */
+  const summaryEntry = (uuid: string, summary: string) => ({
+    ...user(uuid, `[Conversation Summary]\n${summary}`),
+    actor: { kind: 'system', id: 'compaction' },
+  });
+  const texts = (messages: ModelMessage[]) => messages.map((message) => message.content);
+
+  it('puts the summary first as a user message that says what it is; the marker itself is not a message', () => {
+    const msgs = conversationToSdkMessages([
+      user('u-old', 'what was asked before') as any,
+      marker('compact-1', 'what happened before') as any,
+      signal('sig-1', 'still working') as any,
+    ]);
+
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0]).toEqual({ role: 'user', content: compactSummaryMessage('what happened before') });
+    expect(msgs[1]).toEqual({ role: 'user', content: 'what was asked before' });
+    expect(msgs[2]).toMatchObject({ role: 'system', content: '[WORKER PROGRESS SIGNAL: PROGRESS] still working' });
+  });
+
+  it('reads the 0.9.9 – 1.0.1 pair: the linked entry supplies the summary and is not replayed', () => {
+    const msgs = conversationToSdkMessages([
+      marker('compact-1', '[Context compacted] The entries above are the retained recent history.', { summaryEntryUuid: 'sum-1' }) as any,
+      summaryEntry('sum-1', 'older work') as any,
+      user('u-new', 'and then') as any,
+    ]);
+
+    expect(msgs[0]).toEqual({ role: 'user', content: compactSummaryMessage('older work') });
+    expect(texts(msgs.slice(1))).toEqual(['and then']);
+  });
+
+  it('only the last marker counts: an earlier marker and its pair are covered by the newer summary', () => {
+    const msgs = conversationToSdkMessages([
+      marker('compact-1', 'first summary', { summaryEntryUuid: 'sum-1' }) as any,
+      summaryEntry('sum-1', 'first summary') as any,
+      user('u-mid', 'between compactions') as any,
+      marker('compact-2', 'second summary, already including the first') as any,
+      signal('sig-2', 'latest signal') as any,
+    ]);
+
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0]).toEqual({ role: 'user', content: compactSummaryMessage('second summary, already including the first') });
+    expect(msgs[1]).toEqual({ role: 'user', content: 'between compactions' });
+    expect(msgs[2]).toMatchObject({ role: 'system', content: '[WORKER PROGRESS SIGNAL: PROGRESS] latest signal' });
+  });
+
+  it('replays a stored pair the old way when its linked entry is outside the range', () => {
+    // A half-truncation can start the zone between a 0.9.9 marker and its
+    // summary entry: the marker is gone, the summary entry is still a record.
+    const msgs = conversationToSdkMessages([
+      summaryEntry('sum-1', 'older work') as any,
+      user('u-new', 'and then') as any,
+    ]);
+
+    expect(msgs).toEqual([
+      { role: 'user', content: '[Conversation Summary]\nolder work' },
+      { role: 'user', content: 'and then' },
+    ]);
+  });
+
+  it('skips a marker whose linked entry is missing, without inventing a summary', () => {
+    const msgs = conversationToSdkMessages([
+      marker('compact-1', '[Context compacted] …', { summaryEntryUuid: 'sum-missing' }) as any,
+      user('u-new', 'and then') as any,
+    ]);
+
+    expect(msgs).toEqual([{ role: 'user', content: 'and then' }]);
   });
 });
 

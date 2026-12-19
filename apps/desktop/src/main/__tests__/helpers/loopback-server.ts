@@ -29,10 +29,12 @@ export interface FakeChild {
 export class LoopbackServer {
   readonly child: FakeChild;
   readonly argv: string[] = [];
-  readonly subscribeRequests: Array<{ target: string; path: string }> = [];
+  readonly subscribeRequests: Array<{ target: string; path: string; workerId?: string; limit?: number }> = [];
+  readonly unsubscribeRequests: string[] = [];
   readonly snapshotRequests: Array<{ target: string; path: string }> = [];
-  /** Worker-conversation reads (desktop worker view) as received. */
-  readonly workerConversationRequests: Array<{ workerId: string; offset: number; taskId?: string }> = [];
+  /** Conversation page reads and locates (issue 124) as received. */
+  readonly listReads: Array<{ list: unknown; before?: string; from?: string; limit?: number }> = [];
+  readonly listLocates: Array<{ list: unknown; id?: string; turnId?: string }> = [];
   /** Config hot-update RPCs (§2.4 eight fine-grained methods) as received. */
   readonly updateRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   shutdownRequests = 0;
@@ -81,16 +83,38 @@ export class LoopbackServer {
     const io = messagePortToStreams(serverPort);
     this.rpc = new RpcServer(createStreamTransport(io.stdin, io.stdout));
     this.rpc.register(METHOD.SUBSCRIBE, (params) => {
-      this.subscribeRequests.push({ target: String(params.target), path: String(params.path) });
-      return { subscriptionId: `sub-${this.subscribeRequests.length}`, data: { fixture: true, target: params.target, path: params.path } };
+      this.subscribeRequests.push({
+        target: String(params.target),
+        path: String(params.path),
+        ...(params.workerId !== undefined && { workerId: String(params.workerId) }),
+        ...(params.limit !== undefined && { limit: Number(params.limit) }),
+      });
+      // A conversation opens with a tail page; every other path answers a plain value.
+      const data = params.path === 'conversation'
+        ? { entries: [], pending: null, before: null, after: null, found: true }
+        : { fixture: true, target: params.target, path: params.path };
+      return { subscriptionId: `sub-${this.subscribeRequests.length}`, data };
+    });
+    this.rpc.register(METHOD.UNSUBSCRIBE, (params) => {
+      this.unsubscribeRequests.push(String(params.subscriptionId));
+      return {};
     });
     this.rpc.register(METHOD.GET_SNAPSHOT, (params) => {
       this.snapshotRequests.push({ target: String(params.target), path: String(params.path) });
       return { data: { fixture: true, target: params.target, path: params.path } };
     });
-    this.rpc.register(METHOD.WORKER_CONVERSATION, (params) => {
-      this.workerConversationRequests.push({ workerId: String(params.workerId), offset: Number(params.offset), taskId: params.taskId as string | undefined });
-      return { entries: [], total: Number(params.offset), head: null, found: true };
+    this.rpc.register(METHOD.LIST_READ, (params) => {
+      this.listReads.push({
+        list: params.list,
+        ...(params.before !== undefined && params.before !== null && { before: String(params.before) }),
+        ...(params.from !== undefined && params.from !== null && { from: String(params.from) }),
+        ...(params.limit !== undefined && { limit: Number(params.limit) }),
+      });
+      return { entries: [], pending: null, before: null, after: null, found: true };
+    });
+    this.rpc.register(METHOD.LIST_LOCATE, (params) => {
+      this.listLocates.push({ list: params.list, ...(params.id !== undefined && { id: String(params.id) }), ...(params.turnId !== undefined && { turnId: String(params.turnId) }) });
+      return { cursor: null, found: true };
     });
     this.rpc.register(METHOD.PERFORM_COMPACTION, () => {
       this.compactionRequests += 1;
@@ -118,6 +142,14 @@ export class LoopbackServer {
         return { affected: [] };
       });
     }
+  }
+
+  /**
+   * Push a `state.event` on one of this server's subscriptions (the subscriptionId
+   * SUBSCRIBE handed out: `sub-<n>`), the way the real server pushes deltas.
+   */
+  pushStateEvent(subscriptionId: string, data: unknown, target: string, path: string, workerId?: string): void {
+    this.rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target, path, data, ...(workerId !== undefined && { workerId }) });
   }
 
   /** Announce readiness; a null id reproduces an id-less ready frame. */

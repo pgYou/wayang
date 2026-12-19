@@ -90,7 +90,7 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: full turn (opt
       expect(result.status).toBe('completed');
 
       // 2) Transcript: non-empty agent text, readable tool calls and results.
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       const assistantTexts = conversation
         .filter((entry) => entry.type === 'assistant' && !(entry as any).toolCalls)
         .map((entry) => String((entry as any).message?.content ?? ''));
@@ -229,7 +229,7 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: permission ask
       // 4) The round settled: a terminal result, a final system entry, the
       //    process gone.
       expect(['completed', 'failed']).toContain(result.status);
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       expect(conversation.length).toBeGreaterThan(1);
       expect(conversation[conversation.length - 1].type).toBe('system');
       const pid = (worker.getState().get<Record<string, any>>('runtimeState') ?? {}).acp?.pid;
@@ -322,8 +322,8 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: cancel (opt-in
       expect(entries[0].type).toBe('user');
       expect(entries[entries.length - 1].type).toBe('system');
       expect(entries[entries.length - 1].subtype).toBe('error');
-      // getConversation() (the in-memory view) agrees with the persisted file.
-      expect(worker.getConversation().length).toBe(entries.length);
+      // The conversation list agrees with the persisted file.
+      expect(worker.getConversationList().readAll().length).toBe(entries.length);
 
       console.log(
         `[real-acp] codebuddy cancel: ${captured.durationMs}ms, sawSleep=${sawSleep}, pid=${pid}, ` +

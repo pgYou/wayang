@@ -9,7 +9,13 @@ import type {
   WorkerLiveStatus,
 } from '@wayang-ai/protocol';
 import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
+
+/** How many of a worker's newest conversation entries activity is read from. */
+const ACTIVITY_TAIL_ENTRIES = 200;
+import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
 import { summarizeTranscript } from '../worker-transcript';
+import type { WorkerState } from '../agents/worker-state';
 import { WorkerAgent } from '../agents/worker-agent';
 import type { PermissionResolutionStatus } from '../permission/permission-transport';
 import { generateId } from '../../utils/id';
@@ -78,6 +84,11 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
   getWorkerState(workerId: string): Subscribable | null {
     const worker = this.workers.get(workerId);
     return worker ?? null;
+  }
+
+  /** The live worker instance's agent state (runtime state, the conversation list, its pending entry); null once it is gone. */
+  getWorkerAgentState(workerId: string): WorkerState | null {
+    return (this.workers.get(workerId)?.getState() as WorkerState | null) ?? null;
   }
 
   /**
@@ -190,41 +201,37 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
    * signals so the controller can spot a stall without calling a tool.
    */
   getWorkerActivity(workerId: string): { lastActivityAt: number | null; currentTool: string | null } {
-    const entries = this.workers.get(workerId)?.getConversation() ?? [];
+    // Activity lives at the tail of the worker's conversation: the newest
+    // entries carry the timestamp and the last tool call, and a terminal
+    // marker is written last. Read the tail of the list, never a whole copy.
+    const list = this.workers.get(workerId)?.getConversationList();
+    const entries = list === undefined ? [] : list.readFrom(Math.max(1, list.count() - ACTIVITY_TAIL_ENTRIES + 1));
     const summary = summarizeTranscript(entries);
     return { lastActivityAt: summary.lastActivityAt, currentTool: summary.currentTool };
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- controller-side formatters (get-task-detail) read these mixed-vintage entries defensively; changing the return type would cascade into those formatters
-  getWorkerConversation(taskId: string): any[] {
-    for (const [workerId, tId] of this.workerTaskMap) {
-      if (tId === taskId) {
-        const worker = this.workers.get(workerId);
-        return worker?.getConversation() ?? [];
-      }
-    }
-    return [];
-  }
-
   /**
-   * Live in-memory conversation of a worker looked up by worker id (not task
-   * id). Undefined once the worker is no longer tracked — the on-disk
-   * transcript (via the task's workerTranscriptId) takes over then.
+   * 按 workerId 找到它的对话（issue #124）：worker 活着、结束了，都是同一份列表。
+   *
+   * 依次看：活着的实例；这个 id 建过的那一组（新会话里实例 id 就是 workerId）；
+   * 任务里记下的实例 id（旧会话里它和引擎 workerId 不是一个，没建过就在这儿建——
+   * 只记路径，不碰磁盘）。都没有就返回 undefined：没这个 worker，也没有任务提到它。
    */
-  getWorkerConversationByWorkerId(workerId: string): ConversationEntry[] | undefined {
-    const worker = this.workers.get(workerId);
-    return worker === undefined ? undefined : worker.getConversation();
-  }
+  resolveWorkerConversation(workerId: string, taskId?: string): AppendOnlyList<ConversationEntry> | undefined {
+    const live = this.workers.get(workerId);
+    if (live !== undefined) return live.getConversationList();
+    if (!isValidWorkerId(workerId)) return undefined;
 
-  /**
-   * The worker instance's OWN id (agent-…/cw-…) — the directory name under
-   * `<sessionDir>/workers/` where its conversation.jsonl lives. Distinct from
-   * the engine worker id (w-…) used in tasks/signals. Only resolvable while
-   * the engine tracks the worker; afterwards the task's persisted
-   * `workerTranscriptId` is the source of truth.
-   */
-  getWorkerTranscriptId(workerId: string): string | undefined {
-    return this.workers.get(workerId)?.id;
+    const registered = this.ctx.persistence.workers[workerId];
+    if (registered !== undefined) return registered.conversation;
+
+    const tasks = this.list();
+    const task = taskId !== undefined
+      ? tasks.find((t) => t.id === taskId)
+      : tasks.find((t) => t.workerSessionId === workerId || t.workerTranscriptId === workerId);
+    const instanceId = task?.workerTranscriptId ?? task?.workerSessionId;
+    if (instanceId === undefined || !isValidWorkerId(instanceId)) return undefined;
+    return this.ctx.persistence.addWorker(instanceId).conversation;
   }
 
   getRunningCount(): number {
@@ -371,6 +378,9 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
       this.cleanupInquiryRegistry(workerId);
       this.workers.delete(workerId);
       this.workerTaskMap.delete(workerId);
+      // The instance is gone; its conversation is final. Side-effect hook only:
+      // nothing in the engine's own flow depends on it.
+      this.ctx.hooks.emit('worker:removed', { workerId });
     }, 0);
   }
 }

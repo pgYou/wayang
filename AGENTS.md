@@ -156,7 +156,7 @@ The controller does NOT poll. `mainControllerLoop` calls `signalQueue.waitForSig
 ### State System (`src/infra/state/`)
 
 - **BaseWayangState** — observable state tree using lodash `get/set` with path-based subscriptions. Changes auto-persist and notify subscribers.
-- Persistence helpers: `JsonFilePersistence` (full overwrite) and `JsonlFilePersistence` (append-only, used for conversation logs).
+- Persistence objects (issue #124): every piece of persisted data is a property of the plain object `ctx.persistence` (`PersistenceManager`), named after its business meaning — `controllerConversation`, `controllerRuntime`, `tasks`, `workers[<id>].conversation`, … Two interfaces by shape: `AppendOnlyList` (append-only, paged by cursor, one pending entry) and `MutableObject` (whole-value replace). Only `FilePersistenceManager` creates the file implementations (`JsonlAppendOnlyList` / `JsonMutableObject`); state classes declare which top-level field persists to which object and never know file paths. Persistence objects live as long as the session, state only as long as its agent.
 - **ControllerAgentState** / **WorkerState** — concrete state classes with conversation, runtimeState, and dynamicState sections.
 
 ### TUI (`src/tui/`)
@@ -173,8 +173,10 @@ Two tool sets created via dependency injection:
 - **Controller tools**: add_task, list_tasks, cancel_task, get_task_detail, read_worker_conversation, get_worker_status, update_task, query_signals, skip_reply, chat_worker, respond_permission, respond_inquiry, dispose_worker, read_notebook, update_notebook, search_files, ask_user_question, use_skill
 - **Worker tools**: bash, read_file, write_file, edit_file, search_files, search_content, web_search, list_tasks, update_progress, done, fail, use_skill
 
-The controller reads worker transcripts through `<sessionDir>/workers/<workerId>/conversation.jsonl`
-(`src/services/worker-transcript.ts`), so a worker stays inspectable after it finished or was cancelled.
+The controller reads a worker's conversation through that worker's own conversation list — the engine
+resolves it (`resolveWorkerConversation(workerId)`), and it outlives the worker, so a worker stays
+inspectable after it finished or was cancelled. `src/services/worker-transcript.ts` holds the
+formatting helpers those tools render with.
 Conversation output is always paginated with explicit truncation markers (limit / offset / maxChars / full).
 
 ### Path Alias
@@ -195,7 +197,7 @@ Config file (`~/.wayang.config.json` or `--config`): defines providers (connecti
 - **SystemContext as shared infrastructure**: `SystemContext` carries logger, config, hooks, sessionDir, etc. All domain objects receive `ctx` in their constructor — never pass individual properties like `ctx.logger` or `ctx.sessionDir` separately.
 - **State subscriptions for UI reactivity**: TUI components subscribe to specific state paths; state changes trigger React re-renders through the `use-wayang-state` hook.
 - **Hooks are for non-core side effects only**: `LifecycleHooks` is for optional, peripheral concerns (e.g. metrics, debugging, UI notifications) — things you could remove without breaking the main flow. **Core logic flow (task scheduling, worker lifecycle, signal processing) must use direct method calls, not hooks.** If removing a hook listener would break the system, that logic does not belong in hooks.
-- **Session persistence**: sessions are stored under `~/.wayang/` with JSONL conversation logs for crash recovery and resume (`--resume`).
+- **Session persistence**: sessions are stored under `~/.wayang/` with JSONL conversation logs for crash recovery and resume (`--resume`). A conversation is one `AppendOnlyList` per agent that outlives the agent: clients read it by cursor (`list_read`) and subscribe to its changes through the agent's state (`STATE_EVENT` carries deltas — appended / pending / committed — never the whole array).
 - **Context compaction**: ControllerAgent uses LLM-based summarization when context window fills up, with fallback to half-truncation.
 
 ## 文件规模

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { entryToDisplayItem, signalToDisplayItem } from '../display';
+import { compactionSummaryText, entriesToDisplayItems, entryToDisplayItem, isCompactionSummary, signalToDisplayItem } from '../display';
 import { EEntryType, ESignalSubtype, ESystemSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { UserEntry, AssistantEntry, SignalEntry, SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import type { ControllerSignal } from '@wayang-ai/protocol/types/signal';
@@ -561,5 +561,98 @@ describe('signalToDisplayItem', () => {
     });
     // No worker exists while queued — must stay undefined, not 'undefined'.
     expect(item.workerId).toBeUndefined();
+  });
+});
+
+// --- compaction summaries ---
+
+describe('compaction summaries', () => {
+  const ts = '2026-11-30T08:10:00.000Z';
+  const envelope = { parentUuid: null, sessionId: 's', timestamp: ts };
+  /** 0.9.9 – 1.0.1: the marker names a separate summary entry. */
+  const marker: SystemEntry = {
+    ...envelope,
+    type: EEntryType.System,
+    uuid: 'c-1',
+    subtype: ESystemSubtype.Compact,
+    content: '[Context compacted] The entries above are the retained recent history.',
+    compactMeta: { summarizedTokenCount: 41358, createdAt: ts, summaryEntryUuid: 'u-sum' },
+  };
+  const summary: UserEntry = {
+    ...envelope,
+    type: EEntryType.User,
+    uuid: 'u-sum',
+    actor: { kind: 'system', id: 'compaction' },
+    message: { role: 'user', content: '[Conversation Summary]\n# Summary\n\n- did A\n- saw B' },
+  };
+  const taskPrompt: UserEntry = {
+    ...envelope,
+    type: EEntryType.User,
+    uuid: 'u-task',
+    actor: { kind: 'system', id: 'engine', taskId: 't-1' },
+    message: { role: 'user', content: 'Migrate the orders table.' },
+  };
+  const typed: UserEntry = { ...envelope, type: EEntryType.User, uuid: 'u-1', message: { role: 'user', content: '继续' } };
+
+  it('a summary is not a message of the user: on its own it becomes no row', () => {
+    expect(isCompactionSummary(summary)).toBe(true);
+    expect(entryToDisplayItem(summary)).toBeNull();
+  });
+
+  it('other system-written user entries — a worker task description — stay visible, and so do typed messages', () => {
+    expect(isCompactionSummary(taskPrompt)).toBe(false);
+    expect(entryToDisplayItem(taskPrompt)).toMatchObject({ role: 'user', content: 'Migrate the orders table.' });
+    expect(entryToDisplayItem(typed)).toMatchObject({ role: 'user', content: '继续' });
+  });
+
+  it('the list mapping hands the summary to its marker, without the leading marker line, and drops the row', () => {
+    const items = entriesToDisplayItems([marker, summary]);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      role: 'system',
+      subtype: ESystemSubtype.Compact,
+      compactMeta: { summarizedTokenCount: 41358, summaryEntryUuid: 'u-sum' },
+      compactSummary: '# Summary\n\n- did A\n- saw B',
+    });
+    // The marker's own text is a note for the model; it stays on the item, the summary is added.
+    expect(items[0]?.content).toBe(marker.content);
+    expect(items[1]).toBeNull();
+  });
+
+  it('order and the nulls of hidden entries are kept for everything else', () => {
+    const blank: AssistantEntry = { ...envelope, type: EEntryType.Assistant, uuid: 'a-0', message: { role: 'assistant', content: '   ' } };
+    const items = entriesToDisplayItems([typed, blank, marker, summary, taskPrompt]);
+    expect(items.map((item) => (item === null ? null : item.id))).toEqual(['u-1', null, 'c-1', null, 'u-task']);
+    expect(items[4]).toMatchObject({ role: 'user' });
+  });
+
+  it('a marker whose summary entry is not loaded shows no summary; nothing is invented', () => {
+    const [item] = entriesToDisplayItems([marker]);
+    expect(item).toMatchObject({ role: 'system' });
+    expect(item?.compactSummary).toBeUndefined();
+  });
+
+  it('a marker that names something other than a summary gets nothing from it', () => {
+    const odd: SystemEntry = { ...marker, compactMeta: { summaryEntryUuid: 'u-task' } };
+    const [item] = entriesToDisplayItems([odd, taskPrompt]);
+    expect(item?.compactSummary).toBeUndefined();
+  });
+
+  it('a marker that carries the summary as its own text shows it — before 0.9.9 and every compaction since', () => {
+    // One record: there is nothing else to load for the summary, so a page
+    // boundary can never split the marker from it.
+    const own: SystemEntry = { ...marker, uuid: 'c-own', content: '# Summary\n\n- old work', compactMeta: { summarizedTokenCount: 900 } };
+    const [item] = entriesToDisplayItems([own]);
+    expect(item).toMatchObject({ role: 'system', subtype: ESystemSubtype.Compact });
+    expect(item?.compactSummary).toBe('# Summary\n\n- old work');
+    // Shown without the leading marker line when the stored text has one.
+    const prefixed: SystemEntry = { ...own, content: '[Conversation Summary]\n# Summary\n\n- old work' };
+    expect(entriesToDisplayItems([prefixed])[0]?.compactSummary).toBe('# Summary\n\n- old work');
+  });
+
+  it('the marker line is stripped only when the text starts with it', () => {
+    expect(compactionSummaryText('[Conversation Summary]\nbody')).toBe('body');
+    expect(compactionSummaryText('[Conversation Summary]body')).toBe('body');
+    expect(compactionSummaryText('plain')).toBe('plain');
   });
 });

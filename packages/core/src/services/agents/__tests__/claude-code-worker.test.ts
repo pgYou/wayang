@@ -4,9 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ClaudeCodeWorker } from '@/services/agents/claude-code-worker';
 import type { WorkerConfig, TaskDetail } from '@wayang-ai/protocol';
+import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { SkillRegistry } from '@/services/skills/registry';
-import { readWorkerTranscript, summarizeTranscript } from '@/services/worker-transcript';
-import { createMockCtx } from '@/__tests__/helpers';
+import { summarizeTranscript } from '@/services/worker-transcript';
+import { readJsonlLines } from '@/infra/persistence/jsonl-append-only-list';
+import { createMockCtx, workerPersistence } from '@/__tests__/helpers';
 import { MAX_PROGRESS_CHARS, PROGRESS_FALLBACK_MS, buildProgressEmptyError, buildProgressTooLongError } from '@/services/agents/progress-fallback';
 
 // Empty registry — worker needs it for prompt building.
@@ -31,6 +33,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 
 const mockQuery = vi.mocked(query);
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
 // --- Helpers ---
 
 const config: WorkerConfig = {
@@ -39,6 +42,7 @@ const config: WorkerConfig = {
   maxTurns: 5,
 };
 
+import type { SystemContext } from '@/infra/system-context';
 const makeTask = (overrides?: Partial<TaskDetail>): TaskDetail & { workerId: string } => ({
   id: 't-1',
   title: 'Test',
@@ -133,6 +137,18 @@ function makeErrorResult(error: string) {
 
 // --- Tests ---
 
+/** Build a claude-code worker the way the engine does: its persistence group comes from its own ctx. */
+function makeClaudeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  model?: ResolvedModel,
+): ClaudeCodeWorker {
+  return new ClaudeCodeWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx), model);
+}
+
 describe('ClaudeCodeWorker', () => {
   let tempDir: string;
 
@@ -148,12 +164,13 @@ describe('ClaudeCodeWorker', () => {
   });
 
   function createWorker(cfg: WorkerConfig = config) {
-    return new ClaudeCodeWorker(cfg, tempDir, tempDir, createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any), skills);
+    return makeClaudeWorker(cfg, tempDir, tempDir, createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any), skills);
   }
 
   it('should have a valid id', () => {
     const worker = createWorker();
-    expect(worker.id).toMatch(/^cw-/);
+    // The instance takes the id of its persistence group (issue #124).
+    expect(worker.id).toMatch(/^w-test-\d+$/);
   });
 
   it('should return state from getState', () => {
@@ -181,7 +198,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask({ workspace: { path: tempDir, slug: 'cc-task-ws' } }), {});
 
-    const conversation = worker.getConversation();
+    const conversation = worker.getConversationList().readAll();
     expect(conversation.length).toBeGreaterThan(0);
     for (const entry of conversation) {
       expect(entry.workspaceSlug).toBe('cc-task-ws');
@@ -602,8 +619,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask(), {});
 
-    const state = worker.getState();
-    const conversation = state.get<any[]>('conversation');
+    const conversation = worker.getConversationList().readAll();
     // user entry + assistant entry + system result entry
     expect(conversation.length).toBeGreaterThanOrEqual(2);
   });
@@ -618,7 +634,7 @@ describe('ClaudeCodeWorker', () => {
     const worker = createWorker();
     await worker.run(makeTask(), {});
 
-    const conversation = worker.getState().get<any[]>('conversation');
+    const conversation = worker.getConversationList().readAll();
     // user entry + assistant entry + system result entry
     expect(conversation.length).toBeGreaterThanOrEqual(3);
     const types = new Set(conversation.map((e: any) => e.type));
@@ -640,8 +656,8 @@ describe('ClaudeCodeWorker', () => {
     ]) as any);
     const okWorker = createWorker();
     await okWorker.run(makeTask(), {});
-    const okConversation = okWorker.getState().get<any[]>('conversation');
-    const okRecord = okConversation.find((e: any) => e.type === 'system');
+    const okConversation = okWorker.getConversationList().readAll();
+    const okRecord = okConversation.find((e: any) => e.type === 'system') as any;
     expect(okRecord.subtype).toBe('task_result');
     expect(okRecord.content).toBe('All done');
     expect(okRecord.compactMeta).toBeUndefined();
@@ -650,8 +666,8 @@ describe('ClaudeCodeWorker', () => {
     mockQuery.mockReturnValue(asyncYield([makeErrorResult('Boom')]) as any);
     const failWorker = createWorker();
     await failWorker.run(makeTask(), {});
-    const failConversation = failWorker.getState().get<any[]>('conversation');
-    const failRecord = failConversation.find((e: any) => e.type === 'system');
+    const failConversation = failWorker.getConversationList().readAll();
+    const failRecord = failConversation.find((e: any) => e.type === 'system') as any;
     expect(failRecord.subtype).toBe('error');
     expect(failRecord.content).toBe('Boom');
   });
@@ -708,10 +724,10 @@ describe('ClaudeCodeWorker', () => {
     expect(result.status).toBe('completed');
     expect(result.summary).toBe('Done! Created hello.ts');
 
-    const conversation = worker.getState().get<any[]>('conversation');
+    const conversation = worker.getConversationList().readAll();
     const resultEntry = conversation.find(
       (e: any) => e.type === 'system' && e.subtype === 'task_result',
-    );
+    ) as any;
     expect(resultEntry).toBeDefined();
     expect(resultEntry.content).toBe('Done! Created hello.ts');
 
@@ -784,7 +800,7 @@ describe('ClaudeCodeWorker', () => {
     }) as any);
 
     const ctx = createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any);
-    const worker = new ClaudeCodeWorker(config, tempDir, tempDir, ctx, skills);
+    const worker = makeClaudeWorker(config, tempDir, tempDir, ctx, skills);
     await worker.run(makeTask(), {});
 
     expect(typeof capturedOptions?.stderr).toBe('function');
@@ -818,17 +834,17 @@ describe('ClaudeCodeWorker', () => {
     // Unset → the SDK option is omitted entirely (the old `?? 1000`
     // fallback is gone — unlimited means no cap is armed).
     const unset = capture();
-    await new ClaudeCodeWorker({ type: 'claude-code', description: 'x' }, tempDir, tempDir, unset.ctx, skills).run(makeTask(), {});
+    await makeClaudeWorker({ type: 'claude-code', description: 'x' }, tempDir, tempDir, unset.ctx, skills).run(makeTask(), {});
     expect(unset.options?.maxTurns).toBeUndefined();
 
     // Valid positive integer → passed through as-is.
     const valid = capture();
-    await new ClaudeCodeWorker({ type: 'claude-code', description: 'x', maxTurns: 5 }, tempDir, tempDir, valid.ctx, skills).run(makeTask(), {});
+    await makeClaudeWorker({ type: 'claude-code', description: 'x', maxTurns: 5 }, tempDir, tempDir, valid.ctx, skills).run(makeTask(), {});
     expect(valid.options?.maxTurns).toBe(5);
 
     // Invalid (0) → unlimited (option omitted) with exactly one warn.
     const invalid = capture();
-    await new ClaudeCodeWorker({ type: 'claude-code', description: 'x', maxTurns: 0 }, tempDir, tempDir, invalid.ctx, skills).run(makeTask(), {});
+    await makeClaudeWorker({ type: 'claude-code', description: 'x', maxTurns: 0 }, tempDir, tempDir, invalid.ctx, skills).run(makeTask(), {});
     expect(invalid.options?.maxTurns).toBeUndefined();
     expect(vi.mocked(invalid.ctx.logger.warn)).toHaveBeenCalledTimes(1);
     expect(String(vi.mocked(invalid.ctx.logger.warn).mock.calls[0][1])).toContain('Invalid maxTurns');
@@ -842,7 +858,7 @@ describe('ClaudeCodeWorker', () => {
     }) as any);
 
     const ctx = createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any);
-    const worker = new ClaudeCodeWorker(config, tempDir, tempDir, ctx, skills, {
+    const worker = makeClaudeWorker(config, tempDir, tempDir, ctx, skills, {
       providerKey: 'openai',
       modelName: 'claude-sonnet-4-6',
       baseURL: 'https://api.openai.com/v1',
@@ -862,7 +878,7 @@ describe('ClaudeCodeWorker', () => {
     }) as any);
 
     const ctx = createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any);
-    await new ClaudeCodeWorker(config, tempDir, tempDir, ctx, skills).run(makeTask(), {});
+    await makeClaudeWorker(config, tempDir, tempDir, ctx, skills).run(makeTask(), {});
 
     expect(capturedOptions?.model).toBeUndefined();
   });
@@ -872,7 +888,7 @@ describe('ClaudeCodeWorker', () => {
   describe('tool call and result recording', () => {
     /** Read the worker conversation from state. */
     function conversationOf(worker: ClaudeCodeWorker): any[] {
-      return worker.getState().get<any[]>('conversation');
+      return worker.getConversationList().readAll();
     }
 
     it('records text and the tool call (with its result) on a single entry', async () => {
@@ -1058,7 +1074,7 @@ describe('ClaudeCodeWorker', () => {
       await worker.run(makeTask(), {});
 
       // Read the real on-disk transcript (what the controller's tools see).
-      const transcript = readWorkerTranscript(tempDir, worker.id);
+      const transcript = readJsonlLines<ConversationEntry>(join(tempDir, 'workers', worker.id, 'conversation.jsonl'));
       expect(transcript).not.toBeNull();
       const summary = summarizeTranscript(transcript!);
       expect(summary.currentTool).toBe('Bash');

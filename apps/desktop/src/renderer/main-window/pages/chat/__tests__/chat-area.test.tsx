@@ -8,6 +8,11 @@ import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { ChatArea, useAtBottom } from '@/renderer/main-window/pages/chat/chat-area';
 
+/** A conversation slice value as the server sends it: a tail page (issue 124). */
+const page = (entries: unknown[]): unknown => ({ entries, pending: null, before: null, after: null, found: true });
+/** The entry being generated, as it arrives: a delta on the conversation list. */
+const pending = (entries: unknown[]): unknown => ({ pending: entries[0] ?? null });
+
 /** 回底按钮的消费者（应用里是 ChatPage 经 useAtBottom 接线）：非底部才渲染。 */
 function BottomButton() {
   const { atBottom, scrollToBottom } = useAtBottom();
@@ -31,7 +36,7 @@ const userEntry = (n: number): UserEntry => ({
 });
 
 const setConversation = (entries: ConversationEntry[]): void => {
-  wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: entries });
+  wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page(entries) });
 };
 
 describe('ChatArea turn anchors', () => {
@@ -231,7 +236,7 @@ describe('ChatArea signal groups', () => {
   const errorEntry = (n: number): SystemEntry =>
     ({ ...base, type: EEntryType.System, uuid: `e-${n}`, subtype: 'error', content: 'LLM request failed after 3 attempts' }) as SystemEntry;
   const setStreaming = (entries: ConversationEntry[]): void => {
-    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: entries });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: pending(entries) });
   };
 
   /** Document order, as a list: a before b ⇔ a.compareDocumentPosition(b) has the FOLLOWING bit. */
@@ -350,8 +355,8 @@ describe('ChatArea tail activity dots', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
-    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([userEntry(1)]) });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: pending([]) });
     wayangStore.applyState({ target: 'signalQueue', path: 'signals', data: [] });
   });
 
@@ -365,7 +370,7 @@ describe('ChatArea tail activity dots', () => {
   const live = (patch: Record<string, unknown>): AssistantEntry =>
     ({ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant' }, ...patch }) as AssistantEntry;
   const setStreaming = (entries: ConversationEntry[]): void => {
-    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: entries });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: pending(entries) });
   };
   const dots = (): HTMLElement | null => queryByTestId('busy-indicator', container);
   const renderBusy = (busy: boolean): void => {
@@ -404,12 +409,11 @@ describe('ChatArea tail activity dots', () => {
     act(() => {
       wayangStore.applyState({
         target: 'controllerAgent',
-        path: 'conversation',
-        data: [
+        path: 'conversation', data: page([
           userEntry(1),
           live({ uuid: 'a-1', message: { role: 'assistant', content: '好的，我来处理。' } }),
           live({ uuid: 'a-2', message: { role: 'assistant', content: ' \n', reasoning: '' } }),
-        ],
+        ],)
       });
     });
     expect(emptyAssistantRows()).toEqual([]);
@@ -477,7 +481,7 @@ describe('ChatArea scroll lock', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([userEntry(1)]) });
     act(() => {
       root.render(
         <>
@@ -500,7 +504,7 @@ describe('ChatArea scroll lock', () => {
     });
     // The mount pin ran before the geometry existed: feed the list again so the pin lands on the stubbed box.
     act(() => {
-      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1)] });
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([userEntry(1)]) });
     });
     // atBottom 是模块级状态（useAtBottom 的外部订阅），跨用例留着上一个用例的结尾：报一次 scroll
     // 把每个用例的起点统一成「在底部、跟随中」。
@@ -514,8 +518,8 @@ describe('ChatArea scroll lock', () => {
       root.unmount();
     });
     container.remove();
-    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [] });
-    wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [] });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([]) });
+    wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: pending([]) });
     vi.unstubAllGlobals();
   });
 
@@ -560,8 +564,7 @@ describe('ChatArea scroll lock', () => {
     act(() => {
       wayangStore.applyState({
         target: 'controllerAgent',
-        path: 'dynamicState.streamingEntries',
-        data: [{ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant', reasoning: '先看源库大小' } } as AssistantEntry],
+        path: 'conversation', data: pending([{ type: EEntryType.Assistant, uuid: 'live', parentUuid: null, sessionId: 's-1', timestamp: '2026-01-01T00:00:02.000Z', message: { role: 'assistant', reasoning: '先看源库大小' } } as AssistantEntry],)
       });
     });
     return byTestId('thinking-content', container);
@@ -578,7 +581,7 @@ describe('ChatArea scroll lock', () => {
     } as AssistantEntry;
     act(() => {
       geometry.scrollHeight += 300;
-      wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: [entry] });
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: pending([entry]) });
     });
   };
 
@@ -705,7 +708,7 @@ describe('ChatArea scroll lock', () => {
     const box = vi.spyOn(heightProto, 'clientHeight', 'get').mockReturnValue(400);
     try {
       act(() => {
-        wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [userEntry(1), userEntry(2)] });
+        wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([userEntry(1), userEntry(2)]) });
       });
       grow(1);
       expect(scroller.scrollTop).toBe(bottom());
@@ -841,8 +844,7 @@ describe('ChatArea scroll lock', () => {
       geometry.scrollHeight = 1200;
       wayangStore.applyState({
         target: 'controllerAgent',
-        path: 'conversation',
-        data: [{ ...userEntry(1), sessionId: 's-2' }, { ...userEntry(2), sessionId: 's-2' }],
+        path: 'conversation', data: page([{ ...userEntry(1), sessionId: 's-2' }, { ...userEntry(2), sessionId: 's-2' }],)
       });
     });
     expect(scroller.scrollTop).toBe(bottom());
@@ -873,7 +875,7 @@ describe('ChatArea scroll lock', () => {
     });
     act(() => {
       geometry.scrollHeight = 1200;
-      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [{ ...userEntry(1), sessionId: 's-9' }] });
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([{ ...userEntry(1), sessionId: 's-9' }]) });
     });
     expect(scroller.scrollTop).toBe(bottom());
     grow(1);

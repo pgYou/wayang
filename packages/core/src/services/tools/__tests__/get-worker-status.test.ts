@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getWorkerStatusTool } from '@/services/tools/get-worker-status';
-import { readWorkerTranscript, readWorkerTranscriptWindow } from '@/services/worker-transcript';
+import { existsSync } from 'node:fs';
 import { readWorkerConversationTool } from '@/services/tools/read-worker-conversation';
 import type { ActiveWorkerInfo, TaskDetail, WorkerLiveStatus } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '@/infra/persistence/append-only-list';
 import { makeTask } from '@/__tests__/helpers';
 import {
   createTranscriptFixture,
+  listOf,
   makeEntry,
   makeIncidentTranscript,
   type TranscriptFixture,
@@ -52,38 +54,54 @@ function activeWorker(overrides: Partial<ActiveWorkerInfo> = {}): ActiveWorkerIn
   };
 }
 
-function makeTool(opts: {
+interface Wiring {
   workers?: ActiveWorkerInfo[];
   tasks?: TaskDetail[];
   live?: Record<string, WorkerLiveStatus>;
-  /** Live in-memory conversations keyed by ENGINE worker id. */
+  /** Conversations of live workers, keyed by engine worker id. */
   memory?: Record<string, ConversationEntry[]>;
-  /** Transcript directory ids keyed by ENGINE worker id. */
+  /** Conversation directory ids keyed by ENGINE worker id. */
   transcriptIds?: Record<string, string>;
-} = {}) {
+}
+
+/**
+ * Resolve a worker's conversation the way the engine does (issue #124): the
+ * live worker's list first; otherwise the one filed under the id the task
+ * remembers; otherwise nothing.
+ */
+function resolverFor(opts: Wiring): (workerId: string) => AppendOnlyList<ConversationEntry> | undefined {
+  const live = new Map<string, AppendOnlyList<ConversationEntry>>();
+  return (workerId) => {
+    const memory = opts.memory?.[workerId];
+    if (memory !== undefined) {
+      let list = live.get(workerId);
+      if (list === undefined) {
+        list = listOf(memory);
+        live.set(workerId, list);
+      }
+      return list;
+    }
+    const task = opts.tasks?.find((t) => t.workerSessionId === workerId || t.workerTranscriptId === workerId);
+    const dirId = opts.transcriptIds?.[workerId] ?? task?.workerTranscriptId
+      ?? (existsSync(fx.transcriptPath(workerId)) ? workerId : undefined);
+    return dirId === undefined ? undefined : fx.list(dirId);
+  };
+}
+
+function makeTool(opts: Wiring = {}) {
   return getWorkerStatusTool({
     listWorkers: () => opts.workers ?? [],
     listTasks: () => opts.tasks ?? [],
-    readTranscript: (workerId) => readWorkerTranscript(fx.sessionDir, workerId),
-    getWorkerConversationByWorkerId: (workerId) => opts.memory?.[workerId],
-    getWorkerTranscriptId: (workerId) => opts.transcriptIds?.[workerId],
+    resolveConversation: resolverFor(opts),
     getLiveStatus: (workerId) => opts.live?.[workerId],
     now: () => NOW,
   });
 }
 
 /** Same wiring, on the read_worker_conversation side, for cross-tool checks. */
-function makeConversationTool(opts: {
-  workers?: ActiveWorkerInfo[];
-  tasks?: TaskDetail[];
-  memory?: Record<string, ConversationEntry[]>;
-  transcriptIds?: Record<string, string>;
-} = {}) {
+function makeConversationTool(opts: Wiring = {}) {
   return readWorkerConversationTool({
-    sessionDir: fx.sessionDir,
-    getWorkerConversationByWorkerId: (workerId) => opts.memory?.[workerId],
-    getWorkerTranscriptId: (workerId) => opts.transcriptIds?.[workerId],
-    readTranscriptWindow: (workerId, readOpts) => readWorkerTranscriptWindow(fx.sessionDir, workerId, readOpts),
+    resolveConversation: resolverFor(opts),
     listWorkers: () => opts.workers ?? [],
     listTasks: () => opts.tasks ?? [],
     now: () => NOW,
@@ -219,13 +237,11 @@ describe('getWorkerStatusTool', () => {
   });
 });
 
-describe('getWorkerStatusTool — activity source resolution (engine id vs transcript dir id)', () => {
+describe('getWorkerStatusTool — one conversation for a live and for an ended worker', () => {
   /**
-   * Production shape: the ENGINE tracks the worker as w-…, while its
-   * transcript lives under the worker INSTANCE's own id (cw-…/agent-…).
-   * Before the layered resolution this tool read workers/<engine-id>/,
-   * which never exists — busy workers reported lastActivityAt=null and
-   * entries=0 while read_worker_conversation showed full activity.
+   * Older sessions: the ENGINE tracked the worker as w-…, while its
+   * conversation was filed under the worker INSTANCE's own id (cw-…/agent-…)
+   * that the task remembers. Either way the tool reads the same list.
    */
   function freshMemory(): ConversationEntry[] {
     return [
@@ -238,7 +254,7 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     ] as unknown as ConversationEntry[];
   }
 
-  it('live worker keyed by the engine id reads its in-memory conversation, not a missing disk path', async () => {
+  it('a live worker keyed by the engine id reads its own conversation', async () => {
     // A stale on-disk copy exists under the INSTANCE id; nothing under w-1.
     fx.writeTranscript('cw-1', entries);
     const tool = makeTool({
@@ -253,7 +269,7 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     const status = readStatus(await exec(tool, { workerId: 'w-1' }));
     expect(status.status).toBe('running');
     expect(status.live).toBe(true);
-    expect(status.activitySource).toBe('memory');
+    expect(status.activitySource).toBe('conversation');
     expect(status.entries).toBe(3);
     // Freshest entry is 1s old — well within the 5s freshness requirement.
     expect(status.lastActivityAgoMs).toBe(1000);
@@ -262,7 +278,7 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     expect(status.lastEntryType).toBe('assistant');
   });
 
-  it('live worker with no in-memory entries falls back to the instance-id transcript directory', async () => {
+  it('reads the conversation an older session filed under the instance id', async () => {
     fx.writeTranscript('cw-1', entries);
     const tool = makeTool({
       workers: [activeWorker({ workerId: 'w-1' })],
@@ -273,13 +289,13 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     });
 
     const status = readStatus(await exec(tool, { workerId: 'w-1' }));
-    expect(status.activitySource).toBe('disk');
+    expect(status.activitySource).toBe('conversation');
     expect(status.entries).toBe(21);
     expect(status.currentTool).toBe('bash');
     expect(status.lastEntryType).toBe('system');
   });
 
-  it('entries match read_worker_conversation totalEntries for the same worker (memory and disk)', async () => {
+  it('entries match read_worker_conversation totalEntries for the same worker', async () => {
     fx.writeTranscript('cw-1', entries);
     const opts = {
       workers: [activeWorker({ workerId: 'w-1' })],
@@ -291,15 +307,12 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     };
     const status = readStatus(await exec(makeTool(opts), { workerId: 'w-1' }));
     const meta = readTranscriptMeta(await exec(makeConversationTool(opts), { workerId: 'w-1' }));
-    expect(meta.source).toBe('memory');
     expect(meta.totalEntries).toBe(status.entries);
 
-    const diskOpts = { ...opts, memory: undefined };
-    const diskStatus = readStatus(await exec(makeTool(diskOpts), { workerId: 'w-1' }));
-    const diskMeta = readTranscriptMeta(await exec(makeConversationTool(diskOpts), { workerId: 'w-1' }));
-    expect(diskMeta.source).toBe('disk');
-    expect(diskMeta.transcriptId).toBe('cw-1');
-    expect(diskMeta.totalEntries).toBe(diskStatus.entries);
+    const filedOpts = { ...opts, memory: undefined };
+    const filedStatus = readStatus(await exec(makeTool(filedOpts), { workerId: 'w-1' }));
+    const filedMeta = readTranscriptMeta(await exec(makeConversationTool(filedOpts), { workerId: 'w-1' }));
+    expect(filedMeta.totalEntries).toBe(filedStatus.entries);
   });
 
   it('finished worker resolves the transcript through the task persisted workerTranscriptId', async () => {
@@ -318,7 +331,7 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     const status = readStatus(await exec(tool, { workerId: 'w-1' }));
     expect(status.status).toBe('completed');
     expect(status.live).toBe(false);
-    expect(status.activitySource).toBe('disk');
+    expect(status.activitySource).toBe('conversation');
     expect(status.entries).toBe(21);
     expect(status.lastActivityAt).toBe(Date.parse(String((entries[entries.length - 1] as any).timestamp)));
     expect(status.runningForMs).toBe(571_000);
@@ -340,11 +353,11 @@ describe('getWorkerStatusTool — activity source resolution (engine id vs trans
     const status = readStatus(await exec(tool, { workerId: 'w-1' }));
     expect(status.status).toBe('idle');
     expect(status.idleSince).toBe(NOW - 60_000);
-    expect(status.activitySource).toBe('memory');
+    expect(status.activitySource).toBe('conversation');
     expect(status.entries).toBe(3);
   });
 
-  it('a tracked worker that wrote nothing: source=none, null activity — distinct from a type that tracks nothing', async () => {
+  it('a tracked worker that wrote nothing: no conversation, null activity — distinct from a type that tracks nothing', async () => {
     // Puppet: activity fields null because there are no entries yet, while
     // streamEnded/resultReceived null mean the TYPE does not record them.
     const puppet = readStatus(await exec(makeTool({

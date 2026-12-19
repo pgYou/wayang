@@ -10,6 +10,9 @@ import { ChatPage } from '../chat-page';
 import { StoreProvider, createUiStore } from '@/renderer/main-window/stores/ui-store';
 import { editorOf, sendText, type as typeInto } from '../prompt-editor/__tests__/editor-harness';
 
+/** A conversation slice value as the server sends it: a tail page (issue 124). */
+const page = (entries: unknown[]): unknown => ({ entries, pending: null, before: null, after: null, found: true });
+
 /**
  * worker 面板在 chat 页上的接线。整页左右两块：左块 = header + 对话区（对话列表 → 卡片面板，
  * 顺序固定），右块 = worker 侧边页，通到窗口顶（header 不延伸过去）。
@@ -52,7 +55,12 @@ describe('ChatPage — worker panel', () => {
       abort: idle,
       answerInquiry: idle,
       cancelTask: idle,
-      readWorkerConversation: async () => ({ entries: [], total: 0, head: null, found: false }),
+      // A worker's conversation is followed by subscription (issue 124): the
+      // opening page comes back from subscribe; nothing is ever pushed here.
+      subscribeWorkerConversation: async () => ({ key: 'worker::conversation', page: page([]) }),
+      unsubscribeWorkerConversation: idle,
+      readList: async () => page([]),
+      locateList: idle,
       listSessions: async () => [],
     };
     container = document.createElement('div');
@@ -168,7 +176,7 @@ describe('ChatPage — worker panel', () => {
       message: { role: 'user', content: '帮我把日志库清理一下' },
     };
     act(() => {
-      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: [user] });
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: page([user]) });
     });
     const column = container.querySelector('.wayang-chat-column') as HTMLElement;
     expect(column).not.toBeNull();

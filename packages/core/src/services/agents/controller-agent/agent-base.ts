@@ -8,9 +8,8 @@ import { ContextManager } from '../context-manager';
 import type { ControllerAgentState } from '../controller-state';
 import type { ToolSet } from 'ai';
 import type { Logger } from '../../../infra/logger';
-import type { ContextUsage, ContextLastUsage } from '@wayang-ai/protocol';
-import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
-import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
+import type { ContextUsage } from '@wayang-ai/protocol';
+import { lastStepUsage, normalizeStepUsage } from '../../conversation/list-read';
 import { buildLlmCallStartPayload, debugLoggingEnabled } from '../utils/llm-call-logging';
 import { recordToolCalls, ToolCallRecorder } from '../utils/tool-call-recorder';
 import { wrapReadBudget, TurnReadBudget } from '../utils/turn-read-budget';
@@ -44,8 +43,6 @@ export class ControllerAgentBase extends BaseAgent {
    * the repair hook and add_task skips its note.
    */
   protected readonly titleRepairTracker?: TitleRepairTracker;
-  /** Turn id of the most recent run — used to stamp late error entries. */
-  protected lastTurnId: string | null = null;
   /**
    * Summarizing compactions since restore. The worker's per-run budget is
    * per task; the controller's analog is the session: a context that keeps
@@ -61,19 +58,6 @@ export class ControllerAgentBase extends BaseAgent {
    * construction; undefined only when the context carries no workspace dir.
    */
   protected readonly workspaceSlug?: string;
-  /**
-   * True once THIS turn's interrupt record has been persisted
-   * (recordUserAbort). Step finishes landing after that point would append
-   * behind the interrupt marker — the turn is closed, drop them. Checked by
-   * the onStep guard INSTEAD of the abort signal: the signal flips the moment
-   * the user presses ESC, but a step that was already executing completes
-   * normally afterwards (ai SDK enqueues finish-step only after the step's
-   * tools ran to completion), so it still carries complete toolCalls +
-   * toolResults and must be persisted (design §3.5) — dropping it would lose
-   * the add_task toolCall/taskId link and make the interrupted turn look
-   * cancelled while its workers are still running.
-   */
-  protected turnInterruptRecorded = false;
 
   constructor(
     ctx: SystemContext,
@@ -153,38 +137,19 @@ export class ControllerAgentBase extends BaseAgent {
     // window: pass the context manager's (the model's, or the 256k default).
     await this.state.restore(this.contextManager.getContextWindowTokens());
     this.compactionsSinceRestore = 0;
-    // Backfill the restored summary into the context manager so getMessages()
-    // prepends it and the verbatim zone covers the sliced window.
-    const summary = this.state.get<string>('compactSummary');
-    if (summary) {
-      this.contextManager.restoreCompact(summary);
-    }
+    // The LLM zone starts where the restore put it — the records all stay in
+    // the list; the context manager only holds the start position. A restored
+    // compaction needs nothing else: its summary rides on the marker inside
+    // the zone and is shaped into the request by the converter.
+    this.contextManager.adoptStart(this.state.contextStart);
     // Seed the compaction check with the last real prompt size, so the cold
     // start check (supervisor) sees real usage instead of only the estimate.
     // Skipped when a compaction happened after that step — its usage
     // describes the pre-compaction prompt and would re-trigger compaction.
-    const seeded = this.lastUsageSinceCompaction();
+    const seeded = lastStepUsage(this.state.conversation, { since: 'lastCompaction' });
     if (seeded) this.contextManager.reportRealUsage(seeded.inputTokens);
     // Seed the status bar's context usage from the restored history.
     this.updateContextUsage(seeded ? { inputTokens: seeded.inputTokens } : undefined);
-  }
-
-  /**
-   * Provider usage of the newest assistant step that comes after the last
-   * compaction marker, if any.
-   */
-  private lastUsageSinceCompaction(): ContextLastUsage | undefined {
-    const conversation = this.state.get<ConversationEntry[]>('conversation') ?? [];
-    for (let i = conversation.length - 1; i >= 0; i--) {
-      const entry = conversation[i]!;
-      if (entry.type === EEntryType.System && entry.subtype === ESystemSubtype.Compact && entry.compactMeta) {
-        return undefined;
-      }
-      if (entry.type !== EEntryType.Assistant) continue;
-      const usage = this.toLastUsage(entry.message.usage);
-      if (usage) return usage;
-    }
-    return undefined;
   }
 
   /**
@@ -208,7 +173,7 @@ export class ControllerAgentBase extends BaseAgent {
     // Last provider usage: prefer the newest assistant entry in the conversation
     // (which already covers the step that just finished AND restore), falling
     // back to the step usage handed in when the entry has no usage yet.
-    const lastUsage = this.findLastStepUsage() ?? this.toLastUsage(stepUsage);
+    const lastUsage = lastStepUsage(this.state.conversation) ?? normalizeStepUsage(stepUsage);
     const usage: ContextUsage = {
       usedTokens,
       contextWindowTokens,
@@ -218,36 +183,6 @@ export class ControllerAgentBase extends BaseAgent {
       ...(lastUsage && { lastUsage }),
     };
     this.state.set('dynamicState.contextUsage', usage);
-  }
-
-  /** Newest provider-reported usage in the conversation, if any. */
-  private findLastStepUsage(): ContextLastUsage | undefined {
-    const conversation = this.state.get<ConversationEntry[]>('conversation') ?? [];
-    for (let i = conversation.length - 1; i >= 0; i--) {
-      const entry = conversation[i]!;
-      if (entry.type !== EEntryType.Assistant) continue;
-      const usage = this.toLastUsage(entry.message.usage);
-      if (usage) return usage;
-    }
-    return undefined;
-  }
-
-  /** Normalize a step usage payload, or undefined when the provider gave none. */
-  private toLastUsage(usage?: {
-    inputTokens?: number;
-    outputTokens?: number;
-    cachedInputTokens?: number;
-  }): ContextLastUsage | undefined {
-    if (!usage) return undefined;
-    const { inputTokens, outputTokens, cachedInputTokens } = usage;
-    if (inputTokens === undefined && outputTokens === undefined && cachedInputTokens === undefined) {
-      return undefined;
-    }
-    return {
-      inputTokens: inputTokens ?? 0,
-      outputTokens: outputTokens ?? 0,
-      cachedInputTokens: cachedInputTokens ?? 0,
-    };
   }
 
   /** Check if context needs compaction. */
@@ -281,13 +216,11 @@ export class ControllerAgentBase extends BaseAgent {
           'Compaction limit reached — truncating history instead of summarizing',
         );
         truncateHistoryHalf({
-          state: this.state,
           contextManager: this.contextManager,
           logger: this.logger,
         });
       } else {
         const result = await compactContext({
-          state: this.state,
           contextManager: this.contextManager,
           model: this.model,
           modelName: this.resolvedModel.modelName,

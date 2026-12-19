@@ -6,21 +6,21 @@
  * public class name, the `create()` factory and the session/inquiry/UI API.
  */
 import { ControllerAgentState } from './controller-state';
-import { applyTurnEnvelope, type TurnEnvelope } from './utils/entry-envelope';
+import type { TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder } from './utils/tool-call-recorder';
 import { generateId } from '../../utils/id';
 import { nowISO } from '../../utils/time';
 import { join } from 'node:path';
 import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
-import type { ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
+import type { AssistantEntry, ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import type { StateEvent } from '../../infra/state/base-state';
-import type { Subscribable } from '@wayang-ai/protocol/types/subscribable';
+import type { Subscribable, SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 
 import { loadControllerRules } from './prompts/index';
 import { createControllerTools } from '../tools/index';
-import { readWorkerTranscript, readWorkerTranscriptWindow } from '../worker-transcript';
 import { ensureGeneralWorkspace, resolveGeneralWorkspace } from '../../infra/general-workspace';
 import { resolveTurnReadBudget, type ControllerReadLimit } from './utils/turn-read-budget';
 import { homedir } from 'node:os';
@@ -108,18 +108,9 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       validateWorkerWorkspace: (workerId: string, workspacePath: string) => engine.validateWorkerWorkspace(workerId, workspacePath),
       listTasks: (status?: TaskDetail['status']) => engine.list(status),
       getTask: (taskId: string) => engine.get(taskId),
-      getWorkerConversation: (taskId: string) => engine.getWorkerConversation(taskId),
-      // On-disk transcript access (issue #16): survives worker disposal, so a
-      // finished/cancelled worker's scene stays readable by the controller.
-      readTranscript: (workerId: string) => readWorkerTranscript(ctx.sessionDir, workerId),
-      // Layered transcript access (issue #16 review): while the engine tracks
-      // the worker, its live in-memory conversation is the source; the on-disk
-      // jsonl lives under the worker instance's OWN id (agent-/cw-…), which
-      // the engine exposes and tasks persist as workerTranscriptId.
-      getWorkerConversationByWorkerId: (workerId: string) => engine.getWorkerConversationByWorkerId(workerId),
-      getWorkerTranscriptId: (workerId: string) => engine.getWorkerTranscriptId(workerId),
-      readTranscriptWindow: (workerId: string, opts) => readWorkerTranscriptWindow(ctx.sessionDir, workerId, opts),
-      sessionDir: ctx.sessionDir,
+      // A worker's conversation outlives the worker (issue #16 / #124): the
+      // engine resolves the same list for a running and for an ended worker.
+      resolveWorkerConversation: (workerId: string, taskId?: string) => engine.resolveWorkerConversation(workerId, taskId),
       getActiveWorkers: () => engine.getActiveWorkers(),
       getWorkerLiveStatus: (workerId: string) => engine.getWorkerLiveStatus(workerId),
       cancelTask: (taskId: string) => engine.cancel(taskId),
@@ -194,7 +185,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
 
   /** Surface an error in the UI as a system conversation entry. */
   reportError(message: string): void {
-    this.state.set('dynamicState.streamingEntries', []);
     const errTs = nowISO();
     const entry: ConversationEntry = {
       type: EEntryType.System,
@@ -208,12 +198,20 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       startedAt: errTs,
       endedAt: errTs,
     };
-    // Attach to the most recent turn so the error is grouped with the run that
-    // failed (reportError fires from the controller loop's catch path).
-    applyTurnEnvelope(entry, this.lastTurnId !== null
-      ? { turnId: this.lastTurnId, actor: { kind: 'controller', id: this.id } }
-      : undefined);
-    this.state.append('conversation', entry);
+    // The state attaches it to the current turn, so the error is grouped with
+    // the run that failed (reportError fires from the controller loop's catch
+    // path, before any later turn begins).
+    this.state.appendEntry(entry);
+  }
+
+  /** This agent's conversation — the list that lives as long as the session (issue #124). */
+  get conversationList(): AppendOnlyList<ConversationEntry> {
+    return this.state.conversation;
+  }
+
+  /** The entry being generated, as the page should show it; null when nothing is being generated. */
+  pendingEntry(): AssistantEntry | null {
+    return this.state.pendingEntry();
   }
 
   /** Read-only turn index over the controller conversation. */
@@ -228,8 +226,8 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
 
   // --- Subscribable ---
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.state.on(path, callback);
+  subscribe(path: string, callback: (event: StateEvent) => void, options?: SubscribeOptions): () => void {
+    return this.state.on(path, callback, options);
   }
 
   getSnapshot<T>(path: string): T {

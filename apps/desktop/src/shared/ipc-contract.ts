@@ -17,10 +17,13 @@ import type {
   ControllerSignal,
   ConversationEntry,
   InquireQuestion,
+  ListLocation,
+  ListLocateRequest,
+  ListPage,
+  ListReadRequest,
   PendingInquiry,
   TaskDetail,
   WayangConfig,
-  WorkerConversationPage,
 } from '@wayang-ai/protocol';
 import type { OnboardState } from './onboard';
 import type { ImportCliConfigResult } from './config-envelope';
@@ -41,10 +44,14 @@ export type { OnboardState, ImportCliConfigResult };
  * CONTEXT_USAGE_STATE_PATH literal ('dynamicState.contextUsage') — the
  * shared layer cannot import core (preload/renderer boundary), the pin test
  * keeps the two literals equal.
+ *
+ * `controllerAgent:conversation` is a list slice (issue #124): what flows
+ * is a tail page first, then deltas — never the whole array. A worker's
+ * conversation is the same kind of slice, subscribed on demand (see
+ * IPC.subscribeWorkerConversation) under `workerConversationKey`.
  */
 export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['controllerAgent', 'conversation'],
-  ['controllerAgent', 'dynamicState.streamingEntries'],
   ['controllerAgent', 'dynamicState.busy'],
   ['controllerAgent', 'runtimeState.pendingInquiry'],
   ['controllerAgent', 'dynamicState.contextUsage'],
@@ -61,7 +68,6 @@ export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
 /** Renderer-side slice key map — every value is `${target}:${path}` from the table above. */
 export const SLICE = {
   conversation: 'controllerAgent:conversation',
-  streaming: 'controllerAgent:dynamicState.streamingEntries',
   busy: 'controllerAgent:dynamicState.busy',
   pendingInquiry: 'controllerAgent:runtimeState.pendingInquiry',
   contextUsage: 'controllerAgent:dynamicState.contextUsage',
@@ -81,6 +87,16 @@ export function sliceKey(target: string, path: string): string {
   return `${target}:${path}`;
 }
 
+/** The `target` a worker conversation's state updates carry. */
+export function workerConversationTarget(workerId: string): string {
+  return `worker:${workerId}`;
+}
+
+/** The slice key of one worker's conversation (issue #124). */
+export function workerConversationKey(workerId: string): string {
+  return sliceKey(workerConversationTarget(workerId), 'conversation');
+}
+
 /* ------------------------------------------------------------------ *
  * Channel names — the only string channel literals in the app (§2.2)
  * ------------------------------------------------------------------ */
@@ -94,8 +110,14 @@ export const IPC = {
   respondPermission: 'wayang:respondPermission',
   listTasks: 'wayang:listTasks',
   cancelTask: 'wayang:cancelTask',
-  /** A worker's conversation from an entry offset on (live while tracked, else its on-disk transcript). */
-  readWorkerConversation: 'wayang:readWorkerConversation',
+  /** Read one page of a conversation by cursor (issue #124): the controller's or a worker's. */
+  readList: 'wayang:readList',
+  /** The cursor of an entry or of a turn's first entry in a conversation (issue #124). */
+  locateList: 'wayang:locateList',
+  /** Follow a live worker's conversation (issue #124): a tail page first, then deltas on `wayang:state`. */
+  subscribeWorkerConversation: 'wayang:subscribeWorkerConversation',
+  /** Stop following a worker's conversation (the last subscriber ends the server subscription). */
+  unsubscribeWorkerConversation: 'wayang:unsubscribeWorkerConversation',
   contextUsage: 'wayang:contextUsage',
   /** Full snapshot pull (§2.7): first-paint hydration and refresh replay. */
   getInitialState: 'wayang:getInitialState',
@@ -236,10 +258,17 @@ export interface ReadConfigResult {
  * `taskId` lets the server locate the on-disk transcript once the worker is
  * no longer tracked (it is filed under the task's `workerTranscriptId`).
  */
-export interface ReadWorkerConversationRequest {
+/** `wayang:subscribeWorkerConversation` arguments: which worker, and how many entries the opening page carries. */
+export interface SubscribeWorkerConversationRequest {
   workerId: string;
-  offset: number;
-  taskId?: string;
+  limit?: number;
+}
+
+/** `wayang:subscribeWorkerConversation` result: where the events land, and the opening tail page. */
+export interface SubscribedWorkerConversation {
+  /** The slice key `wayang:state` updates arrive under. */
+  key: string;
+  page: ListPage;
 }
 
 /** `wayang:chooseDirectory` payload (§4.3 工作项②): picked path or null. */
@@ -290,7 +319,10 @@ export interface IpcInvokeContract {
   };
   [IPC.listTasks]: { args: [status?: TaskDetail['status']]; result: TaskDetail[] };
   [IPC.cancelTask]: { args: [taskId: string]; result: void };
-  [IPC.readWorkerConversation]: { args: [request: ReadWorkerConversationRequest]; result: WorkerConversationPage };
+  [IPC.readList]: { args: [request: ListReadRequest]; result: ListPage };
+  [IPC.locateList]: { args: [request: ListLocateRequest]; result: ListLocation };
+  [IPC.subscribeWorkerConversation]: { args: [request: SubscribeWorkerConversationRequest]; result: SubscribedWorkerConversation };
+  [IPC.unsubscribeWorkerConversation]: { args: [workerId: string]; result: void };
   [IPC.contextUsage]: { args: []; result: ContextUsage | null };
   /**
    * The full renderer initial state (§2.7): every subscribed slice's current
@@ -348,6 +380,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const requireString = (value: unknown, label: string): string | null =>
   typeof value === 'string' ? null : `${label} must be a string`;
 
+/** A conversation reference is `'controller'` or `{ worker: workerId, taskId? }` (issue #124). */
+const validateListRef = (value: unknown, channel: string): string | null => {
+  if (value === 'controller') return null;
+  if (!isRecord(value)) return `${channel} request must be 'controller' or an object`;
+  const request = value as { list?: unknown; before?: unknown; from?: unknown; limit?: unknown };
+  if (request.list === 'controller') return null;
+  if (!isRecord(request.list) || typeof request.list.worker !== 'string' || request.list.worker.length === 0) {
+    return `${channel} list must be 'controller' or { worker: workerId }`;
+  }
+  if (request.before !== undefined && request.before !== null && typeof request.before !== 'string') return `${channel} before must be a cursor string`;
+  if (request.from !== undefined && request.from !== null && typeof request.from !== 'string') return `${channel} from must be a cursor string`;
+  if (request.limit !== undefined && (typeof request.limit !== 'number' || !Number.isInteger(request.limit) || request.limit < 1)) {
+    return `${channel} limit must be a positive integer`;
+  }
+  return null;
+};
+
 export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>> = {
   [IPC.sendInput]: (args) => {
     if (args.length !== 1) return 'sendInput takes exactly one argument';
@@ -376,16 +425,34 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
     if (args.length !== 1) return 'cancelTask takes exactly one argument';
     return requireString(args[0], 'cancelTask taskId');
   },
-  [IPC.readWorkerConversation]: (args) => {
-    if (args.length !== 1) return 'readWorkerConversation takes exactly one argument';
-    const request = args[0];
-    if (!isRecord(request)) return 'readWorkerConversation request must be an object';
-    if (typeof request.workerId !== 'string' || request.workerId.length === 0) return 'readWorkerConversation workerId must be a non-empty string';
-    if (typeof request.offset !== 'number' || !Number.isInteger(request.offset) || request.offset < 0) {
-      return 'readWorkerConversation offset must be a non-negative integer';
+  [IPC.readList]: (args) => {
+    if (args.length !== 1) return 'readList takes exactly one argument';
+    return validateListRef(args[0], 'readList');
+  },
+  [IPC.locateList]: (args) => {
+    if (args.length !== 1) return 'locateList takes exactly one argument';
+    const problem = validateListRef(args[0], 'locateList');
+    if (problem) return problem;
+    if ((args[0] as Record<string, unknown>).id === undefined && (args[0] as Record<string, unknown>).turnId === undefined) {
+      return 'locateList needs an id or a turnId';
     }
-    if (request.taskId !== undefined && typeof request.taskId !== 'string') return 'readWorkerConversation taskId must be a string';
     return null;
+  },
+  [IPC.subscribeWorkerConversation]: (args) => {
+    if (args.length !== 1) return 'subscribeWorkerConversation takes exactly one argument';
+    const request = args[0];
+    if (!isRecord(request)) return 'subscribeWorkerConversation request must be an object';
+    if (typeof request.workerId !== 'string' || request.workerId.length === 0) {
+      return 'subscribeWorkerConversation workerId must be a non-empty string';
+    }
+    if (request.limit !== undefined && (typeof request.limit !== 'number' || !Number.isInteger(request.limit) || request.limit < 1)) {
+      return 'subscribeWorkerConversation limit must be a positive integer';
+    }
+    return null;
+  },
+  [IPC.unsubscribeWorkerConversation]: (args) => {
+    if (args.length !== 1) return 'unsubscribeWorkerConversation takes exactly one argument';
+    return typeof args[0] === 'string' && args[0].length > 0 ? null : 'unsubscribeWorkerConversation workerId must be a non-empty string';
   },
   [IPC.contextUsage]: (args) => (args.length === 0 ? null : 'contextUsage takes no arguments'),
   [IPC.getInitialState]: (args) => (args.length === 0 ? null : 'getInitialState takes no arguments'),

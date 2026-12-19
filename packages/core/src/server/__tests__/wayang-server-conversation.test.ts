@@ -20,7 +20,7 @@ const supervisorStub = {
   controllerAgent: { subscribe: () => () => {}, getSnapshot: () => undefined },
   signalQueue: { subscribe: () => () => {}, getSnapshot: () => [] },
   engine: { subscribe: () => () => {}, getSnapshot: () => [] },
-  ctx: { sessionId: 'sess-rpc', sessionDir: '/tmp/sess-rpc', workspaceDir: '/tmp/ws' },
+  ctx: { hooks: new LifecycleHooks(), sessionId: 'sess-rpc', sessionDir: '/tmp/sess-rpc', workspaceDir: '/tmp/ws' },
   restore: vi.fn(async () => {}),
   start: vi.fn(async () => {}),
   shutdown: vi.fn(async () => {}),
@@ -38,6 +38,7 @@ vi.mock('@/services/supervisor', () => ({
 }));
 
 import { runWayangServer } from '../wayang-server';
+import { LifecycleHooks } from '@/services/lifecycle-hooks';
 import { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
