@@ -7,7 +7,10 @@ export type { StateEvent };
 
 // --- Persistence declaration -- -
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- state-tree root is intentionally untyped at this layer; typed reads happen via get<T>() at call sites (changing the default cascades across every bare get() in the repo)
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * The state tree is intentionally untyped at this layer: typed reads happen via get<T>() at call
+ * sites, and the persistence declarations mirror whatever shape each concrete state class holds.
+ */
 type AnyData = Record<string, any>;
 
 /**
@@ -16,7 +19,6 @@ type AnyData = Record<string, any>;
  * 直接给 MutableObject；盘上写的内容和字段不一样时，再带一个 `project`
  * （信号快照就是这种：state 里只有 `signals`，盘上要写 `{ signals, idHighWaterMark }`）。
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- field values are the concrete state class's data shape; the declaration stays permissive
 export type ObjectField<V> = MutableObject<V> | { object: MutableObject<any>; project: (value: V, data: AnyData) => unknown };
 
 /**
@@ -24,7 +26,6 @@ export type ObjectField<V> = MutableObject<V> | { object: MutableObject<any>; pr
  * 绝不重写文件——否则之前追加进去的历史就没了。
  * `beforeAppend` 在追加前给记录盖章（对话的 `v` / `parentId`）。
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- entry shape is the concrete list's element type; the declaration stays permissive
 export type ListField<V> = (V extends readonly (infer E)[] ? AppendOnlyList<E> : never)
   | { list: AppendOnlyList<any>; beforeAppend?: (entry: any, current: any[]) => any };
 
@@ -35,17 +36,16 @@ export interface StatePersistence<Data extends AnyData = AnyData> {
 }
 
 /** `lists` 声明展开后的样子：列表本身，加上追加前的盖章（没有就是不加）。 */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the list declaration's element type is the concrete state class's concern
 type ListDeclaration = { list: AppendOnlyList<any>; beforeAppend?: (entry: any, current: any[]) => any };
 
 // --- BaseWayangState ---
 
 export abstract class BaseWayangState<Data extends AnyData = AnyData> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- state-tree root is intentionally untyped at this layer; typed reads happen via get<T>() at call sites (changing the default cascades across every bare get() in the repo)
   protected data: Record<string, any>;
   private readonly objectFields = new Map<string, ObjectField<any>>();
   private readonly listFields = new Map<string, ListDeclaration>();
   private subscriptions = new Map<string, Set<(event: StateEvent) => void>>();
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 
   constructor(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors `data`'s untyped state-tree root

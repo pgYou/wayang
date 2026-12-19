@@ -16,7 +16,6 @@ import type {
   SignalSnapshot,
   TasksSnapshot,
   WorkerPersistence,
-  WorkerRuntimeState,
 } from './persistence-manager';
 import type { SessionMeta } from '../session-helpers';
 import { JsonlAppendOnlyList } from './jsonl-append-only-list';
@@ -51,7 +50,7 @@ export class FilePersistenceManager implements PersistenceManager {
     this.sessionMeta = new JsonMutableObject('sessionMeta', join(sessionDir, 'meta.json'));
     this.tasks = new JsonMutableObject('tasks', join(sessionDir, 'tasks.json'));
     this.signals = new JsonMutableObject('signals', join(sessionDir, 'signals.json'));
-    this.signalHistory = new JsonlAppendOnlyList('signalHistory', join(sessionDir, 'signals.jsonl'));
+    this.signalHistory = new JsonlAppendOnlyList('signalHistory', join(sessionDir, 'signals.jsonl'), { idOf: (entry) => String(entry.seq) });
   }
 
   addWorker(sessionId: string): WorkerPersistence {

@@ -7,7 +7,16 @@
  */
 
 import type { ConversationEntry } from '@wayang-ai/protocol';
-import type { AppendOnlyList } from '@/infra/persistence/append-only-list';
+import {
+  encodeCursor,
+  decodeCursor,
+  ListCursorError,
+  type AppendOnlyList,
+  type ListCursor,
+  type ListPage,
+  type ListPageOptions,
+  type PendingEntry,
+} from '@/infra/persistence/append-only-list';
 import type { MutableObject } from '@/infra/persistence/mutable-object';
 import type {
   ControllerRuntimeState,
@@ -22,8 +31,12 @@ import type { SessionMeta } from '@/infra/session-helpers';
 
 export class MemoryAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
   private readonly entries: T[] = [];
+  private pendingEntry: T | null = null;
 
-  constructor(readonly name: string) {}
+  constructor(
+    readonly name: string,
+    private readonly idOf: (entry: T) => string | undefined = () => undefined,
+  ) {}
 
   count(): number {
     return this.entries.length;
@@ -37,16 +50,114 @@ export class MemoryAppendOnlyList<T = unknown> implements AppendOnlyList<T> {
     return this.entries.reduce((sum, entry) => sum + JSON.stringify(entry).length + 1, 0);
   }
 
-  append(entry: T): void {
-    this.entries.push(entry);
+  first(): T | null {
+    return this.entries[0] ?? null;
   }
 
-  appendAll(entries: readonly T[]): void {
-    this.entries.push(...entries);
+  last(): T | null {
+    return this.entries.at(-1) ?? null;
+  }
+
+  append(entry: T): T {
+    return this.appendAll([entry])[0];
+  }
+
+  appendAll(entries: readonly T[]): T[] {
+    const stored = entries.map((entry) => JSON.parse(JSON.stringify(entry)) as T);
+    this.entries.push(...stored);
+    return stored;
+  }
+
+  readPage(options: ListPageOptions = {}): ListPage<T> {
+    const count = this.entries.length;
+    if (options.before != null && options.from != null) {
+      throw new ListCursorError('Pass either "before" or "from", not both');
+    }
+    const limit = options.limit ?? count;
+    let start: number;
+    let end: number;
+    if (options.before != null) {
+      end = this.positionOf(options.before) - 1;
+      start = Math.max(1, end - limit + 1);
+    } else if (options.from != null) {
+      start = this.positionOf(options.from);
+      end = Math.min(count, start + limit - 1);
+    } else {
+      end = count;
+      start = Math.max(1, end - limit + 1);
+    }
+    if (count === 0 || start > end) return { entries: [], before: null, after: null };
+    return {
+      entries: this.entries.slice(start - 1, end),
+      before: start === 1 ? null : this.cursorAt(start),
+      after: end >= count ? null : this.cursorAt(end + 1),
+    };
+  }
+
+  readFrom(position: number): T[] {
+    return this.entries.slice(Math.max(0, position - 1));
+  }
+
+  readRange(start: number, end: number): T[] {
+    return this.entries.slice(Math.max(0, start - 1), Math.max(0, end));
   }
 
   readAll(): T[] {
     return [...this.entries];
+  }
+
+  locate(id: string): ListCursor | null {
+    const index = this.entries.findIndex((entry) => this.idOf(entry) === id);
+    return index === -1 ? null : this.cursorAt(index + 1);
+  }
+
+  beginPending(entry: T): PendingEntry<T> {
+    if (this.pendingEntry !== null) {
+      throw new Error(`${this.name}: a pending entry already exists — commit or drop it before beginning another`);
+    }
+    this.pendingEntry = structuredClone(entry);
+    let live = true;
+    const id = this.idOf(entry);
+    return {
+      id,
+      patch: (mutate) => {
+        if (!live) return null;
+        mutate(this.pendingEntry as T);
+        return this.pending();
+      },
+      commit: (final) => {
+        if (!live) return null;
+        const entryToCommit = final ?? (this.pendingEntry as T);
+        if (this.idOf(entryToCommit) !== id) {
+          throw new Error(`${this.name}: commit must keep the pending entry's id`);
+        }
+        this.pendingEntry = null;
+        live = false;
+        return this.append(entryToCommit);
+      },
+      drop: () => {
+        if (!live) return false;
+        this.pendingEntry = null;
+        live = false;
+        return true;
+      },
+    };
+  }
+
+  pending(): T | null {
+    return this.pendingEntry === null ? null : structuredClone(this.pendingEntry);
+  }
+
+  private cursorAt(position: number): ListCursor {
+    return encodeCursor(position, this.idOf(this.entries[position - 1]) ?? '');
+  }
+
+  private positionOf(cursor: ListCursor): number {
+    const { position, id } = decodeCursor(cursor);
+    if (position > this.entries.length || (this.idOf(this.entries[position - 1]) ?? '') !== id) {
+      throw new ListCursorError(`Cursor does not match "${this.name}" at position ${position}`);
+    }
+    return position;
   }
 }
 
@@ -76,11 +187,11 @@ export class MemoryMutableObject<T = unknown> implements MutableObject<T> {
 
 export class MemoryPersistenceManager implements PersistenceManager {
   readonly controllerRuntime = new MemoryMutableObject<ControllerRuntimeState>('controllerRuntime');
-  readonly controllerConversation = new MemoryAppendOnlyList<ConversationEntry>('controllerConversation');
+  readonly controllerConversation = new MemoryAppendOnlyList<ConversationEntry>('controllerConversation', (e) => e.uuid);
   readonly sessionMeta = new MemoryMutableObject<SessionMeta>('sessionMeta');
   readonly tasks = new MemoryMutableObject<TasksSnapshot>('tasks');
   readonly signals = new MemoryMutableObject<SignalSnapshot>('signals');
-  readonly signalHistory = new MemoryAppendOnlyList<SignalHistoryEntry>('signalHistory');
+  readonly signalHistory = new MemoryAppendOnlyList<SignalHistoryEntry>('signalHistory', (e) => String(e.seq));
   readonly workers: Record<string, WorkerPersistence> = Object.create(null);
 
   addWorker(sessionId: string): WorkerPersistence {
@@ -89,7 +200,7 @@ export class MemoryPersistenceManager implements PersistenceManager {
       group = {
         id: sessionId,
         runtime: new MemoryMutableObject<WorkerRuntimeState>(`workers[${sessionId}].runtime`),
-        conversation: new MemoryAppendOnlyList<ConversationEntry>(`workers[${sessionId}].conversation`),
+        conversation: new MemoryAppendOnlyList<ConversationEntry>(`workers[${sessionId}].conversation`, (e) => e.uuid),
       };
       this.workers[sessionId] = group;
     }

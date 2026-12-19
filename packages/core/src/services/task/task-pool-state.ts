@@ -1,4 +1,3 @@
-import type { TaskDetail } from '@wayang-ai/protocol';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
 import type { Logger } from '../../infra/logger';
 import type { MutableObject } from '../../infra/persistence/mutable-object';
