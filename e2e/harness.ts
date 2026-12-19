@@ -19,6 +19,7 @@ import {
   type ScriptEntry,
 } from '@/__tests__/fake-openai-provider';
 import type { ControllerSignal, TaskDetail, ActiveWorkerInfo } from '@/types/index';
+import { applyConversationEvent, EMPTY_CONVERSATION_STREAM, type ConversationStream } from '../packages/shared/src/conversation-stream';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI_ENTRY = join(ROOT, 'apps', 'cli', 'dist', 'cli.js');
@@ -151,7 +152,14 @@ export async function setupE2E(script: ScriptEntry[], options: E2EOptions = {}):
   store.subscribe('engine', 'tasks.running', (e) => { state.running = (e.data as TaskDetail[]) ?? []; });
   store.subscribe('engine', 'tasks.history', (e) => { state.history = (e.data as TaskDetail[]) ?? []; });
   store.subscribe('engine', 'activeWorkers', (e) => { state.activeWorkers = (e.data as ActiveWorkerInfo[]) ?? []; });
-  store.subscribe('controllerAgent', 'conversation', (e) => { state.conversation = (e.data as unknown[]) ?? []; });
+  // The conversation subscription speaks in a tail page and then increments
+  // (issue #124); the shared reducer — the one both UIs use — folds them into
+  // the list of loaded entries.
+  let conversation: ConversationStream = EMPTY_CONVERSATION_STREAM;
+  store.subscribe('controllerAgent', 'conversation', (e) => {
+    conversation = applyConversationEvent(conversation, e.data);
+    state.conversation = conversation.entries;
+  });
 
   let disposed = false;
   const setup: E2ESetup = {
