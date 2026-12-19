@@ -306,6 +306,10 @@ async function run(scenario: Scenario, name: string, workers: number, cpuProfile
   // 等最后几条事件落到客户端。
   await sleep(500);
   const totalMs = performance.now() - started;
+  // controller 被信号唤醒后要把手头这轮跑完才处理下一条，完成的信号可能排在后面：
+  // 再等它把 N 条完成信号都写进对话（最多 3 秒），时间线才量得全。总耗时在上面就记下了。
+  const settleBy = performance.now() + 3_000;
+  while (completionSeen.size < workers && performance.now() < settleBy) await sleep(100);
   clearInterval(ping);
   clearInterval(lagProbe);
   histogram.disable();
