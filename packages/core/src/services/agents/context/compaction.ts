@@ -9,10 +9,12 @@
 
 import { generateText, type LanguageModel } from 'ai';
 import type { Logger } from '../../../infra/logger';
-import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { CompactionOutcome, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { COMPACT_MAX_RETRIES, type ContextManager } from '../context-manager';
 import { buildSummaryInput } from '../utils/summarizer-input';
 import { SUMMARIZER_SYSTEM_PROMPT, buildSummarizerPrompt } from '../prompts/index';
+
+export type { CompactionOutcome };
 
 /**
  * Share of the context window (in characters) the summarizer input may use —
@@ -51,8 +53,6 @@ export interface ContextCompactionDeps {
    */
   excludeEntryUuids?: readonly string[];
 }
-
-export type CompactionOutcome = 'summarized' | 'truncated' | 'skipped';
 
 export interface CompactionResult {
   outcome: CompactionOutcome;

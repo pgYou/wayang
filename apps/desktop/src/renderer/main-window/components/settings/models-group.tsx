@@ -30,7 +30,7 @@ export interface ModelsGroupProps {
   config: WayangConfig;
   commit: ConfigCommit;
   /**
-   * 分区标题（默认「Providers」）。null = 标题行不放标题——步骤名已经在别处
+   * 分区标题（默认「模型服务」）。null = 标题行不放标题——步骤名已经在别处
    * （如向导的步骤条上），这一行只留右侧的「新增 provider」入口。
    */
   title?: ReactNode;
@@ -46,7 +46,7 @@ export interface ModelsGroupProps {
   cardClassName?: string;
 }
 
-export function ModelsGroup({ config, commit, title = 'Providers', autoCreate = false, cardClassName }: ModelsGroupProps) {
+export function ModelsGroup({ config, commit, title = '模型服务', autoCreate = false, cardClassName }: ModelsGroupProps) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [creating, setCreating] = useState<ProviderFormValues | null>(() =>
     autoCreate && Object.keys(config.providers ?? {}).length === 0 ? EMPTY_PROVIDER : null,

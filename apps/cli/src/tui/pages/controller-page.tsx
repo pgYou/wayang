@@ -134,7 +134,13 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
       if (cmdResult.action === 'compact') {
         setOverlay(cmdResult.output ? { kind: 'text', content: cmdResult.output } : null);
         supervisor.controllerAgent.performCompaction()
-          .then(() => setOverlay(null))
+          .then((result) => setOverlay(
+            // Nothing changed and no marker lands in the transcript — say so instead of
+            // closing the overlay as if a compaction had run.
+            result.outcome === 'skipped'
+              ? { kind: 'text', content: 'Nothing to compact: the conversation still fits the retained zone', hint: '(esc to dismiss)' }
+              : null,
+          ))
           .catch(() => setOverlay({ kind: 'text', content: 'Compaction failed', hint: '(esc to dismiss)' }));
         return;
       }

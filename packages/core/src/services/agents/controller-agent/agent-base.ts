@@ -16,6 +16,7 @@ import { wrapReadBudget, TurnReadBudget } from '../utils/turn-read-budget';
 import { TitleRepairTracker } from './tool-call-repair';
 import type { ResolvedModel } from '../../config/model-resolution';
 import { compactContext, truncateHistoryHalf, MAX_COMPACTIONS_PER_RUN } from '../context/compaction';
+import type { CompactionResult } from '../context/compaction';
 
 import { buildControllerSystemPrompt, logPromptInjection, promptInjectionOf } from '../prompts/index';
 import { resolveWorkspaceRef } from '../../../infra/workspace-registry';
@@ -59,7 +60,7 @@ export class ControllerAgentBase extends BaseAgent {
    * same history, and whichever finished first cleared `compacting` while the
    * others were still running. Concurrent callers now wait for the one run.
    */
-  private compactionInFlight: Promise<void> | null = null;
+  private compactionInFlight: Promise<CompactionResult> | null = null;
   /**
    * Registry slug of the workspace this controller executes in (the process
    * workspace). Stamped on every controller turn envelope so its entries are
@@ -215,8 +216,13 @@ export class ControllerAgentBase extends BaseAgent {
    *
    * Re-entrant: while one compaction is running, every call waits for that
    * one (see `compactionInFlight`) instead of starting another.
+   *
+   * Resolves with what was done. `skipped` means nothing changed — too few
+   * entries, or the retained zone already covers the whole conversation — and
+   * no marker lands in the list, so a caller acting on the user's behalf (the
+   * desktop's compaction button, the CLI's /compact) has to say so itself.
    */
-  performCompaction(): Promise<void> {
+  performCompaction(): Promise<CompactionResult> {
     if (this.compactionInFlight !== null) return this.compactionInFlight;
     const run = this.runCompaction().finally(() => {
       this.compactionInFlight = null;
@@ -225,32 +231,33 @@ export class ControllerAgentBase extends BaseAgent {
     return run;
   }
 
-  private async runCompaction(): Promise<void> {
+  private async runCompaction(): Promise<CompactionResult> {
     // Ephemeral UI state: the TUI shows "compacting…" and turns ESC into a
     // no-op. Reset in finally so a summarizer failure cannot leave the flag
     // stuck on after the truncation fallback returns.
     this.state.set('dynamicState.compacting', true);
+    let result: CompactionResult;
     try {
       if (this.compactionsSinceRestore >= MAX_COMPACTIONS_PER_RUN) {
         this.logger.warn(
           { compactions: this.compactionsSinceRestore, limit: MAX_COMPACTIONS_PER_RUN },
           'Compaction limit reached — truncating history instead of summarizing',
         );
-        truncateHistoryHalf({
+        result = truncateHistoryHalf({
           contextManager: this.contextManager,
           logger: this.logger,
         });
       } else {
-        const result = await compactContext({
+        result = await compactContext({
           contextManager: this.contextManager,
           model: this.model,
           modelName: this.resolvedModel.modelName,
           logger: this.logger,
         });
-        // A no-op (too few entries / retained zone covers everything) must
-        // not burn the session budget — same rule as the worker's per-run one.
-        if (result.outcome !== 'skipped') this.compactionsSinceRestore++;
       }
+      // A no-op (too few entries / retained zone covers everything) must
+      // not burn the session budget — same rule as the worker's per-run one.
+      if (result.outcome !== 'skipped') this.compactionsSinceRestore++;
       // Refresh the status bar / `/context` right away instead of waiting for
       // the next LLM step to report usage.
       this.updateContextUsage();
@@ -266,5 +273,6 @@ export class ControllerAgentBase extends BaseAgent {
     } finally {
       this.state.set('dynamicState.compacting', false);
     }
+    return result;
   }
 }

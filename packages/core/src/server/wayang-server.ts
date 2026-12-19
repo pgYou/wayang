@@ -305,8 +305,10 @@ export async function runWayangServer(
   });
 
   rpc.register(METHOD.PERFORM_COMPACTION, async () => {
-    await supervisor.controllerAgent.performCompaction();
-    return {};
+    const result = await supervisor.controllerAgent.performCompaction();
+    // The outcome travels to the caller: on `skipped` nothing changed and no
+    // marker lands in the list, so a UI acting for the user has to say so.
+    return { outcome: result.outcome };
   });
 
   rpc.register(METHOD.ABORT_CONTROLLER, () => {

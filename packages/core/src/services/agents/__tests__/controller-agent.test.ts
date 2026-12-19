@@ -763,6 +763,19 @@ describe('ControllerAgent', () => {
     expect(generateText).toHaveBeenCalledTimes(2);
   });
 
+  it('performCompaction: says what it did — skipped with nothing to compact, summarized once it ran', async () => {
+    // A fresh conversation fits the retained zone: no summarizer call, and the
+    // caller learns that nothing happened (a UI acting for the user has to say so).
+    const skipped = await agent.performCompaction();
+    expect(skipped.outcome).toBe('skipped');
+    expect(generateText).not.toHaveBeenCalled();
+
+    appendLargeUsers(4, 'u-outcome');
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+    const done = await agent.performCompaction();
+    expect(done.outcome).toBe('summarized');
+  });
+
   it('should omit compactMeta.model when the resolved model carries no model name', async () => {
     const noNameModel = { ...mockModel, modelName: undefined } as any;
     const agentNoModel = new ControllerAgent(
