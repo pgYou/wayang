@@ -29,7 +29,7 @@ export function puppetDefaultsForm(worker: WayangConfig['worker'] | undefined): 
 export function puppetDefaultsFormProblem(values: PuppetDefaultsFormValues): string | null {
   const concurrency = parsePositiveInt(values.maxConcurrency);
   if (concurrency.empty || concurrency.invalid) return '最大并发需为正整数';
-  if (parsePositiveInt(values.maxTurns).invalid) return 'Max turns 需为正整数，留空表示不限';
+  if (parsePositiveInt(values.maxTurns).invalid) return '最大轮数需为正整数，留空表示不限';
   return null;
 }
 
@@ -59,10 +59,10 @@ export function PuppetDefaultsForm({ value, onChange, disabled = false }: Puppet
       <FormField label="最大并发">
         {(id) => <Input id={id} fieldSize="sm" inputMode="numeric" value={value.maxConcurrency} disabled={disabled} onChange={(e) => set({ maxConcurrency: e.target.value })} />}
       </FormField>
-      <FormField label="Max turns" hint="留空不限">
+      <FormField label="最大轮数" hint="留空不限">
         {(id) => <Input id={id} fieldSize="sm" inputMode="numeric" value={value.maxTurns} disabled={disabled} onChange={(e) => set({ maxTurns: e.target.value })} />}
       </FormField>
-      <FormField label="Tool choice" className="w-56">
+      <FormField label="工具选择" className="w-56">
         {(id) => (
           <Select
             value={value.toolChoice}

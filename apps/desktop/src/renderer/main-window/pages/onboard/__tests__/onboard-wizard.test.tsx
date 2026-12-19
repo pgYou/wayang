@@ -205,8 +205,8 @@ describe('OnboardWizard', () => {
     expect(button('wizard-next').disabled).toBe(true);
     click(button('model-add'));
     expect(queryByTestId('model-add-dialog')).not.toBeNull();
-    typeInto(controlFor('名称'), 'fast');
-    typeInto(controlFor('模型名'), 'gpt-x');
+    typeInto(controlFor('显示名称'), 'fast');
+    typeInto(controlFor('模型 ID'), 'gpt-x');
     await submitDialog();
     await settle();
     expect(openDialog()).toBeNull();
@@ -278,7 +278,7 @@ describe('OnboardWizard', () => {
     expect(text()).toContain('controller');
     click(rowButton('model-edit', 'main'));
     expect(queryByTestId('model-edit-dialog')).not.toBeNull();
-    typeInto(controlFor('名称'), 'sonnet');
+    typeInto(controlFor('显示名称'), 'sonnet');
     await submitDialog();
     await settle();
     expect(Object.keys(latest?.models ?? {})).toEqual(['sonnet']);

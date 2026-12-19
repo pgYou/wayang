@@ -58,7 +58,7 @@ export function ModelCard({
         </IconButton>
       </div>
       <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-        <ModelFact label="模型名" value={model.name} />
+        <ModelFact label="模型 ID" value={model.name} />
         <ModelFact
           label="上下文窗口"
           value={model.contextWindowTokens !== undefined ? `${model.contextWindowTokens} tokens` : undefined}

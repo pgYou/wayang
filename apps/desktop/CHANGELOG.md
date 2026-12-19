@@ -35,6 +35,8 @@
 
 - **composer 输入草稿跨页面保留**：主窗口状态层重构为 MobX store（UiStore / SessionViewStore，实例经 StoreProvider 注入），composer 改为受控组件、草稿存入 store，切换设置页后返回不丢失；sender.tsx 未动
   - 状态：已完成；方案：docs/develop/desktop-v1.1.0/main-window-ui-store-plan.md
+- **设置页的几处收拾**（真机走查后）：切换分组时回到顶部，原先带着上一个分组的滚动位置、新分组一打开顶部就被切掉；提示词这类要手动保存的输入，没保存就点返回会先问一句，原先直接丢；Skills 目录从「高级」挪到「工作区」，默认工作区那行补一句说明；用词统一——页面标题「模型服务」（原 Providers）、「最大轮数」「工具选择」（原 Max turns / Tool choice），模型弹窗里的两个字段叫「显示名称」「模型 ID」（原「名称」「模型名」）
+  - 状态：已完成
 
 #### 功能迭代
 

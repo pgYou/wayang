@@ -227,7 +227,7 @@ describe('model form values', () => {
     expect(modelFormProblem(ok, { requireKey: true, takenKeys: ['fast'] })).toMatch(/名称「fast」已存在/);
     expect(modelFormProblem(ok, { requireKey: true, takenKeys: ['fast'] })).toMatch(/已存在/);
     expect(modelFormProblem({ ...ok, provider: '' })).toMatch(/provider/);
-    expect(modelFormProblem({ ...ok, name: ' ' })).toMatch(/模型名/);
+    expect(modelFormProblem({ ...ok, name: ' ' })).toMatch(/模型 ID/);
     expect(modelFormProblem({ ...ok, contextWindowTokens: '' }, { requireWindow: true })).toMatch(/上下文窗口/);
     expect(modelFormProblem({ ...ok, contextWindowTokens: '' })).toBeNull();
     expect(modelFormProblem({ ...ok, contextWindowTokens: '1.5' })).toMatch(/上下文窗口/);
@@ -334,7 +334,7 @@ describe('worker form values', () => {
     expect(() => applyWorkerForm(claude, noDescription)).toThrow(/描述/);
     const acpNoCommand = { ...workerForm({ type: 'acp', description: 'd' }), command: '' };
     expect(workerFormProblem(acpNoCommand)).toMatch(/可执行命令/);
-    expect(workerFormProblem({ ...workerForm(claude), maxTurns: 'x' })).toMatch(/Max turns/);
+    expect(workerFormProblem({ ...workerForm(claude), maxTurns: 'x' })).toMatch(/最大轮数/);
     const acp = workerForm({ type: 'acp', description: 'd', command: 'x' });
     expect(workerFormProblem({ ...acp, env: 'FOO' })).toMatch(/KEY=VALUE/);
     expect(() => applyWorkerForm({ type: 'acp', description: 'd', command: 'x' }, { ...acp, env: 'A=1\nbroken' })).toThrow(/「broken」/);
@@ -367,7 +367,7 @@ describe('puppet defaults form values', () => {
     expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '', toolChoice: 'auto' })).toBeNull();
     expect(puppetDefaultsFormProblem({ maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
     expect(puppetDefaultsFormProblem({ maxConcurrency: '2.5', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/Max turns/);
+    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
     expect(() => applyPuppetDefaultsForm(config, { maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toThrow(/最大并发/);
   });
 });
@@ -454,7 +454,7 @@ describe('ModelForm', () => {
   it('shows the provider select only when providers are given, and reports the choice', () => {
     const onChange = vi.fn();
     render(<ModelForm keyEditable providers={['hub', 'other']} value={emptyModelForm('hub')} onChange={onChange} />);
-    expect(labels()).toEqual(['名称', 'Provider', '模型名', '上下文窗口（tokens）', '最大输出 tokens', '温度']);
+    expect(labels()).toEqual(['显示名称', 'Provider', '模型 ID', '上下文窗口（tokens）', '最大输出 tokens', '温度']);
     expect(selectFor('Provider').value).toBe('hub');
     choose(selectFor('Provider'), 'other');
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ provider: 'other' }));
@@ -552,9 +552,9 @@ describe('WorkerForm', () => {
     expect(byTestId('dialog-submit').textContent).toContain('完成');
   });
 
-  it('claude-code shows only Max turns / CLI 路径 — there is no way to pick a model', () => {
+  it('claude-code shows only 最大轮数 / CLI 路径 — there is no way to pick a model', () => {
     render(<WorkerForm value={workerForm({ type: 'claude-code', description: 'd' })} onChange={() => undefined} />);
-    expect(labels()).toEqual([...BASE_LABELS, 'Max turns', 'CLI 路径']);
+    expect(labels()).toEqual([...BASE_LABELS, '最大轮数', 'CLI 路径']);
   });
 
   it('switching 类型 reports the new type; acp swaps in its launch / permission / MCP fields', () => {
@@ -583,11 +583,11 @@ describe('PuppetDefaultsForm', () => {
   it('renders the three defaults and reports edits', () => {
     const onChange = vi.fn();
     render(<PuppetDefaultsForm value={{ maxConcurrency: '3', maxTurns: '', toolChoice: '__unset__' }} onChange={onChange} />);
-    expect(labels()).toEqual(['最大并发', 'Max turns', 'Tool choice']);
+    expect(labels()).toEqual(['最大并发', '最大轮数', '工具选择']);
     expect(inputFor('最大并发').value).toBe('3');
     typeInto(inputFor('最大并发'), '6');
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '6', maxTurns: '', toolChoice: '__unset__' });
-    choose(selectFor('Tool choice'), 'required');
+    choose(selectFor('工具选择'), 'required');
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '3', maxTurns: '', toolChoice: 'required' });
   });
 });

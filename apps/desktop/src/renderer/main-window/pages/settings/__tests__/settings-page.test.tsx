@@ -464,10 +464,10 @@ describe('SettingsPage', () => {
     });
     click(rowButton('model-edit', 'fast'));
     expect(queryByTestId('model-edit-dialog')).not.toBeNull();
-    expect(inputFor('名称').value).toBe('fast');
+    expect(inputFor('显示名称').value).toBe('fast');
     // 改条目名 = 重命名。编辑已有模型不强制填上下文窗口（留空按 256K）：
     // 只改名称就能保存，controller / worker 的绑定跟着指向新名字。
-    typeInto(inputFor('名称'), 'sonnet');
+    typeInto(inputFor('显示名称'), 'sonnet');
     expect(button('dialog-submit').disabled).toBe(false);
     submitDialog();
     expect(await lastSaved()).toEqual(renameModel(config, 'fast', 'sonnet'));
@@ -570,7 +570,7 @@ describe('SettingsPage', () => {
     click(button('model-add'));
     expect(queryByTestId('model-add-dialog')).not.toBeNull();
     // 弹窗里摆着这五个字段（靠 label 关联找控件）。
-    for (const label of ['名称', '模型名', '上下文窗口（tokens）', '最大输出 tokens', '温度']) {
+    for (const label of ['显示名称', '模型 ID', '上下文窗口（tokens）', '最大输出 tokens', '温度']) {
       expect(controlFor(label).tagName).toBe('INPUT');
     }
     click(button('dialog-cancel'));
@@ -677,5 +677,111 @@ describe('SettingsPage', () => {
     expect(queryByTestId('worker-disabled-problem', container!)).toBeNull();
     click(rowButton('worker-enabled', 'codex'));
     expect(await lastSaved()).toEqual({ ...off, workers: { codex: { type: 'claude-code', description: 'fine', enable: true } } });
+  });
+
+  // --- 切换分组与离开 ---
+
+  it('switching groups takes the shared scroller back to the top', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    // 整页共用一个滚动容器：上一个分组滚到中间，下一个分组不能从那个位置开始。
+    const scroller = container!.querySelector<HTMLElement>('.overflow-y-auto')!;
+    scroller.scrollTop = 320;
+    act(() => navButton('agent').click());
+    expect(scroller.scrollTop).toBe(0);
+    scroller.scrollTop = 320;
+    act(() => navButton('permission').click());
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('back with an unsaved prompt asks first: staying keeps the draft, leaving drops it', async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root!.render(<SettingsPage onClose={onClose} />);
+    });
+    act(() => navButton('agent').click());
+    typeIntoTextarea(promptArea('controller'), '还没保存的提示词');
+    act(() => button('nav-back').click());
+    // 没保存就返回会直接丢，所以先问一句；页面还在，什么都没提交。
+    expect(onClose).not.toHaveBeenCalled();
+    expect(byTestId('settings-leave-dialog').textContent).toContain('有未保存的修改');
+    expect(hoisted.saveConfig).not.toHaveBeenCalled();
+
+    click(button('settings-leave-cancel'));
+    expect(openDialog()).toBeNull();
+    expect(promptArea('controller').value).toBe('还没保存的提示词');
+
+    act(() => button('nav-back').click());
+    click(button('settings-leave-confirm'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(hoisted.saveConfig).not.toHaveBeenCalled();
+  });
+
+  it('back with nothing unsaved closes right away — saved, or cancelled back to the committed value', async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root!.render(<SettingsPage onClose={onClose} />);
+    });
+    act(() => navButton('agent').click());
+    typeIntoTextarea(promptArea('puppet'), '改了又不要了');
+    click(button('save-bar-cancel'));
+    act(() => button('nav-back').click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(openDialog()).toBeNull();
+
+    typeIntoTextarea(promptArea('puppet'), '保存下来的');
+    click(button('save-bar-save'));
+    await settle();
+    act(() => button('nav-back').click());
+    expect(openDialog()).toBeNull();
+  });
+
+  // --- 工作区分组 ---
+
+  it('the Workspace group says what the default workspace is for, without saying 默认 twice', async () => {
+    hoisted.readConfig.mockResolvedValue({ config, desktop: {} });
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('workspace').click());
+    const text = container!.textContent ?? '';
+    expect(text).toContain('~/.agents/wayang-workspace');
+    expect(text).toContain('任务没有指定目录时，worker 在这里干活。');
+    // 用的是默认值：路径本身已经说明，不再包一层「默认（…）」、也不贴「默认」徽标。
+    expect(text).not.toContain('默认（');
+    expect(text).not.toContain('已自定义');
+  });
+
+  it('Skills directories live on the Workspace group and save as a draft; Advanced keeps only the Tavily key', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('workspace').click());
+    expect(container!.textContent).toContain('Skills 目录');
+    const skills = container!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Skills 目录"]')!;
+    expect(skills.value).toBe('/Users/me/skills');
+    typeIntoTextarea(skills, '/Users/me/skills\n/Users/me/more');
+    click(button('save-bar-save'));
+    expect((await lastSaved()).skillsDirs).toEqual(['/Users/me/skills', '/Users/me/more']);
+
+    act(() => navButton('advanced').click());
+    expect(container!.textContent).not.toContain('Skills 目录');
+    expect(container!.textContent).toContain('Tavily API Key');
+  });
+
+  // --- 用词 ---
+
+  it('the Models group is titled 模型服务; the puppet rows read 最大轮数 / 工具选择', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    expect(byTestId('models-group', container!).textContent).toContain('模型服务');
+    expect(byTestId('models-group', container!).textContent).not.toContain('Providers');
+    act(() => navButton('agent').click());
+    expect(byTestId('puppet-max-turns', container!).textContent).toContain('最大轮数');
+    expect(byTestId('puppet-tool-choice', container!).textContent).toContain('工具选择');
+    expect(byTestId('agent-puppet', container!).textContent).not.toContain('Max turns');
+    expect(byTestId('agent-puppet', container!).textContent).not.toContain('Tool choice');
   });
 });

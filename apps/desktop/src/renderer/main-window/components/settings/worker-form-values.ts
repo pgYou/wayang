@@ -101,7 +101,7 @@ export function workerFormProblem(values: WorkerFormValues): string | null {
   const promptProblem = promptBytesProblem(values.prompt);
   if (promptProblem) return promptProblem;
   if (values.type === 'claude-code') {
-    if (parsePositiveInt(values.maxTurns).invalid) return 'Max turns 需为正整数，留空表示不限';
+    if (parsePositiveInt(values.maxTurns).invalid) return '最大轮数需为正整数，留空表示不限';
     return null;
   }
   if (values.type === 'acp' && values.command.trim().length === 0) return '请填写可执行命令（通用 acp 没有内置的可执行文件）';

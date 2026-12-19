@@ -1,7 +1,6 @@
 import type { LoggingConfig, WayangConfig } from '@wayang-ai/protocol';
-import { parseDirList, setIdleTimeoutMs, setLogging, setSignalWindowSize, setSkillsDirs, setTavilyApiKey } from '@/renderer/shared/lib/config-draft';
+import { setIdleTimeoutMs, setLogging, setSignalWindowSize, setTavilyApiKey } from '@/renderer/shared/lib/config-draft';
 import { Input } from '@/renderer/shared/components/ui/input';
-import { Textarea } from '@/renderer/shared/components/ui/textarea';
 import { FormField, parsePositiveInt } from '@/renderer/main-window/components/settings';
 import { DraftRow } from './draft-row';
 import { SettingsSection } from '@/renderer/main-window/components/settings/settings-section';
@@ -55,13 +54,6 @@ export function AdvancedGroup({ config, commit }: { config: WayangConfig; commit
       <SettingsSection title="集成" restart>
         <DraftRow label="Tavily API Key" committed={config.tavilyApiKey ?? ''} onSave={(value) => commit(setTavilyApiKey(config, value))}>
           {(value, set) => <Input type="password" value={value} onChange={(e) => set(e.target.value)} />}
-        </DraftRow>
-        <DraftRow
-          label="Skills 目录（skillsDirs）"
-          committed={(config.skillsDirs ?? []).join('\n')}
-          onSave={(text) => commit(setSkillsDirs(config, parseDirList(text)))}
-        >
-          {(text, set) => <Textarea placeholder="/Users/me/skills" value={text} onChange={(e) => set(e.target.value)} />}
         </DraftRow>
       </SettingsSection>
 

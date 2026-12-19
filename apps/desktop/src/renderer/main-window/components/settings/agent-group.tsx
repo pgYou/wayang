@@ -126,12 +126,12 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
         />
         <PuppetRow
           testId="puppet-max-turns"
-          label="Max turns"
+          label="最大轮数"
           restart
           value={worker?.maxTurns !== undefined ? String(worker.maxTurns) : undefined}
           unset="不限"
         />
-        <PuppetRow testId="puppet-tool-choice" label="Tool choice" value={worker?.toolChoice} unset="未设置" />
+        <PuppetRow testId="puppet-tool-choice" label="工具选择" value={worker?.toolChoice} unset="未设置" />
         {showPrompts && <PromptAppendRow config={config} commit={commit} role="puppet" title="Puppet" />}
       </SettingsSection>
 

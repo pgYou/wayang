@@ -29,7 +29,7 @@ export function ClaudeCodeWorkerFields({ value, onChange, disabled = false }: Wo
   const set = (patch: Partial<WorkerFormValues>): void => onChange({ ...value, ...patch });
   return (
     <div className={FIELDS_GRID}>
-      <FormField label="Max turns" hint="留空不限">
+      <FormField label="最大轮数" hint="留空不限">
         {(id) => <Input id={id} fieldSize="sm" inputMode="numeric" placeholder="不限" value={value.maxTurns} disabled={disabled} onChange={(e) => set({ maxTurns: e.target.value })} />}
       </FormField>
       <FormField label="CLI 路径" hint="留空自动探测" className="sm:col-span-2">
