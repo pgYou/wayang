@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AssistantEntry, ConversationEntry, StateEvent, SystemEntry, UserEntry } from '@wayang-ai/protocol';
@@ -337,6 +337,35 @@ describe('AgentState (through ControllerAgentState)', () => {
     expect(second.uuid).toBe('s2');
     expect(second.commit()).toBe(true);
     expect(state.readConversation().map((e) => e.uuid)).toEqual(['s1', 's2']);
+  });
+
+  it('a commit that cannot reach the disk still closes the step: the page drops the row, and the next step can open', () => {
+    state.appendEntries([user('u1')]);
+    const events = record(state);
+    const step = state.beginStep(streaming('s1'));
+    step.patch((draft) => { draft.message.content = 'hel'; });
+    expect(state.pendingEntry()).not.toBeNull();
+    const shown = events.length;
+
+    // The disk fails under the write: the conversation file is replaced by a directory.
+    const file = join(tempDir, 'conversation.jsonl');
+    const fileBefore = readFileSync(file, 'utf-8');
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => step.commit()).toThrow();
+
+    // The step is not stored, and the page is told the pending row is gone.
+    const pendingEvents = events.slice(shown).map((event) => event.data).filter((data) => data !== null && typeof data === 'object' && 'pending' in (data as object));
+    expect(pendingEvents.at(-1)).toEqual({ pending: null });
+    expect(state.pendingEntry()).toBeNull();
+
+    // The step is closed: the next turn is not blocked by it, and stores normally once the disk is back.
+    rmSync(file, { recursive: true });
+    writeFileSync(file, fileBefore);
+    const next = state.beginStep(streaming('s2'));
+    expect(next.commit()).toBe(true);
+    expect(state.readConversation().map((e) => e.uuid)).toEqual(['u1', 's2']);
+    expect(readFileSync(file, 'utf-8').trim().split('\n')).toHaveLength(2);
   });
 
   // --- restore ---

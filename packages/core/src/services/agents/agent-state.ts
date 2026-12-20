@@ -154,7 +154,20 @@ export abstract class AgentState<Data extends AgentStateData = AgentStateData> e
         const draft = final ?? this.conversation.pending();
         if (draft === null) return false;
         this.stampTurn(draft);
-        const stored = pending.commit(applyAppendEnvelope(draft, this.conversation.last()));
+        let stored: ConversationEntry | null;
+        try {
+          stored = pending.commit(applyAppendEnvelope(draft, this.conversation.last()));
+        } catch (error) {
+          // 落盘失败（磁盘满、没有权限……）：列表是先清待转正再写的（JsonlAppendOnlyList.commit），
+          // 写失败时这一步的内容没存下来、列表里也已经没有它了。这一步必须跟着收掉——不然
+          // openStep 一直留着，之后每一轮 beginStep 都报「上一步还没收」，agent 到重启为止都转不动。
+          // 页面见过这条待转正的，就当它没生成过。被拒绝的提交（uuid 对不上）列表还留着待转正，
+          // 这一步照旧开着，调用方改对了还能提交。
+          if (this.conversation.pending() === null) {
+            if (settle()) this.emitList(CONVERSATION_PATH, { pending: null } satisfies ListChange);
+          }
+          throw error;
+        }
         if (stored === null) return false;
         // 页面见过这一条待转正，就是「转正」；没见过，就是普通的一条新增。
         const wasVisible = settle();

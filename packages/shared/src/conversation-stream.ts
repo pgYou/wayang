@@ -25,9 +25,13 @@ export interface ConversationStream {
 
 export const EMPTY_CONVERSATION_STREAM: ConversationStream = { entries: [], pending: null, before: null, closed: false };
 
-/** 还有没有更早的记录可以取。 */
+/**
+ * 还有没有更早的记录可以取——只看游标。`closed` 只说明不会再有事件：worker 结束时
+ * server 推的收尾页本身是一页尾部，长任务里更早的记录还在，照旧按游标读（对话比
+ * worker 活得久，`list_read` 不需要 worker 在）。把收尾当成到头，长任务就只剩尾部那一页。
+ */
 export function hasEarlier(stream: ConversationStream): boolean {
-  return stream.before !== null && !stream.closed;
+  return stream.before !== null;
 }
 
 /** 这次给的是一页（开头或收尾的快照），不是增量。 */

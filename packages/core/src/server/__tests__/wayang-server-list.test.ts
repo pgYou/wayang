@@ -420,6 +420,42 @@ describe('a worker conversation over RPC', () => {
     }
   });
 
+  it('get_snapshot of a worker conversation reads that worker’s list, not the controller’s', async () => {
+    liveWorkerIsTracked();
+    const own = user('wk-1');
+    workerState.appendEntry(own);
+    const { client, dispose } = await boot();
+    try {
+      const snapshot = await client.request<{ data: ListPage }>(METHOD.GET_SNAPSHOT, {
+        target: 'worker',
+        workerId: 'w-1',
+        path: 'conversation',
+      });
+      // Both lists are shared with the tests above and a page is only a window into them; what matters
+      // is that each page holds its own list's entries (the controller's are "u-*", the worker's "wk-*").
+      const workerUuids = uuids(snapshot.data);
+      expect(workerUuids).toContain(own.uuid);
+      expect(workerUuids).not.toContain('u-1');
+      const controller = await client.request<{ data: ListPage }>(METHOD.GET_SNAPSHOT, { target: 'controllerAgent', path: 'conversation' });
+      expect(uuids(controller.data)).toContain('u-1');
+      expect(uuids(controller.data)).not.toContain(own.uuid);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it('get_snapshot of an unknown worker’s conversation is INVALID_PARAMS', async () => {
+    workerIsGone();
+    const { client, dispose } = await boot();
+    try {
+      await expect(
+        client.request(METHOD.GET_SNAPSHOT, { target: 'worker', workerId: 'w-nope', path: 'conversation' }),
+      ).rejects.toMatchObject(INVALID_PARAMS);
+    } finally {
+      await dispose();
+    }
+  });
+
   it('reads the same records before and after the worker is gone', async () => {
     liveWorkerIsTracked();
     const entry = user('wk-old');

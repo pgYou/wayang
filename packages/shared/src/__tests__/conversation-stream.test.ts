@@ -113,11 +113,26 @@ describe('conversation stream (client side)', () => {
       expect(hasEarlier(stream)).toBe(false);
     });
 
-    it('the closing page ends the stream: no more events, no earlier fetch, pending cleared', () => {
+    it('the closing page ends the stream: no more events, pending cleared', () => {
       const live = applyConversationEvent(EMPTY_CONVERSATION_STREAM, { pending: entry('s1') });
       const closed = applyConversationEvent(live, page([entry('u1')], { closed: true }));
       expect(closed.closed).toBe(true);
       expect(closed.pending).toBeNull();
+    });
+
+    it('a closed stream still loads earlier: the closing page is a tail page, and the conversation outlives the worker', () => {
+      const live = applyConversationEvent(EMPTY_CONVERSATION_STREAM, page([entry('u3'), entry('u4')]));
+      const closed = applyConversationEvent(live, page([entry('u3'), entry('u4')], { closed: true }));
+
+      expect(hasEarlier(closed)).toBe(true);
+      const earlier = prependConversationPage(closed, page([entry('u1'), entry('u2')], { before: null, after: 'before:u3' }));
+      expect(uuids(earlier)).toEqual(['u1', 'u2', 'u3', 'u4']);
+      expect(earlier.closed).toBe(true);
+      expect(hasEarlier(earlier)).toBe(false);
+    });
+
+    it('a closing page that already reaches entry 1 has nothing earlier', () => {
+      const closed = applyConversationEvent(EMPTY_CONVERSATION_STREAM, page([entry('u1')], { closed: true, before: null }));
       expect(hasEarlier(closed)).toBe(false);
     });
 

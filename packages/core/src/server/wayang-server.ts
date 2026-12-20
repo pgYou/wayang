@@ -328,8 +328,14 @@ export async function runWayangServer(
 
   rpc.register(METHOD.GET_SNAPSHOT, (params) => {
     const path = requiredString(params, 'path');
-    // A list field has no single value: its snapshot is the tail page.
-    if (path === CONVERSATION_PATH) return { data: readPage({ kind: 'controller' }) };
+    // A list field has no single value: its snapshot is the tail page — of the
+    // conversation the target names. A worker target is resolved first, so an
+    // unknown worker is INVALID_PARAMS here as on every other path.
+    if (path === CONVERSATION_PATH) {
+      if (params.target !== 'worker') return { data: readPage({ kind: 'controller' }) };
+      resolveTarget(params);
+      return { data: readPage({ kind: 'worker', workerId: workerIdOf(params) }) };
+    }
     const target = resolveTarget(params);
     const data = target.getSnapshot(path);
     return { data: data === undefined ? null : data };
