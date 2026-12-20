@@ -92,7 +92,7 @@ describe('prompt injection', () => {
   it('a puppet worker reads `worker.prompt` the same way', () => {
     const sup = makeSupervisor(withHostPrompts(userConfig, hostLines));
     expect(systemPromptOf(createWorker(sup, 'puppet', 't-puppet'))).toMatch(
-      /# Progress reporting[\s\S]*\n\nUSER-P\n\nHOST-P\n\n# Environment/,
+      /# When things go wrong[\s\S]*\n\nUSER-P\n\nHOST-P\n\n# Environment/,
     );
   });
 

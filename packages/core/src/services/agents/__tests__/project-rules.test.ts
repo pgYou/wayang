@@ -198,8 +198,8 @@ describe('buildWorkerSystemPrompt project-rules injection', () => {
       expect(prompt).toContain('# Project rules (AGENTS.md)');
       expect(prompt).toContain(`Source: ${join(dir, 'AGENTS.md')}`);
       expect(prompt).toContain('Use tabs, not spaces.');
-      // Sits right after the generic conventions section.
-      expect(prompt.indexOf('# Project conventions')).toBeLessThan(prompt.indexOf('# Project rules'));
+      // Sits after the built-in body (the generic conventions live in "Before you start").
+      expect(prompt.indexOf('# Before you start')).toBeLessThan(prompt.indexOf('# Project rules'));
     } finally {
       cleanup();
     }
