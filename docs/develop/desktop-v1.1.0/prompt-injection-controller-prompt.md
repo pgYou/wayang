@@ -1,6 +1,6 @@
 # issue #120 分册一：controller 内置提示词正文
 
-> 状态：已实施，源码正文与本册逐字一致。以后改正文直接改源码，快照基线（`__tests__/prompt-snapshot.test.ts`）会让改动出现在 diff 里。行号基线同[索引](./prompt-injection-research.md)。
+> 状态：已实施。本册是 #120 落地时的正文。之后 controller 正文按「一轮收到什么 → 做什么」重新组织过一次（十节，规则逐条保留），源码与本册不再逐字一致——现行正文以 `prompts/controller-prompt.ts` 为准，快照基线（`__tests__/prompt-snapshot.test.ts`）记录它的改动。行号基线同[索引](./prompt-injection-research.md)。
 > 本册是 core 内置的那一份，落在 `prompts/controller-prompt.ts`。宿主注入与用户调优不在本册，见索引 2.2–2.4。
 
 ## 1. 怎么用这一册

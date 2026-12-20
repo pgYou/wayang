@@ -86,7 +86,7 @@ afterEach(async () => {
 describe('prompt injection', () => {
   it("the controller gets its config field once — the user's text, then the host's line — ahead of the runtime context", () => {
     const sup = makeSupervisor(withHostPrompts(userConfig, hostLines));
-    expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Hard constraints[\s\S]*\n\nUSER-C\n\nHOST-C\n\n# Available workers/);
+    expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Judging and acting[\s\S]*\n\nUSER-C\n\nHOST-C\n\n# Available workers/);
   });
 
   it('a puppet worker reads `worker.prompt` the same way', () => {
@@ -104,7 +104,7 @@ describe('prompt injection', () => {
 
   it("the user's text alone is enough when the host says nothing", () => {
     const sup = makeSupervisor(withHostPrompts(userConfig, {}));
-    expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Hard constraints[\s\S]*\n\nUSER-C\n\n# Available workers/);
+    expect(systemPromptOf(sup.controllerAgent)).toMatch(/# Judging and acting[\s\S]*\n\nUSER-C\n\n# Available workers/);
     expect(prefixOf(sup, 'cc').endsWith('</Rules>\n\nROW-P\n\n---\n\n')).toBe(true);
     // The row without a prompt of its own stays the built-in rules.
     expect(prefixOf(sup, 'other').endsWith('</Rules>\n\n---\n\n')).toBe(true);
