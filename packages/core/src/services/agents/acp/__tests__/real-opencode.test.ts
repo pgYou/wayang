@@ -40,10 +40,12 @@
  */
 
 import { describe, it, expect, afterEach, onTestFinished } from 'vitest';
+import { workerPersistence } from '@/__tests__/helpers';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkerResult } from '@wayang-ai/protocol/types/worker';
+import type { WorkerConfig } from '@wayang-ai/protocol';
 import { OpenCodeAcpWorker } from '@/services/agents/acp/opencode-acp-worker';
 import {
   WireTappingOpenCodeWorker,
@@ -65,10 +67,12 @@ import {
   skills,
 } from './real-acp-harness';
 
+import type { SkillRegistry } from '@/services/skills/registry';
 /** Distinct from the codebuddy file's `sleep 40` — the two real test files may
  *  run in parallel workers, and the cancel cases pgrep for their own marker. */
 const SLEEP_MARKER = 'sleep 41';
 
+import type { SystemContext } from '@/infra/system-context';
 afterEach(cleanupTrackedDirs);
 
 // --- A. Real rounds (opt-in) ----------------------------------------------------
@@ -120,7 +124,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: full turn — DE
       expect(result.status).toBe('completed');
 
       // 2) Transcript: non-empty agent text, readable tool calls and results.
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       const assistantTexts = conversation
         .filter((entry) => entry.type === 'assistant' && !(entry as any).toolCalls)
         .map((entry) => String((entry as any).message?.content ?? ''));
@@ -283,7 +287,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: permission ask p
       // 4) The round settled: a terminal result, a final system entry, the
       //    process gone.
       expect(['completed', 'failed']).toContain(result.status);
-      const conversation = worker.getConversation();
+      const conversation = worker.getConversationList().readAll();
       expect(conversation.length).toBeGreaterThan(1);
       expect(conversation[conversation.length - 1].type).toBe('system');
       const pid = (worker.getState().get<Record<string, any>>('runtimeState') ?? {}).acp?.pid;
@@ -377,7 +381,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: cancel (opt-in)'
       expect(entries[0].type).toBe('user');
       expect(entries[entries.length - 1].type).toBe('system');
       expect(entries[entries.length - 1].subtype).toBe('error');
-      expect(worker.getConversation().length).toBe(entries.length);
+      expect(worker.getConversationList().readAll().length).toBe(entries.length);
 
       console.log(
         `[real-acp] opencode cancel: ${captured.durationMs}ms, sawSleep=${sawSleep}, pid=${pid}, ` +
@@ -389,6 +393,17 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: cancel (opt-in)'
 });
 
 // --- B. Controlled fail-fast (always on) -----------------------------------------
+
+/** Build an opencode worker the way the engine does: its persistence group comes from its own ctx. */
+function makeOpencodeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+): OpenCodeAcpWorker {
+  return new OpenCodeAcpWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx));
+}
 
 describe('opencode fail-fast (controlled PATH — no CLI reachable)', () => {
   it(
@@ -405,7 +420,7 @@ describe('opencode fail-fast (controlled PATH — no CLI reachable)', () => {
       const savedPath = process.env.PATH;
       process.env.PATH = emptyPathDir;
       try {
-        const worker = new OpenCodeAcpWorker(
+        const worker = makeOpencodeWorker(
           makeWorkerConfig('opencode'),
           dirs.sessionDir,
           dirs.workspace,

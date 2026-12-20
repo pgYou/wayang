@@ -5,6 +5,14 @@ import { isCompactMarker } from '@wayang-ai/protocol';
 import { entryLabel, entryText, entryToolCalls, entryToolResults } from './entry-text';
 import type { TranscriptWindow } from './pagination';
 
+/**
+ * Tool-output cap for transcript reads. The default 8000-char guard in
+ * `safeExecute` is tuned for file/search output; an explicit `full=true`
+ * request must be able to return a finished report (the incident's was 4642
+ * chars) without being silently re-cut.
+ */
+export const MAX_TRANSCRIPT_RESULT_CHARS = 40_000;
+
 export interface FormatOptions {
   /** Per-entry character cap on the text payload; null = no cap (full mode). */
   maxChars: number | null;

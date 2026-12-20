@@ -149,6 +149,18 @@ describe('ToolRendererItem — lightweight entries from the second batch', () =>
     expect(rawText()).toContain('rule 60');
   });
 
+  it('search_content: query on the header; the scope field is a single-line path (kind path) with the full value on title; no root → raw + annotation', () => {
+    render(tool({ toolName: 'search_content', callArgs: '{"query":"createEngine","path":"packages/core/src"}', resultText: 'packages/core/src/engine.ts:12:createEngine' }));
+    expect(byTestId('tool-renderer-label', container).textContent).toBe('搜索内容');
+    expect(byTestId('tool-renderer-summary', container).textContent).toBe('createEngine');
+    expect(fieldKeys()).toEqual(['query', 'path', 'hits', 'matches']);
+    // 不给根（锚点未取回）：相对入参原样 + 标注；LinePath 的 title 携带完整展示值。
+    expect(fieldText('path')).toBe('搜索范围packages/core/src（相对路径）');
+    expect(byTestId('tool-field-path', container).querySelector('[title]')?.getAttribute('title')).toBe('packages/core/src（相对路径）');
+    expect(fieldText('hits')).toBe('命中1 处');
+    expect(rawText()).toContain('createEngine');
+  });
+
   it('claude-code Bash: command on the header (no raw tool name); 命令 / 说明 / 退出状态 / 输出; raw JSON only behind the fold', () => {
     const args = { command: 'git status --short', description: 'Check repo state' };
     render(tool({ toolName: 'Bash', callArgs: JSON.stringify(args), resultText: ' M apps/desktop/src/x.ts' }));

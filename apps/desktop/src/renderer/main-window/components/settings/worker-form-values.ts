@@ -1,5 +1,6 @@
 import type { WorkerConfig, WorkerType } from '@wayang-ai/protocol';
 import { parsePositiveInt } from './form-values';
+import { promptBytesProblem } from './prompt-text';
 
 /**
  * 第三方 worker（`workers.<id>`）表单的值、转换与校验——设置页保存前一律走
@@ -21,6 +22,8 @@ export interface WorkerFormValues {
   description: string;
   emoji: string;
   capabilities: string;
+  /** 给这一个 worker 的追加提示词（`workers.<id>.prompt`，issue 120）；空白即不设。 */
+  prompt: string;
   // --- claude-code ---
   maxTurns: string;
   cliPath: string;
@@ -38,6 +41,7 @@ export const EMPTY_WORKER_FORM: WorkerFormValues = {
   description: '',
   emoji: '',
   capabilities: '',
+  prompt: '',
   maxTurns: '',
   cliPath: '',
   command: '',
@@ -52,6 +56,7 @@ export function workerForm(worker: WorkerConfig): WorkerFormValues {
     description: worker.description,
     emoji: worker.emoji ?? '',
     capabilities: (worker.capabilities ?? []).join(', '),
+    prompt: worker.prompt ?? '',
     maxTurns: worker.maxTurns !== undefined ? String(worker.maxTurns) : '',
     cliPath: worker.cliPath ?? '',
     command: worker.command ?? '',
@@ -93,8 +98,10 @@ export function envLines(text: string): { record: Record<string, string>; proble
 /** 保存前的校验：返回第一条问题，null 表示可以保存。 */
 export function workerFormProblem(values: WorkerFormValues): string | null {
   if (values.description.trim().length === 0) return '请填写描述（给 controller 看的自然语言说明）';
+  const promptProblem = promptBytesProblem(values.prompt);
+  if (promptProblem) return promptProblem;
   if (values.type === 'claude-code') {
-    if (parsePositiveInt(values.maxTurns).invalid) return 'Max turns 需为正整数，留空表示不限';
+    if (parsePositiveInt(values.maxTurns).invalid) return '最大轮数需为正整数，留空表示不限';
     return null;
   }
   if (values.type === 'acp' && values.command.trim().length === 0) return '请填写可执行命令（通用 acp 没有内置的可执行文件）';
@@ -122,6 +129,8 @@ export function applyWorkerForm(existing: WorkerConfig, values: WorkerFormValues
     .map((capability) => capability.trim())
     .filter((capability) => capability.length > 0);
   put(next, 'capabilities', capabilities.length > 0 ? capabilities : undefined);
+  // 提示词四类 worker 都读（issue 120）：表单留空就不落这个键。
+  put(next, 'prompt', values.prompt.trim() || undefined);
   if (values.type === 'claude-code') applyClaudeCode(next, values);
   else applyAcp(next, values);
   return next;

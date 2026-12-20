@@ -66,6 +66,54 @@ describe('ControllerLoop', () => {
     expect(mocks.controllerAgent.run).toHaveBeenCalledWith(signals);
   });
 
+  // --- issue #101: the cold-start compaction runs here, after NOTIFY.READY ---
+
+  it('cold-start: compacts on the first iteration, before it dequeues any signal', async () => {
+    let release!: () => void;
+    const performCompaction = vi.fn().mockReturnValue(new Promise<void>((resolve) => { release = resolve; }));
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.needsCompaction.mockReturnValueOnce(true);
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return [];
+    });
+
+    const started = createLoop(mocks).start();
+
+    // The compaction is running (it reached its first await inside start()),
+    // and nothing has been dequeued yet — no signal is processed against the
+    // overflowing context.
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.signalQueue.dequeueUnread).not.toHaveBeenCalled();
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Cold-start: inherited context exceeds budget, compacting');
+
+    release();
+    await started;
+
+    expect(mocks.signalQueue.dequeueUnread).toHaveBeenCalledTimes(1);
+  });
+
+  it('a later compaction keeps its regular log line', async () => {
+    const performCompaction = vi.fn().mockResolvedValue(undefined);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.needsCompaction.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    let calls = 0;
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      calls += 1;
+      if (calls >= 3) mocks.ctx.abortController.abort();
+      return [];
+    });
+    mocks.signalQueue.waitForSignal.mockImplementation(() => {
+      if (calls >= 3) mocks.ctx.abortController.abort();
+      return Promise.resolve();
+    });
+
+    await createLoop(mocks).start();
+
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Context full, triggering compaction');
+  });
+
   it('should emit controller:loop-start and controller:loop-end hooks', async () => {
     const emitted: Array<{ hook: string; payload: any }> = [];
     mocks.ctx.hooks.on.mockImplementation((_hook: string) => () => {});

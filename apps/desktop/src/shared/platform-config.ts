@@ -68,6 +68,8 @@ export interface PlatformPaths {
   controllerWorkspace: string;
   /** defaultWorkerWorkspace (§2.5): `~/.agents/wayang-workspace` (mkdir at startup). */
   defaultWorkerWorkspace: string;
+  /** The home dir itself — same value as the `~` expansion base (renderer anchors, issue #130). */
+  home: string;
 }
 
 /** Platform constants (§2.6): ids, service names, GUI PATH prefixes. */
@@ -166,6 +168,7 @@ export function getPaths(source?: PathSource): PlatformPaths {
     cliConfigPath: join(home, '.wayang.config.json'),
     controllerWorkspace: home,
     defaultWorkerWorkspace,
+    home,
   };
 }
 

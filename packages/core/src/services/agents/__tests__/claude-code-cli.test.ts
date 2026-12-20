@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TaskDetail, WorkerConfig } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx, createMockLogger } from '@/__tests__/helpers';
+import { createMockCtx, createMockLogger, workerPersistence } from '@/__tests__/helpers';
 
 /**
  * Claude Code CLI resolution (worker-cli) and its wiring in worker-run:
@@ -44,7 +44,9 @@ import { CLI_NOT_FOUND_MESSAGE, VERSION_PROBE_TIMEOUT_MS, probeCliVersion, resol
 import { execFile } from 'node:child_process';
 
 const mockResolveCli = vi.mocked(resolveClaudeCli);
+import type { ResolvedModel } from '@/services/config/model-resolution';
 const mockProbe = vi.mocked(probeCliVersion);
+import type { SystemContext } from '@/infra/system-context';
 const mockExecFile = vi.mocked(execFile);
 
 /** A directory holding an executable named `name` (mode 755). */
@@ -53,6 +55,18 @@ function dirWithExecutable(name: string): string {
   writeFileSync(join(dir, name), '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
   chmodSync(join(dir, name), 0o755);
   return dir;
+}
+
+/** Build a claude-code worker the way the engine does: its persistence group comes from its own ctx. */
+function makeClaudeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  model?: ResolvedModel,
+): ClaudeCodeWorker {
+  return new ClaudeCodeWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx), model);
 }
 
 describe('resolveClaudeCli (workers.<id>.cliPath)', () => {
@@ -196,7 +210,7 @@ describe('worker-run wiring: resolved CLI reaches the SDK', () => {
   });
 
   function createWorker(cfg: WorkerConfig) {
-    return new ClaudeCodeWorker(cfg, tempDir, tempDir, createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any), skills);
+    return makeClaudeWorker(cfg, tempDir, tempDir, createMockCtx({ sessionDir: tempDir, workspaceDir: tempDir } as any), skills);
   }
 
   function success() {

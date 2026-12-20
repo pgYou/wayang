@@ -6,6 +6,7 @@ import type { ComponentType } from 'react';
 import type { AssistantEntry, ConversationEntry, UserEntry } from '@wayang-ai/protocol';
 import { EEntryType } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '../store';
+import { SLICE } from '@/shared/ipc-contract';
 import type { DisplayItem } from '../display';
 
 /**
@@ -63,12 +64,14 @@ const streamingEntry = (n: number, content: string): AssistantEntry => ({
   message: { role: 'assistant', content },
 });
 
+/** A tail page (issue 124): the whole loaded conversation is re-delivered as fresh objects. */
 const setConversation = (entries: ConversationEntry[]): void => {
-  wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: entries });
+  wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: { entries, pending: null, before: null, after: null, found: true } });
 };
 
+/** The entry being generated arrives as a delta on the conversation list — one entry, or none. */
 const setStreaming = (entries: ConversationEntry[]): void => {
-  wayangStore.applyState({ target: 'controllerAgent', path: 'dynamicState.streamingEntries', data: entries });
+  wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: { pending: entries[0] ?? null } });
 };
 
 describe('ChatArea render granularity', () => {
@@ -130,13 +133,32 @@ describe('ChatArea render granularity', () => {
     expect(assistantRenders.count).toBe(3);
     expect(userRenders.count).toBe(userBaseline);
 
-    // A committed conversation entry (a finished step) takes the coarse
-    // path: the slice update re-delivers every entry as a fresh object, so
-    // the whole section re-renders — the same low-frequency behavior as
-    // before the refactor, and the granularity contract above is unaffected.
+    // The step is committed: ONE delta carries it (`committed`, issue 124) —
+    // the streaming row becomes a committed row in place, nothing is
+    // re-delivered twice. The committed section takes the coarse path (the
+    // entries array is rebuilt, so every row re-renders) — the same
+    // low-frequency behavior as before, and the granularity contract above
+    // is unaffected.
     act(() => {
-      setConversation([userEntry(1), userEntry(2), userEntry(3), userEntry(4)]);
+      wayangStore.applyState({
+        target: 'controllerAgent',
+        path: 'conversation',
+        data: { committed: streamingEntry(1, 'Hello, streaming along — more text') },
+      });
     });
-    expect(userRenders.count).toBe(userBaseline + 4);
+    expect(container.textContent).toContain('Hello, streaming along — more text');
+    expect(wayangStore.conversationOf(SLICE.conversation)).toMatchObject({
+      entries: [{ uuid: 'u-1' }, { uuid: 'u-2' }, { uuid: 'u-3' }, { uuid: 'a-1' }],
+      pending: null,
+    });
+    // The committed section is rebuilt: its three user rows re-render once.
+    expect(userRenders.count).toBe(userBaseline + 3);
+  });
+
+  it('an entry the page never saw as pending lands as a plain append', () => {
+    act(() => {
+      wayangStore.applyState({ target: 'controllerAgent', path: 'conversation', data: { appended: [userEntry(5)] } });
+    });
+    expect(wayangStore.conversationOf(SLICE.conversation).entries.map((e) => e.uuid)).toContain('u-5');
   });
 });

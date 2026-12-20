@@ -6,7 +6,7 @@
  */
 
 import type { ConversationEntry, PermissionRequestMeta, WorkerInquiryMeta } from '@wayang-ai/protocol/types/conversation';
-import { EEntryType, ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
+import { EEntryType, ESignalSubtype, isCompactionSummary } from '@wayang-ai/protocol/types/conversation';
 import type {
   ControllerSignal,
   InquiryTimeoutSignalPayload,
@@ -54,7 +54,13 @@ export interface DisplayItem {
    */
   thinkingMs?: number;
   /** system-only: compaction marker metadata — present iff this is a real compact marker. */
-  compactMeta?: { summarizedTokenCount?: number };
+  compactMeta?: { summarizedTokenCount?: number; summaryEntryUuid?: string };
+  /**
+   * system-only: the summary a compaction produced, on its marker. The summary itself is a `user`
+   * entry (the model reads it in the message flow) that renders nothing on its own — see
+   * `entriesToDisplayItems`.
+   */
+  compactSummary?: string;
   isError?: boolean;
   /** Worker signal context: task and worker IDs. */
   taskId?: string;
@@ -70,7 +76,11 @@ export interface DisplayItem {
   inquiryMeta?: WorkerInquiryMeta;
 }
 
-/** Convert a persisted conversation entry to a single DisplayItem, or null for hidden entries (a skip_reply step with no text). */
+/**
+ * Convert a persisted conversation entry to a single DisplayItem, or null for
+ * hidden entries — an assistant step with nothing to show: a pure skip_reply
+ * step, or whitespace-only text with no tool calls.
+ */
 export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null {
   const base = {
     id: entry.uuid,
@@ -80,6 +90,9 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
 
   switch (entry.type) {
     case EEntryType.User:
+      // A compaction summary rides as a user entry, but nobody typed it: it shows through its
+      // marker (see `attachCompactionSummaries`), never as a message of the user's.
+      if (isCompactionSummary(entry)) return null;
       return { ...base, role: 'user', content: entry.message.content };
 
     case EEntryType.Assistant: {
@@ -126,6 +139,15 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
         });
       }
 
+      // Nothing to show after all: whitespace-only text, no tool sections. Hide
+      // the step instead of handing back an item with no sections. The live
+      // entry is published on the first chunk, which can be a bare "\n\n"; a
+      // committed step can be empty the same way. An empty row is not free —
+      // in a gapped list it adds a gap of its own, so the tail jumps whenever
+      // such a row appears or goes. An interrupted step always carries text or
+      // thinking (hasVisibleOutput); the guard only keeps its badge reachable.
+      if (sections.length === 0 && !entry.interrupted) return null;
+
       return {
         ...base,
         role: 'assistant',
@@ -142,6 +164,52 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
     case EEntryType.System:
       return { ...base, role: 'system', subtype: entry.subtype, content: entry.content, compactMeta: entry.compactMeta };
   }
+}
+
+/** The text a compaction summary starts with, so readers (and the model) can tell it apart. */
+export const COMPACT_SUMMARY_PREFIX = '[Conversation Summary]';
+
+export { isCompactionSummary };
+
+/** A summary without its leading marker line; summaries carried by the marker itself come back as they are. */
+export function compactionSummaryText(text: string): string {
+  return text.startsWith(COMPACT_SUMMARY_PREFIX) ? text.slice(COMPACT_SUMMARY_PREFIX.length).replace(/^\s+/, '') : text;
+}
+
+/**
+ * Put each compaction summary on its marker. A marker carries the summary as its own text;
+ * the ones written by 0.9.9 – 1.0.1 name a separate summary entry instead
+ * (`compactMeta.summaryEntryUuid`). Items are reused as they are except the markers that
+ * gain a summary.
+ */
+export function attachCompactionSummaries(
+  items: readonly (DisplayItem | null)[],
+  entries: readonly ConversationEntry[],
+): (DisplayItem | null)[] {
+  const byUuid = new Map(entries.map((entry) => [entry.uuid, entry] as const));
+  return items.map((item) => {
+    if (item === null || item.compactMeta === undefined) return item;
+    const summaryUuid = item.compactMeta.summaryEntryUuid;
+    const summary = summaryUuid === undefined ? undefined : byUuid.get(summaryUuid);
+    if (summaryUuid === undefined) {
+      // The summary is the marker's own text.
+      return item.content ? { ...item, compactSummary: compactionSummaryText(item.content) } : item;
+    }
+    return summary !== undefined && summary.type === EEntryType.User && isCompactionSummary(summary)
+      ? { ...item, compactSummary: compactionSummaryText(summary.message.content) }
+      : item;
+  });
+}
+
+/**
+ * Conversation entries → display rows, in order (null where nothing is shown): the per-entry
+ * mapping plus the one link between entries — a compaction's summary goes to its marker.
+ */
+export function entriesToDisplayItems(entries: readonly ConversationEntry[]): (DisplayItem | null)[] {
+  return attachCompactionSummaries(
+    entries.map(entryToDisplayItem),
+    entries,
+  );
 }
 
 /** SignalType → ESignalSubtype mapping. */

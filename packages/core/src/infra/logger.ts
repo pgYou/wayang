@@ -1,5 +1,6 @@
 import pino from 'pino';
 import pinoPretty from 'pino-pretty';
+import { finished } from 'node:stream/promises';
 import { RotatingFileSink } from './rotating-file-sink';
 
 export type Logger = pino.Logger;
@@ -82,41 +83,26 @@ export function createFileLogger(
   return {
     logger,
     close: () =>
-      (closePromise ??= new Promise<void>((resolve) => {
-        let settled = false;
-        const settle = () => {
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
-        };
-        const endSink = () => {
-          sink.once('close', settle);
-          try {
-            sink.end();
-          } catch {
-            settle();
-          }
-        };
-        // Drain the pretty pipe first: its 'finish' fires once every accepted
-        // line has been handed down to the sink, so ending the sink right
-        // after cannot drop a line that was logged before close(). The sink's
-        // writes are synchronous, so its 'close' (autoDestroy after 'finish')
-        // means the file is fully on disk. The pump's own end propagation may
-        // end the sink first — a second end() throws and settles instead of
-        // hanging shutdown.
-        if (pretty.destroyed || pretty.writableEnded) {
-          endSink();
-          return;
-        }
-        pretty.once('finish', endSink);
-        pretty.once('error', endSink);
+      (closePromise ??= (async () => {
+        // 先登记两个流的「已结束」，再 end()：finished() 对已经结束的流立即返回，
+        // 所以谁先谁后都行。不能改成「等 sink 的 close 事件」——pino-pretty 内部的
+        // pump 也会结束 sink，它先走完时 close 在开始等之前就发过了，再等就是永远
+        // （server 收到 SHUTDOWN / SIGTERM 后不退出）；第二次 end() 在 Node 22 上
+        // 也不抛错，兜不住。
+        const prettyDone = finished(pretty).catch(() => undefined);
+        const sinkDone = finished(sink).catch(() => undefined);
         try {
           pretty.end();
         } catch {
-          endSink();
+          /* already ended */
         }
-      })),
+        try {
+          sink.end();
+        } catch {
+          /* already ended */
+        }
+        await Promise.all([prettyDone, sinkDone]);
+      })()),
   };
 }
 

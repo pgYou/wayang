@@ -1,8 +1,13 @@
-import { memo } from 'react';
-import { CircleCheckIcon, CircleXIcon } from 'lucide-react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { CircleCheckIcon, CircleXIcon, FoldVerticalIcon } from 'lucide-react';
 import { ESystemSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { cn } from '@/renderer/shared/lib/cn';
+import { formatTokens } from '@/renderer/shared/lib/chat-metrics';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/renderer/shared/components/ui/hover-card';
+import { ScrollArea } from '@/renderer/shared/components/ui/scroll-area';
+import { Tooltip } from '@/renderer/shared/components/ui/tooltip';
+import { MarkdownContent } from '../markdown/markdown-content';
 
 export interface SystemRowProps {
   item: DisplayItem;
@@ -16,7 +21,94 @@ export interface SystemRowProps {
   variant?: 'pill' | 'result';
 }
 
-/** 系统提示行：居中胶囊条（普通灰底；错误文本 destructive）。 */
+/** 居中胶囊最宽占对话列表宽度的多少；超出的文字截成省略号，不换行。 */
+const PILL_MAX_WIDTH = 'max-w-[60%]';
+
+/** 悬停浮层和触发器之间的距离。 */
+const HOVER_GAP = 8;
+
+/** 胶囊本体：单行，超出宽度显示省略号。尺寸约束在它外面那层。 */
+function Pill({ children, className, innerRef }: { children: ReactNode; className?: string; innerRef?: Ref<HTMLSpanElement> }) {
+  return (
+    <span ref={innerRef} className={cn('block truncate rounded-full bg-muted px-3 py-1', className)}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * 普通系统行：单行胶囊。文字被截掉时，悬停或键盘聚焦浮出全文；没被截断的短句
+ * （比如「Response interrupted by user.」）不打扰。
+ */
+function PlainPill({ item }: { item: DisplayItem }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (el) setTruncated(el.scrollWidth > el.clientWidth);
+  }, [item.content]);
+  return (
+    <Tooltip
+      content={<span className="whitespace-pre-wrap break-words">{item.content}</span>}
+      disabled={!truncated}
+      className={PILL_MAX_WIDTH}
+      data-testid="system-pill"
+    >
+      <Pill innerRef={textRef} className={item.isError ? 'text-destructive' : undefined}>
+        {item.content}
+      </Pill>
+    </Tooltip>
+  );
+}
+
+/**
+ * 压缩标记：一行标签。压缩写下的摘要不单独占行（它不是用户发的消息），悬停标记时浮出
+ * 一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
+ */
+function CompactMarker({ item }: { item: DisplayItem }) {
+  const tokens = item.compactMeta?.summarizedTokenCount;
+  const label = tokens !== undefined ? `上下文已压缩 · ${formatTokens(tokens)} tokens` : '上下文已压缩';
+  const summary = item.compactSummary;
+  if (!summary) {
+    return (
+      <div className={cn('min-w-0', PILL_MAX_WIDTH)} data-testid="compact-marker">
+        <Pill>{label}</Pill>
+      </div>
+    );
+  }
+  return (
+    <HoverCard openDelay={150} closeDelay={100}>
+      <HoverCardTrigger asChild>
+        <div className={cn('min-w-0 cursor-default', PILL_MAX_WIDTH)} data-testid="compact-marker">
+          <Pill>{label}</Pill>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent
+        align="center"
+        side="top"
+        sideOffset={HOVER_GAP}
+        className="w-96 max-w-[min(24rem,80vw)] p-0"
+        data-testid="compact-summary"
+      >
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
+          <FoldVerticalIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="font-medium text-foreground">上下文已压缩</span>
+          {tokens !== undefined && (
+            <span className="ml-auto text-muted-foreground">压缩了约 {formatTokens(tokens)} tokens</span>
+          )}
+        </div>
+        {/* 一块预览的大小，不是整篇摘要：限高加在滚动视口上，视口自己 overflow 滚动，外层跟着它的高度走。 */}
+        <ScrollArea className="[&>[data-slot=scroll-area-viewport]]:max-h-56">
+          <div className="px-3 py-2 leading-relaxed text-foreground">
+            <MarkdownContent content={summary} />
+          </div>
+        </ScrollArea>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
+/** 系统提示行：居中单行胶囊（普通灰底；错误文本 destructive），或 worker 会话里的收尾块。 */
 export const SystemRow = memo(function SystemRow({ item, className, variant = 'pill' }: SystemRowProps) {
   const terminal = item.subtype === ESystemSubtype.TaskResult || item.subtype === ESystemSubtype.Error;
   if (variant === 'result' && terminal) {
@@ -36,10 +128,8 @@ export const SystemRow = memo(function SystemRow({ item, className, variant = 'p
     );
   }
   return (
-    <div className={cn('wayang-system-row flex items-center justify-center py-1 text-center text-[13px] text-muted-foreground', className)}>
-      <span className="rounded-full bg-muted px-3 py-1">
-        {item.isError ? <span className="text-destructive">{item.content}</span> : item.content}
-      </span>
+    <div className={cn('wayang-system-row flex items-center justify-center py-1 text-[13px] text-muted-foreground', className)}>
+      {item.compactMeta !== undefined ? <CompactMarker item={item} /> : <PlainPill item={item} />}
     </div>
   );
 });

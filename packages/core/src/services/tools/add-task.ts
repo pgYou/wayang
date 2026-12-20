@@ -41,6 +41,13 @@ export interface AddTaskToolDeps {
   /** Notify the agent that this call dispatched a task (toolCall→task audit link). */
   onTaskDispatched?: (info: { toolCallId?: string; taskId: string }) => void;
   /**
+   * Query-and-consume: was this call's title auto-completed by the controller's
+   * tool-call repair hook (issue #133)? Injected by createControllerTools;
+   * when true the success results append a note telling the controller to
+   * write the title key itself next time.
+   */
+  isTitleAutoCompleted?: (toolCallId: string) => boolean;
+  /**
    * The controller's workspace (the INJECTED `controllerWorkspace` — design
    * 4.2), used as the dispatch baseline: the default workspace when the call
    * declares none AND the base a relative declaration resolves against.
@@ -392,6 +399,15 @@ function withWorkspaceRules(
   return summary === '' ? resultText : `${resultText}\n\n${summary}`;
 }
 
+/** Appended to add_task success results when the repair hook filled the title
+ *  (issue #133). Kept in English like every other tool result text. */
+const TITLE_AUTO_COMPLETED_NOTE =
+  'Note: the title was auto-filled from the description because this call omitted it. Write the title key yourself next time — as the FIRST key.';
+
+function withTitleNote(resultText: string, note: string): string {
+  return note === '' ? resultText : `${resultText}\n\n${note}`;
+}
+
 export function addTaskTool(deps: AddTaskToolDeps) {
   // The general workspace is advertised by its resolved absolute path: a
   // `~/…` literal would be read differently by every agent that sees it.
@@ -401,8 +417,8 @@ export function addTaskTool(deps: AddTaskToolDeps) {
   return defineTool({
     description: 'Add a new task to the queue. A Worker will execute it automatically.',
     parameters: z.object({
-      title: z.string().max(50).describe('Brief task title, max 50 characters'),
-      description: z.string().describe('Detailed task description for the Worker'),
+      title: z.string().max(50).describe('Required. Brief task title, max 50 characters. Write this key FIRST, before description.'),
+      description: z.string().describe('Detailed task description for the Worker. Write it AFTER the required title key.'),
       priority: z.enum(['normal', 'high']).default('normal').describe('Priority level'),
       workerType: z.string().optional().describe('Worker type: "puppet" (default, built-in LLM) or a configured worker ID (e.g. "claude-code")'),
       multiStage: z.boolean().default(false).describe(
@@ -425,6 +441,14 @@ export function addTaskTool(deps: AddTaskToolDeps) {
       { title, description, priority, workerType, multiStage, assignToWorker, workspace, allowedDirs, runTimeoutMs },
       options,
     ) => {
+      // Issue #133: consume the auto-completed-title marker up front
+      // (query-and-delete — an early-return path burns it rather than letting
+      // a stale marker leak into a later call) so the success results below
+      // can carry the "write the title key yourself" note.
+      const toolCallId: string | undefined = options?.toolCallId;
+      const autoTitleNote = toolCallId !== undefined && deps.isTitleAutoCompleted?.(toolCallId)
+        ? TITLE_AUTO_COMPLETED_NOTE
+        : '';
       // `runTimeoutMs` is deprecated (v0.9.7 removed run-duration limits).
       // Old controller prompts still carry it; accepting it here keeps them
       // working — never an error, ignored, ONE warn per process.
@@ -481,7 +505,6 @@ export function addTaskTool(deps: AddTaskToolDeps) {
         }
       }
 
-      const toolCallId: string | undefined = options?.toolCallId;
       // Turn lineage of the controller run that is creating this task. The
       // direct cause of the task is the add_task tool call itself; fall back
       // to the turn's own cause (e.g. the triggering signal id).
@@ -509,7 +532,10 @@ export function addTaskTool(deps: AddTaskToolDeps) {
         if (ok) deps.onTaskDispatched?.({ toolCallId, taskId: task.id });
         else return `Worker ${assignToWorker} could not accept the task (no longer idle?).`;
         return withWorkspaceRules(
-          `Task ${task.id} assigned to worker ${assignToWorker} (reusing its context, priority: ${priority}, worker: ${resolvedType}). You will be notified when the task completes.`,
+          withTitleNote(
+            `Task ${task.id} assigned to worker ${assignToWorker} (reusing its context, priority: ${priority}, worker: ${resolvedType}). You will be notified when the task completes.`,
+            autoTitleNote,
+          ),
           targetWorkspacePath,
           deps,
         );
@@ -520,13 +546,19 @@ export function addTaskTool(deps: AddTaskToolDeps) {
       const stageNote = multiStage ? ' [multi-stage: worker will idle after completion]' : '';
       if (workerId !== undefined) {
         return withWorkspaceRules(
-          `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType}, workerId: ${workerId})${stageNote}. The worker has started; you will be notified of progress and completion.`,
+          withTitleNote(
+            `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType}, workerId: ${workerId})${stageNote}. The worker has started; you will be notified of progress and completion.`,
+            autoTitleNote,
+          ),
           targetWorkspacePath,
           deps,
         );
       }
       return withWorkspaceRules(
-        `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType})${stageNote}. All concurrency slots are busy — the task is queued and will start automatically when a slot frees (a STARTED signal will name its worker). You will be notified when the task completes.`,
+        withTitleNote(
+          `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType})${stageNote}. All concurrency slots are busy — the task is queued and will start automatically when a slot frees (a STARTED signal will name its worker). You will be notified when the task completes.`,
+          autoTitleNote,
+        ),
         targetWorkspacePath,
         deps,
       );

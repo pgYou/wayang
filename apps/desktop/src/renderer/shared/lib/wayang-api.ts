@@ -16,17 +16,18 @@ import type {
   ConnectionStatus,
   InitialStateSnapshot,
   ImportCliConfigResult,
+  ListSkillsResult,
   OnboardState,
   ReadConfigResult,
   RendererLogEntry,
-  ReadWorkerConversationRequest,
   SaveConfigResult,
   StateUpdate,
+  SubscribeWorkerConversationRequest,
   WayangConfig,
   WindowControlAction,
   WindowStateUpdate,
 } from '@/shared/ipc-contract';
-import type { WorkerConversationPage } from '@wayang-ai/protocol';
+import type { ListLocateRequest, ListReadRequest } from '@wayang-ai/protocol';
 
 function bridge(): WayangBridge {
   if (typeof window === 'undefined' || !window.wayang) {
@@ -48,8 +49,13 @@ export const wayang = {
   listTasks: (status?: Parameters<WayangBridge['listTasks']>[0]): ReturnType<WayangBridge['listTasks']> =>
     bridge().listTasks(status),
   cancelTask: (taskId: string): Promise<void> => bridge().cancelTask(taskId),
-  readWorkerConversation: (request: ReadWorkerConversationRequest): Promise<WorkerConversationPage> =>
-    bridge().readWorkerConversation(request),
+  readList: (request: ListReadRequest): ReturnType<WayangBridge['readList']> => bridge().readList(request),
+  locateList: (request: ListLocateRequest): ReturnType<WayangBridge['locateList']> => bridge().locateList(request),
+  subscribeWorkerConversation: (
+    request: SubscribeWorkerConversationRequest,
+  ): ReturnType<WayangBridge['subscribeWorkerConversation']> => bridge().subscribeWorkerConversation(request),
+  unsubscribeWorkerConversation: (workerId: string): ReturnType<WayangBridge['unsubscribeWorkerConversation']> =>
+    bridge().unsubscribeWorkerConversation(workerId),
   getContextUsage: (): ReturnType<WayangBridge['getContextUsage']> => bridge().getContextUsage(),
   getInitialState: (): ReturnType<WayangBridge['getInitialState']> => bridge().getInitialState(),
   newSession: (): ReturnType<WayangBridge['newSession']> => bridge().newSession(),
@@ -65,6 +71,8 @@ export const wayang = {
   restartServer: (): Promise<{ sessionId: string }> => bridge().restartServer(),
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
   getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
+  listSkills: (): Promise<ListSkillsResult> => bridge().listSkills(),
+  performCompaction: (): ReturnType<WayangBridge['performCompaction']> => bridge().performCompaction(),
 };
 
 /** Bridge surface subset the store boot needs (DI seam for tests). */

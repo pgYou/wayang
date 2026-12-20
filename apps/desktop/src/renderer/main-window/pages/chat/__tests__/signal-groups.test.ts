@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
+import { ESignalSubtype, ESystemSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import {
   MIN_GROUP,
@@ -13,7 +13,7 @@ import {
 
 /**
  * Signal 组的分组规则与组头概要（signal-groups.ts）：
- * - 锚点行（用户消息、有正文的输出、向用户提问的记录、系统错误行）自己占位；
+ * - 锚点行（用户消息、有正文的输出、向用户提问的记录、系统错误行、压缩标记）自己占位；
  * - 其余连续的行归成一组，少于 MIN_GROUP 条的不成组；
  * - 概要按事件类别计数，权限申请 / worker 提问与 controller 的回应算同一件事。
  */
@@ -40,13 +40,16 @@ const shape = (blocks: TimelineBlock[]): string[] =>
   blocks.map((b) => (b.kind === 'row' ? b.item.id : `group(${b.items.map((i) => i.id).join(',')})@${b.index}`));
 
 describe('signal groups — what stays outside', () => {
-  it('anchors: user messages, prose, ask-the-user records, system errors', () => {
+  it('anchors: user messages, prose, ask-the-user records, system errors, compaction markers', () => {
     expect(isGroupAnchor(user())).toBe(true);
     expect(isGroupAnchor(prose())).toBe(true);
     // controller 问用户的记录：这一步没有正文，也是用户要看、要答的。
     expect(isGroupAnchor(toolStep('ask_user_question', { questions: [{ message: '归档保留多久？' }] }))).toBe(true);
     expect(isGroupAnchor(toolStep('inquire', { message: '归档保留多久？' }))).toBe(true);
     expect(isGroupAnchor(system('error'))).toBe(true);
+    // 压缩标记是压缩留下的唯一一行（摘要不再单独占行）：两侧的背景不能把它折进去。
+    expect(isGroupAnchor(system('compact'))).toBe(false);
+    expect(isGroupAnchor({ ...system('compact'), subtype: ESystemSubtype.Compact, compactMeta: { summarizedTokenCount: 10 } })).toBe(true);
   });
 
   it('everything else is background: worker signals, tool-only or thinking-only steps, non-error system rows', () => {

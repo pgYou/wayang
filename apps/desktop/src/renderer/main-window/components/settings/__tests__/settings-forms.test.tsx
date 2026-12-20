@@ -67,12 +67,16 @@ vi.mock('lucide-react', () => ({
   XIcon: () => <span data-icon="x" />,
   EyeIcon: () => <span data-icon="eye" />,
   EyeOffIcon: () => <span data-icon="eye-off" />,
+  Maximize2Icon: () => <span data-icon="maximize" />,
 }));
+
+import { utf8ByteLength } from '@wayang-ai/protocol';
 
 import {
   FormField,
   ModelBindingSelect,
   ModelForm,
+  PROMPT_MAX_BYTES,
   ProviderForm,
   PuppetDefaultsForm,
   ReadonlyField,
@@ -223,7 +227,7 @@ describe('model form values', () => {
     expect(modelFormProblem(ok, { requireKey: true, takenKeys: ['fast'] })).toMatch(/名称「fast」已存在/);
     expect(modelFormProblem(ok, { requireKey: true, takenKeys: ['fast'] })).toMatch(/已存在/);
     expect(modelFormProblem({ ...ok, provider: '' })).toMatch(/provider/);
-    expect(modelFormProblem({ ...ok, name: ' ' })).toMatch(/模型名/);
+    expect(modelFormProblem({ ...ok, name: ' ' })).toMatch(/模型 ID/);
     expect(modelFormProblem({ ...ok, contextWindowTokens: '' }, { requireWindow: true })).toMatch(/上下文窗口/);
     expect(modelFormProblem({ ...ok, contextWindowTokens: '' })).toBeNull();
     expect(modelFormProblem({ ...ok, contextWindowTokens: '1.5' })).toMatch(/上下文窗口/);
@@ -261,10 +265,30 @@ describe('worker form values', () => {
     };
     const values = workerForm(acp);
     expect(Object.keys(values).sort()).toEqual(
-      ['args', 'capabilities', 'cliPath', 'command', 'description', 'emoji', 'env', 'maxTurns', 'permissionMode', 'type'],
+      ['args', 'capabilities', 'cliPath', 'command', 'description', 'emoji', 'env', 'maxTurns', 'permissionMode', 'prompt', 'type'],
     );
     expect(values).toMatchObject({ type: 'acp', command: 'my-agent', args: '--acp\nflag with space', env: 'A=1\nB=a=b', permissionMode: 'agent' });
     expect(applyWorkerForm(acp, values)).toEqual(acp);
+  });
+
+  it('the prompt field is common to every type: trimmed onto the row, blank drops the key', () => {
+    const base = { type: 'claude-code', description: 'd' } as WorkerConfig;
+    expect(workerForm(base).prompt).toBe('');
+    expect(workerForm({ ...base, prompt: '提交前先跑 lint。' }).prompt).toBe('提交前先跑 lint。');
+    // 四类都读它，切换类型不清。
+    expect(persisted(applyWorkerForm(base, { ...workerForm(base), prompt: '  提交前先跑 lint。' }))).toEqual({
+      type: 'claude-code',
+      description: 'd',
+      prompt: '提交前先跑 lint。',
+    });
+    expect(persisted(applyWorkerForm({ ...base, prompt: 'x' }, { ...workerForm(base), type: 'acp', command: 'x', prompt: ' ' }))).toEqual({
+      type: 'acp',
+      description: 'd',
+      command: 'x',
+    });
+    // 上限按 UTF-8 字节：一个汉字三个字节。
+    expect(workerFormProblem({ ...workerForm(base), prompt: '字'.repeat(PROMPT_MAX_BYTES / 3) })).toBeNull();
+    expect(workerFormProblem({ ...workerForm(base), prompt: '字'.repeat(PROMPT_MAX_BYTES / 3 + 1) })).toMatch(/超过 8192 字节/);
   });
 
   it('writes only what the form shows; keys it does not show are left alone, and a new row gets no extra keys', () => {
@@ -310,7 +334,7 @@ describe('worker form values', () => {
     expect(() => applyWorkerForm(claude, noDescription)).toThrow(/描述/);
     const acpNoCommand = { ...workerForm({ type: 'acp', description: 'd' }), command: '' };
     expect(workerFormProblem(acpNoCommand)).toMatch(/可执行命令/);
-    expect(workerFormProblem({ ...workerForm(claude), maxTurns: 'x' })).toMatch(/Max turns/);
+    expect(workerFormProblem({ ...workerForm(claude), maxTurns: 'x' })).toMatch(/最大轮数/);
     const acp = workerForm({ type: 'acp', description: 'd', command: 'x' });
     expect(workerFormProblem({ ...acp, env: 'FOO' })).toMatch(/KEY=VALUE/);
     expect(() => applyWorkerForm({ type: 'acp', description: 'd', command: 'x' }, { ...acp, env: 'A=1\nbroken' })).toThrow(/「broken」/);
@@ -343,7 +367,7 @@ describe('puppet defaults form values', () => {
     expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '', toolChoice: 'auto' })).toBeNull();
     expect(puppetDefaultsFormProblem({ maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
     expect(puppetDefaultsFormProblem({ maxConcurrency: '2.5', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/Max turns/);
+    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
     expect(() => applyPuppetDefaultsForm(config, { maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toThrow(/最大并发/);
   });
 });
@@ -430,7 +454,7 @@ describe('ModelForm', () => {
   it('shows the provider select only when providers are given, and reports the choice', () => {
     const onChange = vi.fn();
     render(<ModelForm keyEditable providers={['hub', 'other']} value={emptyModelForm('hub')} onChange={onChange} />);
-    expect(labels()).toEqual(['名称', 'Provider', '模型名', '上下文窗口（tokens）', '最大输出 tokens', '温度']);
+    expect(labels()).toEqual(['显示名称', 'Provider', '模型 ID', '上下文窗口（tokens）', '最大输出 tokens', '温度']);
     expect(selectFor('Provider').value).toBe('hub');
     choose(selectFor('Provider'), 'other');
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ provider: 'other' }));
@@ -491,23 +515,46 @@ describe('ModelBindingSelect', () => {
 });
 
 describe('WorkerForm', () => {
-  const BASE_LABELS = ['类型', '能力标签', '描述'];
+  // 提示词四类共用（issue 120）：紧跟描述，之后才是各类型的专属字段。
+  const BASE_LABELS = ['类型', '能力标签', '描述', '提示词'];
   // 三种 ACP 类型的字段完全一样：MCP 注入、空闲回退、取消后保留迟到的结果、接管权限审批不再让配。
   const ACP_LABELS = [...BASE_LABELS, '可执行命令', '权限模式', '启动参数', '环境变量'];
 
-  it('every type shares 类型 / 能力标签 / 描述; 描述 is a textarea and typing reports back', () => {
+  it('every type shares 类型 / 能力标签 / 描述 / 提示词; 描述 is a textarea and typing reports back', () => {
     const onChange = vi.fn();
     render(<WorkerForm value={workerForm({ type: 'claude-code', description: '写代码' })} onChange={onChange} />);
-    expect(labels().slice(0, 3)).toEqual(BASE_LABELS);
+    expect(labels().slice(0, 4)).toEqual(BASE_LABELS);
     const description = textareaFor('描述');
     expect(description.value).toBe('写代码');
     typeIntoTextarea(description, '写代码\n也能 review');
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ description: '写代码\n也能 review' }));
   });
 
-  it('claude-code shows only Max turns / CLI 路径 — there is no way to pick a model', () => {
+  it('提示词 is a four-row textarea bound to the form value; its zoom dialog edits the same draft and ends with 完成', () => {
+    const onChange = vi.fn();
+    render(<WorkerForm value={workerForm({ type: 'claude-code', description: 'd', prompt: '提交前先跑 lint。' })} onChange={onChange} />);
+    const prompt = textareaFor('提示词');
+    expect(prompt.value).toBe('提交前先跑 lint。');
+    expect(prompt.getAttribute('rows')).toBe('4');
+    typeIntoTextarea(prompt, '提交前先跑 lint。不要提交。');
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ prompt: '提交前先跑 lint。不要提交。' }));
+    // 字节数跟着内容走（UTF-8：一个汉字三个字节）。
+    expect(container!.textContent).toContain(`${utf8ByteLength('提交前先跑 lint。')} / ${PROMPT_MAX_BYTES} 字节`);
+    // 放大编辑：按钮打开弹窗，弹窗里的文本域与外面是同一份草稿；worker 卡片自己有保存条，
+    // 所以弹窗的主按钮是「完成」。弹窗走 portal，挂在 document.body 下。
+    expect(queryByTestId('worker-prompt-dialog')).toBeNull();
+    click(byTestId('worker-prompt-zoom', container!));
+    const zoomText = byTestId('worker-prompt-zoom-text') as HTMLTextAreaElement;
+    expect(zoomText.value).toBe('提交前先跑 lint。');
+    typeIntoTextarea(zoomText, '提交前先跑 lint。不要提交。');
+    // 同一份草稿：弹窗里的输入也经表单的 onChange 报出去。
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ prompt: '提交前先跑 lint。不要提交。' }));
+    expect(byTestId('dialog-submit').textContent).toContain('完成');
+  });
+
+  it('claude-code shows only 最大轮数 / CLI 路径 — there is no way to pick a model', () => {
     render(<WorkerForm value={workerForm({ type: 'claude-code', description: 'd' })} onChange={() => undefined} />);
-    expect(labels()).toEqual([...BASE_LABELS, 'Max turns', 'CLI 路径']);
+    expect(labels()).toEqual([...BASE_LABELS, '最大轮数', 'CLI 路径']);
   });
 
   it('switching 类型 reports the new type; acp swaps in its launch / permission / MCP fields', () => {
@@ -536,11 +583,11 @@ describe('PuppetDefaultsForm', () => {
   it('renders the three defaults and reports edits', () => {
     const onChange = vi.fn();
     render(<PuppetDefaultsForm value={{ maxConcurrency: '3', maxTurns: '', toolChoice: '__unset__' }} onChange={onChange} />);
-    expect(labels()).toEqual(['最大并发', 'Max turns', 'Tool choice']);
+    expect(labels()).toEqual(['最大并发', '最大轮数', '工具选择']);
     expect(inputFor('最大并发').value).toBe('3');
     typeInto(inputFor('最大并发'), '6');
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '6', maxTurns: '', toolChoice: '__unset__' });
-    choose(selectFor('Tool choice'), 'required');
+    choose(selectFor('工具选择'), 'required');
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '3', maxTurns: '', toolChoice: 'required' });
   });
 });

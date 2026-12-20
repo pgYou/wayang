@@ -6,14 +6,14 @@ import type { SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-a
 import { z } from 'zod';
 import type { TaskDetail, WorkerResult } from '@wayang-ai/protocol';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
-import { applyTurnEnvelope } from '../utils/entry-envelope';
+import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import {
   MAX_PROGRESS_CHARS,
   validateProgressMessage,
 } from '../progress-fallback';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
-import { buildThirdPartyPrompt } from '../prompts/index';
+import { buildThirdPartyRowPrefix } from '../prompts/index';
 import { resolveMaxTurns } from '../max-turns';
 import { ClaudeWorkerStream } from './worker-stream';
 import { loadClaudeAgentSdk, probeCliVersion, resolveClaudeCli } from './worker-cli';
@@ -51,12 +51,13 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     // execution turn id; rootTurnId is inherited from the task; the task is
     // the direct cause of this activation.
     const turnEnv = this.buildTurnEnv(task);
-    this._currentTurnEnv = turnEnv;
+    // 记下这一轮：之后的追加由 state 盖上轮次信息。
+    this.state.beginTurn(turnEnv);
 
     // Write initial user entry. The task prompt is written by the orchestration
     // engine, not the human user — actor reflects that.
     const promptTs = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.User,
       uuid: generateId('u'),
       parentUuid: null,
@@ -66,11 +67,12 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       // Delivery of the task prompt completes at write time.
       endedAt: promptTs,
       message: { role: 'user', content: task.description },
-    } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, turnEnv));
+    } satisfies ConversationEntry);
 
     try {
-      // SDK is a runtime import: it is externalized from the desktop build and
-      // not shipped in the packaged app, so loading it can fail — see worker-cli.
+      // SDK is a runtime import: it ships inlined with the desktop bundle and
+      // as a dependency of the CLI package, so a load failure means a broken
+      // build/install — still wrapped as our own message; see worker-cli.
       const sdk = await loadClaudeAgentSdk();
       // `workers.<id>.cliPath` → absolute path the SDK spawns directly (bare
       // command names / unset are resolved against PATH + common install
@@ -217,7 +219,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
     // Write final result entry. Point-in-time event: startedAt/endedAt share
     // the recording moment.
     const resultTs = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.System,
       uuid: generateId('s'),
       parentUuid: null,
@@ -227,7 +229,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       content: this._terminalResult.summary ?? this._terminalResult.error ?? '',
       startedAt: resultTs,
       endedAt: resultTs,
-    } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, turnEnv));
+    } satisfies ConversationEntry);
 
     // Run over. Past this point the worker is idle (a multi-stage worker
     // accepts messages again — they fold into the next stage's prompt) or
@@ -262,9 +264,10 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
               sentInitial = true;
               const leftovers = this._messageQueue.splice(0, this._messageQueue.length);
               const leftoverText = leftovers.map(m => `[Controller message] ${m}`).join('\n\n');
+              const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
               const content = leftoverText
-                ? `${buildThirdPartyPrompt(this.skills)}${initialPrompt}\n\n${leftoverText}`
-                : `${buildThirdPartyPrompt(this.skills)}${initialPrompt}`;
+                ? `${prefix}${initialPrompt}\n\n${leftoverText}`
+                : `${prefix}${initialPrompt}`;
               return {
                 value: {
                   type: 'user' as const,
@@ -408,7 +411,7 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
   /** Write one ask_question Q&A into the worker conversation (audit only). */
   private recordInquiryAudit(question: string, answer: string): void {
     const ts = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.System,
       uuid: generateId('s'),
       parentUuid: null,
@@ -418,6 +421,6 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       content: `ask_question: ${question}\ncontroller: ${answer}`,
       startedAt: ts,
       endedAt: ts,
-    } as import('@wayang-ai/protocol/types/conversation').ConversationEntry, this._currentTurnEnv ?? undefined));
+    } satisfies ConversationEntry);
   }
 }

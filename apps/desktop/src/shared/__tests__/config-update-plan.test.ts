@@ -106,12 +106,23 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
       workers: { codex: { type: 'claude-code', description: 'row' } },
       permission: { allowedDirs: ['/tmp'] },
       logging: { maxFiles: 5 },
+      controller: { ...prev.controller, prompt: '汇报先给结论。' },
+      worker: { ...prev.worker, prompt: '改完跑一遍测试。' },
     };
     const plan = planConfigUpdates(prev, next);
     expect(plan.ops).toEqual([]);
     expect(plan.restartRequired.join(' ')).toMatch(/workers/);
     expect(plan.restartRequired.join(' ')).toMatch(/permission/);
     expect(plan.restartRequired.join(' ')).toMatch(/logging/);
+    // 提示词在 agent 构造时读取（issue 120）：没有热更通道，改了就提示重启。
+    expect(plan.restartRequired.join(' ')).toMatch(/controller\.prompt/);
+    expect(plan.restartRequired.join(' ')).toMatch(/worker\.prompt/);
+  });
+
+  it('unchanged prompt fields are not reported — an unrelated save does not ask for a restart', () => {
+    const tuned: WayangConfig = { ...prev, controller: { ...prev.controller, prompt: 'x' }, worker: { ...prev.worker, prompt: 'y' } };
+    const plan = planConfigUpdates(tuned, { ...tuned, worker: { ...tuned.worker, model: 'fast', maxConcurrency: 4 } });
+    expect(plan.restartRequired).toEqual([]);
   });
 
   it('fields outside the hot path are reported restart-required, never silently dropped', () => {

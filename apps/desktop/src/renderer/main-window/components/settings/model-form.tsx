@@ -14,7 +14,7 @@ export interface ModelFormValues {
   key: string;
   /** 所属 provider：设置页里由所在卡片决定，向导里经下拉选择。 */
   provider: string;
-  /** 发给 provider 的模型名。 */
+  /** 发给 provider 的模型 ID。 */
   name: string;
   contextWindowTokens: string;
   maxOutputTokens: string;
@@ -69,7 +69,7 @@ export function modelFormProblem(
     if (options.takenKeys?.includes(key)) return `名称「${key}」已存在`;
   }
   if (values.provider.trim().length === 0) return '请选择所属 provider';
-  if (values.name.trim().length === 0) return '请填写模型名（发给 provider 的模型名）';
+  if (values.name.trim().length === 0) return '请填写模型 ID（发给 provider 的名字）';
   const window = parsePositiveInt(values.contextWindowTokens);
   if (window.invalid || (window.empty && options.requireWindow)) return '上下文窗口需为正整数（tokens）';
   if (parsePositiveInt(values.maxOutputTokens).invalid) return '最大输出 tokens 需为正整数，留空表示不设置';
@@ -98,7 +98,7 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
   return (
     <div className="flex flex-col gap-3">
       {keyEditable && (
-        <FormField label="名称" hint="controller / worker 的模型绑定引用它">
+        <FormField label="显示名称" hint="在设置里叫它什么；controller / worker 的模型绑定引用它">
           {(id) => (
             <Input id={id} allowClear value={value.key} disabled={disabled} placeholder="main" onChange={(e) => set({ key: e.target.value })} />
           )}
@@ -122,7 +122,7 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
           )}
         </FormField>
       )}
-      <FormField label="模型名" hint="发给 provider 的模型名">
+      <FormField label="模型 ID" hint="provider 那边的名字，原样发过去">
         {(id) => (
           <Input id={id} allowClear value={value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false} onChange={(e) => set({ name: e.target.value })} />
         )}

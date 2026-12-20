@@ -1,6 +1,7 @@
 // --- Config ---
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
+import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -170,6 +171,14 @@ export interface WorkerConfig {
    * does not manage its authentication or ship Claude Code.
    */
   cliPath?: string;
+  /**
+   * Extra instructions for this worker only (issue #120): appended after
+   * Wayang's built-in rules in the prefix of its first message, ahead of the
+   * task description. The user's text, plus the line the host adds at its
+   * config entry (`withHostPrompts`). Blank counts as unset. The cap keeps
+   * the prefix bounded — it is re-sent on every run.
+   */
+  prompt?: string;
   // --- `*-acp` rows (05 §2). Rejected for `claude-code` (validateConfig rule 4). ---
 
   /** Override the provider's ACP executable; must be resolvable from PATH. */
@@ -303,11 +312,20 @@ export interface WayangConfig {
   controller: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
+    /**
+     * Extra instructions for the controller (issue #120): appended after
+     * Wayang's built-in prompt. The user's text, plus the line the host adds
+     * at its config entry (`withHostPrompts`). Read when the agent is built,
+     * so it takes effect on the next start. Blank counts as unset.
+     */
+    prompt?: string;
   };
   worker: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
     maxConcurrency: number;
+    /** Extra instructions for every puppet worker (issue #120) — same contract as `controller.prompt`. */
+    prompt?: string;
     /**
      * Tool-choice mode for puppet workers. Defaults to 'required' — the worker
      * is forced to call tools each step so it must terminate via done/fail.
@@ -392,6 +410,8 @@ function validateWorkerEntry(id: string, worker: WorkerConfig | undefined): stri
   if (worker.emoji !== undefined && typeof worker.emoji !== 'string') {
     return `${at}.emoji must be a string (got ${JSON.stringify(worker.emoji)})`;
   }
+  const promptProblem = promptTextProblem(worker.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
+  if (promptProblem) return promptProblem;
 
   // Rule 4: claude-code must not mix in the ACP launch semantics.
   if (type === 'claude-code') {
@@ -602,6 +622,15 @@ export function validateConfig(config: WayangConfig): string | null {
     if (files !== undefined && !(Number.isInteger(files) && files > 0)) {
       return `logging.maxFiles must be a positive integer (got ${JSON.stringify(files)})`;
     }
+  }
+  // The prompt fields (issue #120): each is the text core appends to an
+  // agent's built-in prompt.
+  for (const [section, at] of [
+    [config.controller, 'controller'],
+    [config.worker, 'worker'],
+  ] as const) {
+    const promptProblem = promptTextProblem(section.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
+    if (promptProblem) return promptProblem;
   }
   return null;
 }

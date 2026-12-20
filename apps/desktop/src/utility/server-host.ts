@@ -8,13 +8,14 @@
  */
 
 import { readFileSync } from 'node:fs';
-import type { WayangConfig } from '@wayang-ai/protocol';
+import { withHostPrompts, type WayangConfig } from '@wayang-ai/protocol';
 import { messagePortToStreams, type MessagePortLike } from '@wayang-ai/protocol/rpc/message-port';
 import { serverMain } from '@wayang-ai/core/server/main';
 import { CONFIG_OBJECT_ENV } from '../shared/config-env';
 import { assertCanonicalConfig, isEnvelopeLike, parseConfigEnvelope, validateOrReject } from '../shared/config-envelope';
 import { parseHostFlags } from './flags';
-import { buildStoragePaths, buildWorkspacePolicy } from './server-options';
+import { buildStoragePaths, buildWorkspacePolicy, CONTROLLER_READ_LIMIT } from './server-options';
+import { HOST_PROMPT_TEXT } from './host-prompts';
 
 function fatal(err: unknown): never {
   const message = err instanceof Error ? err.message : String(err);
@@ -56,7 +57,9 @@ try {
   const flags = parseHostFlags(process.argv.slice(2));
   void serverMain(
     {
-      config: resolveUtilityConfig(flags.config),
+      // The desktop's own prompt line (issue #120) goes into `controller.prompt`
+      // here, after the user's; core reads that one field.
+      config: withHostPrompts(resolveUtilityConfig(flags.config), HOST_PROMPT_TEXT),
       // The legacy dataDir/workspaceDir pair now mirrors the injected
       // contract members (§2.5 storage switch); core prefers the explicit
       // injection whenever it is present.
@@ -64,6 +67,9 @@ try {
       workspaceDir: flags.workspaceDir,
       storagePaths: buildStoragePaths(flags),
       workspacePolicy: buildWorkspacePolicy(flags),
+      // Read budget (issue #122 §2.5): the desktop pins 5 per turn; core owns
+      // the default but the host states its value explicitly.
+      controllerReadLimit: CONTROLLER_READ_LIMIT,
       session: flags.session,
       injectPreviousTasks: flags.injectPreviousTasks,
       logLevel: flags.logLevel,

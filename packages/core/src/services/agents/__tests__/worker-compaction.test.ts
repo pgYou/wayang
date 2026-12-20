@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import type { ModelMessage } from 'ai';
 import { WorkerAgent } from '@/services/agents/worker-agent';
 import { SkillRegistry } from '@/services/skills/registry';
-import { createMockCtx, mockModel } from '@/__tests__/helpers';
-import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
+import { createMockCtx, mockModel, workerPersistence } from '@/__tests__/helpers';
+import { EEntryType, ESystemSubtype, type ToolChoice } from '@wayang-ai/protocol';
 import type { SystemEntry } from '@wayang-ai/protocol/types/conversation';
 
 const skills = new SkillRegistry([]);
@@ -30,6 +30,8 @@ vi.mock('ai', () => ({
 import { streamText, generateText } from 'ai';
 import { asParts } from './stream-parts';
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
+import type { SystemContext } from '@/infra/system-context';
 /** Threshold = 60% of 200k = 120k; BIG usage is above it, SMALL is far below. */
 const WINDOW = 200_000;
 const BIG = { inputTokens: 150_000, outputTokens: 5 };
@@ -117,9 +119,20 @@ function task(id: string, description: string) {
 }
 
 function compactMarkers(worker: WorkerAgent): SystemEntry[] {
-  return worker.getConversation().filter(
+  return worker.getConversationList().readAll().filter(
     (e): e is SystemEntry => e.type === EEntryType.System && e.subtype === ESystemSubtype.Compact,
   );
+}
+
+/** Build a puppet worker the way the engine does: its persistence group comes from its own ctx. */
+function makeWorker(
+  model: ResolvedModel,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  toolChoice?: ToolChoice,
+  workspaceDir?: string,
+): WorkerAgent {
+  return new WorkerAgent(model, ctx, registry, workerPersistence(ctx), toolChoice, workspaceDir);
 }
 
 describe('WorkerAgent context compaction (issue #90)', () => {
@@ -137,7 +150,7 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  const newWorker = () => new WorkerAgent(model, ctx, skills);
+  const newWorker = () => makeWorker(model, ctx, skills);
 
   it('a) does not compact while the reported usage stays under the threshold', async () => {
     const worker = newWorker();
@@ -187,22 +200,20 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     expect(jsonl).toContain('"subtype":"compact"');
     expect(jsonl).toContain('summarizedTokenCount');
 
-    // Step 3 runs on the compacted context. The summary is a user entry in
-    // the message flow (never the system prompt), right after the retained
-    // history; the request still opens with the seeded continuation turn
-    // carrying the CURRENT task description.
+    // Step 3 runs on the compacted context. The summary is the first message
+    // (never in the system prompt). The task description was cut out of the
+    // retained zone, so [Current task] is re-injected ahead of it. The marker
+    // itself is not a message.
     expect(captured.systems[3]).not.toContain('[Conversation Summary]');
     const request = captured.requests[3]!;
     expect(request[0]).toMatchObject({ role: 'user' });
-    expect((request[0] as any).content).toContain('[Conversation compacted]');
     expect((request[0] as any).content).toContain('[Current task]');
     expect((request[0] as any).content).toContain('the task prompt');
-    expect((request[0] as any).content).toContain('summary of completed work is the user message that begins with [Conversation Summary]');
-    expect((request[0] as any).content).toContain('do not re-run an operation that already succeeded');
-    expect(request[request.length - 2]).toMatchObject({ role: 'system' });
-    expect((request[request.length - 2] as any).content).toContain('[Context compacted]');
-    expect(request[request.length - 1]).toMatchObject({ role: 'user' });
-    expect((request[request.length - 1] as any).content).toContain('SUMMARY: half of the task is done');
+    expect(request[1]).toMatchObject({ role: 'user' });
+    expect((request[1] as any).content).toContain('[Conversation Summary]');
+    expect((request[1] as any).content).toContain('do not re-run an operation that already succeeded');
+    expect((request[1] as any).content).toContain('SUMMARY: half of the task is done');
+    expect(request.slice(2).map((m) => m.role)).toEqual(['assistant', 'assistant']);
 
     // The summary was built from the pre-compaction conversation — minus the
     // current task description, which is re-injected verbatim instead.
@@ -268,8 +279,10 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     expect(result).toEqual({ status: 'completed', summary: 'finished after fallback' });
     // Summarizer failed → no marker, history halved in memory, task not aborted.
     expect(compactMarkers(worker)).toHaveLength(0);
-    // 5 entries at compaction time → 2 kept, then the final step appends 1.
-    expect(worker.getConversation()).toHaveLength(3);
+    // 5 entries at compaction time → 2 kept, then the final step appends 1:
+    // the LLM zone holds 3. The records themselves stay — the list keeps all 6.
+    expect((worker as any).contextManager.zoneLength()).toBe(3);
+    expect(worker.getConversationList().readAll()).toHaveLength(6);
     const warns = vi.mocked(ctx.logger.warn).mock.calls.map((c) => String(c[1]));
     expect(warns.some((m) => m.includes('Compaction failed, falling back to half-truncation'))).toBe(true);
     expect(warns.some((m) => m.includes('Compaction summarizer failed'))).toBe(true);
@@ -315,13 +328,25 @@ describe('WorkerAgent context compaction (issue #90)', () => {
     const result = await worker.run(task('stage2', 'SECOND stage task: write the report'), {});
 
     expect(result).toEqual({ status: 'completed', summary: 'stage 2 done' });
-    const request = JSON.stringify(captured.requests[0]);
-    expect(request).toContain('SECOND stage task: write the report');
-    expect(request).toContain('[Current task]');
-    // The description was excluded from the summarizer input (it is re-injected
-    // instead), so the summary cannot paraphrase it away.
+    const request = captured.requests[0]!;
+    const serialized = JSON.stringify(request);
+    expect(serialized).toContain('SECOND stage task: write the report');
+    // The description is the newest record, so it survives the compaction
+    // verbatim as the last message — ahead of it the new summary, which folds
+    // in the first one. No [Current task] copy and no seed are needed.
+    expect((request.at(-1) as any).content).toContain('SECOND stage task: write the report');
+    expect((request[0] as any).content).toContain('[Conversation Summary]');
+    expect(serialized).not.toContain('[Current task]');
+    expect(serialized).not.toContain('[Context reduced]');
+    // Only one compaction is in the request: the stage-1 marker's summary is
+    // folded into the new one and not replayed.
+    expect(request.filter((m) => m.role === 'user' && String(m.content).includes('[Conversation Summary]'))).toHaveLength(1);
+    // The description was excluded from the summarizer input (it is kept
+    // verbatim instead), so the summary cannot paraphrase it away.
     const prompt = (vi.mocked(generateText).mock.calls[0]![0] as any).prompt as string;
     expect(prompt).not.toContain('SECOND stage task: write the report');
+    // The stage-1 summary went in whole as the previous summary.
+    expect(prompt).toContain('[Previous Summary]\nSUMMARY');
   });
 
   it('g) a hung summarizer times out, degrades to half-truncation and the task still finishes', async () => {

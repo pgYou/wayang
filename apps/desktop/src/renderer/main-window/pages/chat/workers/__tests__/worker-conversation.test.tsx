@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import type { ConversationEntry } from '@wayang-ai/protocol';
 import { EEntryType, ESystemSubtype, type AssistantEntry, type SystemEntry, type UserEntry } from '@wayang-ai/protocol/types/conversation';
-import { INITIAL_WORKER_CONVERSATION, type WorkerConversationState } from '../use-worker-conversation';
+import type { WorkerConversationState } from '../../use-conversation-stream';
 import { WorkerConversation } from '../worker-conversation';
 
 /**
@@ -53,7 +53,16 @@ describe('WorkerConversation', () => {
       root.render(<WorkerConversation workerId="w1" state={state} active={active} />);
     });
   };
-  const loaded = (entries: ConversationEntry[]): WorkerConversationState => ({ entries, loading: false, found: true, error: null });
+  const loaded = (entries: ConversationEntry[], patch: Partial<WorkerConversationState> = {}): WorkerConversationState => ({
+    stream: { entries, pending: null, before: null, closed: false },
+    loading: false,
+    found: true,
+    error: null,
+    hasEarlier: false,
+    loadEarlier: vi.fn(),
+    ...patch,
+  });
+  const INITIAL_WORKER_CONVERSATION: WorkerConversationState = { ...loaded([]), loading: true, found: undefined };
 
   it('while the first page loads: the animated Wayang mark, nothing else', () => {
     render(INITIAL_WORKER_CONVERSATION, true);

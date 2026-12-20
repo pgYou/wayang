@@ -73,8 +73,14 @@ const api = {
   listTasks: (status?: IpcInvokeContract[typeof IPC.listTasks]['args'][number]): Promise<IpcInvokeContract[typeof IPC.listTasks]['result']> =>
     typedInvoke(IPC.listTasks, status),
   cancelTask: (taskId: string): Promise<void> => typedInvoke(IPC.cancelTask, taskId),
-  readWorkerConversation: (request: IpcInvokeContract[typeof IPC.readWorkerConversation]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readWorkerConversation]['result']> =>
-    typedInvoke(IPC.readWorkerConversation, request),
+  readList: (request: IpcInvokeContract[typeof IPC.readList]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readList]['result']> =>
+    typedInvoke(IPC.readList, request),
+  locateList: (request: IpcInvokeContract[typeof IPC.locateList]['args'][0]): Promise<IpcInvokeContract[typeof IPC.locateList]['result']> =>
+    typedInvoke(IPC.locateList, request),
+  subscribeWorkerConversation: (request: IpcInvokeContract[typeof IPC.subscribeWorkerConversation]['args'][0]): Promise<IpcInvokeContract[typeof IPC.subscribeWorkerConversation]['result']> =>
+    typedInvoke(IPC.subscribeWorkerConversation, request),
+  unsubscribeWorkerConversation: (workerId: string): Promise<void> =>
+    typedInvoke(IPC.unsubscribeWorkerConversation, workerId),
   getContextUsage: (): Promise<IpcInvokeContract[typeof IPC.contextUsage]['result']> => typedInvoke(IPC.contextUsage),
   /** Full snapshot pull (§2.7): first-paint hydration and refresh replay. */
   getInitialState: (): Promise<IpcInvokeContract[typeof IPC.getInitialState]['result']> =>
@@ -112,6 +118,10 @@ const api = {
     typedInvoke(IPC.windowControl, action),
   /** The running app's version (§2.4 设置页「关于」). */
   getAppInfo: (): Promise<IpcInvokeContract[typeof IPC.getAppInfo]['result']> => typedInvoke(IPC.getAppInfo),
+  /** skill 列表（issue 128）：composer 的候选面板用。 */
+  listSkills: (): Promise<IpcInvokeContract[typeof IPC.listSkills]['result']> => typedInvoke(IPC.listSkills),
+  /** 压缩上下文（issue 128）：上下文圆环的悬浮面板用。返回这次做了什么，`skipped` = 没有可压缩的内容。 */
+  performCompaction: (): Promise<IpcInvokeContract[typeof IPC.performCompaction]['result']> => typedInvoke(IPC.performCompaction),
 };
 
 export type WayangBridge = typeof api;

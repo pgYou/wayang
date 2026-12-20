@@ -1,8 +1,10 @@
 import type { TaskDetail, ControllerSignal, InquireQuestion, ActiveWorkerInfo, WorkerLiveStatus } from '@wayang-ai/protocol';
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
+import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
 import { addTaskTool } from './add-task';
 import { listTasksTool } from './list-tasks';
 import { cancelTaskTool } from './cancel-task';
@@ -88,19 +90,11 @@ export interface ControllerToolDeps {
    * `permission.extraWorkspaceRoots` on it (issue #77 audit trail).
    */
   logger?: Logger;
-  /** Get worker conversation entries for a task. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors TaskExecuteEngine.getWorkerConversation's defensive any[]
-  getWorkerConversation?: (taskId: string) => any[];
-  /** Read a worker's on-disk transcript (works after the worker is gone). */
-  readTranscript: (workerId: string) => ConversationEntry[] | null;
-  /** Live in-memory conversation of an engine-tracked worker, by worker id. */
-  getWorkerConversationByWorkerId?: (workerId: string) => ConversationEntry[] | undefined;
-  /** The worker instance's own id (on-disk transcript dir name), while tracked. */
-  getWorkerTranscriptId?: (workerId: string) => string | undefined;
-  /** Windowed (tail-bounded) read of an on-disk transcript. */
-  readTranscriptWindow?: (workerId: string, opts: import('../worker-transcript').TranscriptReadOptions) => import('../worker-transcript').WorkerTranscriptWindow | null;
-  /** Session directory holding `workers/<workerId>/conversation.jsonl`. */
-  sessionDir: string;
+  /**
+   * 按 workerId 找到它的对话（issue #124）：worker 活着、结束了都是一个读法。
+   * 找不到（没这个 worker、也没有任务提到它）返回 undefined。
+   */
+  resolveWorkerConversation: (workerId: string, taskId?: string) => AppendOnlyList<ConversationEntry> | undefined;
   /** Currently tracked workers (for status listings / loud not-found messages). */
   getActiveWorkers?: () => ActiveWorkerInfo[];
   /** Live run flags of an in-memory worker instance, when the type reports them. */
@@ -145,6 +139,19 @@ export interface ControllerToolDeps {
    * dispatch-baseline default (`workspaceDir`).
    */
   undeclaredWorkspace?: string;
+  /**
+   * Query-and-consume marker for add_task calls whose title was auto-completed
+   * by the controller's tool-call repair hook (issue #133): true exactly once
+   * per repaired call, so the tool can append the "write the title key
+   * yourself next time" note.
+   */
+  isTitleAutoCompleted?: (toolCallId: string) => boolean;
+  /**
+   * The session-persisted directory (`<dataDir>/sessions` — issue #122). The
+   * controller read tools refuse paths under it: worker transcripts have
+   * their own dedicated tools, never direct file reads.
+   */
+  sessionsDir?: string;
 }
 
 export interface WorkerToolDeps {
@@ -177,6 +184,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
       validateWorkerWorkspace: deps.validateWorkerWorkspace,
       getTurnContext: deps.getTurnContext,
       onTaskDispatched: deps.onTaskDispatched,
+      isTitleAutoCompleted: deps.isTitleAutoCompleted,
       workspaceDir: deps.workspaceDir,
       wayangDir: deps.wayangDir,
       generalWorkspaceDir: deps.generalWorkspaceDir,
@@ -192,31 +200,17 @@ export function createControllerTools(deps: ControllerToolDeps) {
     }),
     get_task_detail: getTaskDetailTool({
       getTask: deps.getTask,
-      getWorkerConversation: deps.getWorkerConversation,
-      readTranscriptWindow: deps.readTranscriptWindow,
+      resolveConversation: deps.resolveWorkerConversation,
     }),
     read_worker_conversation: readWorkerConversationTool({
-      sessionDir: deps.sessionDir,
-      getWorkerConversationByWorkerId: deps.getWorkerConversationByWorkerId,
-      getWorkerTranscriptId: deps.getWorkerTranscriptId,
-      readTranscriptWindow: (workerId, opts) => {
-        const reader = deps.readTranscriptWindow;
-        if (!reader) throw new Error('readTranscriptWindow dep not wired');
-        return reader(workerId, opts);
-      },
+      resolveConversation: deps.resolveWorkerConversation,
       listWorkers: () => deps.getActiveWorkers?.() ?? [],
       listTasks: () => deps.listTasks(),
     }),
     get_worker_status: getWorkerStatusTool({
       listWorkers: () => deps.getActiveWorkers?.() ?? [],
       listTasks: () => deps.listTasks(),
-      readTranscript: deps.readTranscript,
-      // Same layered activity source read_worker_conversation uses: live
-      // memory while tracked, on-disk jsonl (under the instance's OWN id)
-      // otherwise. Without these the tool reads workers/<engine-id>/ which
-      // never exists and reports null activity for busy workers.
-      getWorkerConversationByWorkerId: deps.getWorkerConversationByWorkerId,
-      getWorkerTranscriptId: deps.getWorkerTranscriptId,
+      resolveConversation: deps.resolveWorkerConversation,
       getLiveStatus: deps.getWorkerLiveStatus,
     }),
     update_task: updateTaskTool({ updateTask: deps.updateTask }),
@@ -224,7 +218,42 @@ export function createControllerTools(deps: ControllerToolDeps) {
     [SKIP_REPLY_TOOL_NAME]: skipReplyTool(),
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
-    search_files: searchFilesTool({ cwd: deps.cwd, userHome: deps.userHome }),
+    search_files: searchFilesTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      // Config-configured sensitive dirs join the built-in list at the shared
+      // read gate (issue #122 §2.1): the controller has no approval channel,
+      // so a hit — built-in or configured — is a refusal.
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+    }),
+    // read_file / search_content controller forms (issue #122 §2.2/§2.3):
+    // same factory, same parameter face, stricter defaults — the shared read
+    // gate inside (§2.1), 200-line/6000-char result budgets, redaction ON,
+    // and search_content requires an explicit path (the controller's cwd on
+    // the desktop is the whole home). 6000 keeps the truncation note inside
+    // the transport layer's 8000-char cap.
+    read_file: readFileTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+      defaultMaxLines: 200,
+      defaultMaxChars: 6000,
+      defaultMaxLineChars: 1000,
+      defaultRedact: true,
+      maxFileBytes: 16 * 1024 * 1024,
+    }),
+    search_content: searchContentTool({
+      cwd: deps.cwd,
+      userHome: deps.userHome,
+      extraSensitiveDirs: resolveSensitiveDirs(deps.permissionConfig),
+      sessionsDir: deps.sessionsDir,
+      requirePath: true,
+      excludeDirs: ['node_modules', '.git'],
+      maxResultLines: 200,
+      maxResultChars: 6000,
+    }),
     ask_user_question: askUserQuestionTool({ inquire: deps.inquire }),
     chat_worker: chatWorkerTool({
       sendMessageToWorker: deps.sendMessageToWorker,

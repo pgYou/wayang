@@ -106,8 +106,16 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
       isTrustedSender: (sender) => (sender as { id: number }).id === 7,
       windowControls,
       // The app facts behind `wayang:getAppInfo` (§2.4 设置页「关于」); the
-      // real value is app.getVersion() in Application.
-      appInfo: { version: '1.0.0' },
+      // real value is app.getVersion() in Application. workspace anchors ride
+      // along (issue #130 §3.1); defaultWorkerWorkspace is the normalized value.
+      appInfo: {
+        version: '1.0.0',
+        workspace: {
+          controllerWorkspace: '/home/me',
+          defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace',
+          home: '/home/me',
+        },
+      },
     });
 
   /** Invoke a registered channel handler the way ipcMain would. */
@@ -173,7 +181,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     // The typed surface: every contract invoke channel is registered.
     expect(new Set(electronState.handlers.keys())).toEqual(new Set(IPC_INVOKE_CHANNELS));
     // State events reach the renderer on the contract's state channel.
-    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(10));
+    await vi.waitFor(() => expect(stateEvents().length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     expect(stateEvents()[0]).toMatchObject({ target: 'controllerAgent', path: 'conversation' });
     await service.stop();
     // The IPC surface is dropped on stop (late invokes fail fast).
@@ -201,9 +209,58 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     // is up (onboard mode) — the answer is the Application's, not the server's.
     const service = makeService();
     service.registerIpc();
-    expect(await invoke(IPC.getAppInfo, [])).toEqual({ ok: true, data: { version: '1.0.0' } });
+    expect(await invoke(IPC.getAppInfo, [])).toEqual({
+      ok: true,
+      data: {
+        version: '1.0.0',
+        workspace: { controllerWorkspace: '/home/me', defaultWorkerWorkspace: '/home/me/.agents/wayang-workspace', home: '/home/me' },
+      },
+    });
     expect(await invoke(IPC.getAppInfo, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
     await service.start(null);
+    await service.stop();
+  });
+
+  it('listSkills reads the skill directories the way the server would — with no server behind it', async () => {
+    // 懒新会话在首条消息之前还没有 server，composer 的候选面板却要先列出 skill：
+    // 主进程用 core 的同一套目录规则现算。项目目录覆盖全局目录的同名 skill，按名字排序，
+    // 缺 description 的跳过。
+    const skill = (root: string, name: string, description: string): void => {
+      mkdirSync(join(root, name), { recursive: true });
+      writeFileSync(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
+    };
+    const global = join(options.dataDir, 'skills');
+    const project = join(options.workspaceDir, '.wayang', 'skills');
+    skill(global, 'deploy', 'Deploy the release');
+    skill(global, 'release-check', 'the global version');
+    skill(project, 'release-check', '项目里的版本');
+    mkdirSync(join(global, 'no-desc'), { recursive: true });
+    writeFileSync(join(global, 'no-desc', 'SKILL.md'), '---\nname: no-desc\n---\nbody\n');
+
+    const service = makeService();
+    service.registerIpc();
+    expect(await invoke(IPC.listSkills, [])).toEqual({
+      ok: true,
+      data: {
+        skills: [
+          { name: 'deploy', description: 'Deploy the release' },
+          { name: 'release-check', description: '项目里的版本' },
+        ],
+      },
+    });
+    expect(await invoke(IPC.listSkills, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
+    await service.start(null);
+    await service.stop();
+  });
+
+  it('performCompaction forwards to the server as perform_compaction; stray arguments never reach it', async () => {
+    const service = makeService();
+    service.registerIpc();
+    await service.start(validConfig);
+    expect(await invoke(IPC.performCompaction, [])).toMatchObject({ ok: true });
+    expect(servers[0].compactionRequests).toBe(1);
+    expect(await invoke(IPC.performCompaction, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
+    expect(servers[0].compactionRequests).toBe(1);
     await service.stop();
   });
 
@@ -239,16 +296,20 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     expect(stopped).toMatchObject({ ok: false, error: expect.stringContaining('server not ready') });
   });
 
-  it('readWorkerConversation forwards worker id, offset and task id to the server and returns the page', async () => {
+  it('readList / locateList forward the request to the server and return the page / cursor', async () => {
     const service = makeService();
     await service.start(validConfig);
-    const result = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
-    expect(result).toMatchObject({ ok: true, data: { entries: [], total: 3, head: null, found: true } });
-    expect(servers[0].workerConversationRequests).toEqual([{ workerId: 'w-1', offset: 3, taskId: 'task-1' }]);
+    const request = { list: { worker: 'w-1', taskId: 'task-1' }, before: 'cursor-9', limit: 50 };
+    const result = await invoke(IPC.readList, [request]);
+    expect(result).toMatchObject({ ok: true, data: { entries: [], found: true } });
+    expect(servers[0].listReads).toEqual([{ list: { worker: 'w-1', taskId: 'task-1' }, before: 'cursor-9', limit: 50 }]);
+    const located = await invoke(IPC.locateList, [{ list: 'controller', turnId: 'turn-1' }]);
+    expect(located).toMatchObject({ ok: true, data: { cursor: null, found: true } });
+    expect(servers[0].listLocates).toEqual([{ list: 'controller', turnId: 'turn-1' }]);
     // Invalid arguments never reach the server.
-    const invalid = await invoke(IPC.readWorkerConversation, [{ workerId: 'w-1', offset: -1 }]);
+    const invalid = await invoke(IPC.readList, [{ offset: 0 }]);
     expect(invalid).toMatchObject({ ok: false });
-    expect(servers[0].workerConversationRequests).toHaveLength(1);
+    expect(servers[0].listReads).toHaveLength(1);
     await service.stop();
   });
 

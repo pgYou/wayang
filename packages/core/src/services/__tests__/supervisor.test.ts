@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -388,5 +388,36 @@ describe('Supervisor', () => {
       const lateFiles = readdirSync(sessionDir).filter((f) => !filesBefore.has(f));
       expect(lateFiles).toEqual([]);
     });
+  });
+
+  // --- issue #101: the cold-start compaction must not hold the startup ---
+  //
+  // NOTIFY.READY is sent only after start() resolves. When start() awaited the
+  // compaction, READY waited for the summarizer and the clients' 30s ready
+  // timeout killed the server mid-summary — every time.
+
+  it('start() returns while the cold-start compaction is still running — the loop runs it', async () => {
+    const sup = createSupervisor(tempDir);
+    await sup.restore();
+    // A summarizer that has not answered yet: the compaction never settles.
+    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockReturnValue(new Promise<{ outcome: 'summarized' }>(() => {}));
+    vi.spyOn(sup.controllerAgent, 'needsCompaction').mockReturnValue(true);
+
+    await sup.start();
+
+    // The loop's first iteration started the compaction; start() did not wait.
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('start() does not compact when the inherited context is within budget', async () => {
+    const sup = createSupervisor(tempDir);
+    await sup.restore();
+    const performCompaction = vi.spyOn(sup.controllerAgent, 'performCompaction').mockResolvedValue({ outcome: 'summarized' });
+    const needsCompaction = vi.spyOn(sup.controllerAgent, 'needsCompaction').mockReturnValue(false);
+
+    await sup.start();
+
+    expect(needsCompaction).toHaveBeenCalledTimes(1);
+    expect(performCompaction).not.toHaveBeenCalled();
   });
 });

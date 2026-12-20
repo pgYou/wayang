@@ -23,7 +23,7 @@ import { homedir } from 'node:os';
 /** Runtime-only observable state — no file persistence, no restore needed. */
 class RuntimeState extends BaseWayangState {
   constructor(initialData: Record<string, unknown>) {
-    super(initialData, []);
+    super(initialData);
   }
   async restore(): Promise<void> { /* no-op: runtime-only */ }
 }

@@ -6,30 +6,14 @@ import { Sender } from '@/renderer/shared/components/ui/sender';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 
 /**
- * Sender 在「加载中」的两种行为：
- * - 默认：Enter 被吞掉，只有「停止」；
- * - `submitWhileLoading`：排队发送——Enter 照常提交，「停止」保留，写了内容再多给一个「发送」。
+ * Sender 只管外壳（issue 128 之后输入区由 `input` 给）：加载中给哪些按钮、发送按钮交出去的
+ * 文本、点外壳空白处把焦点交回输入区、焦点光环只跟输入区。Enter / Esc 的行为归输入区，
+ * 在 prompt-editor 的用例里测。
  */
 
-const KEY_ENTER = { key: 'Enter', shiftKey: false, cancelable: true, bubbles: true };
-const KEY_ESCAPE = { key: 'Escape', cancelable: true, bubbles: true };
+const input = <div data-testid="input" contentEditable tabIndex={0} />;
 
-const press = (el: Element, init: KeyboardEventInit): void => {
-  act(() => {
-    el.dispatchEvent(new KeyboardEvent('keydown', init));
-  });
-};
-
-/** Type into React's controlled textarea the way a keystroke would (native setter → input event). */
-const type = (el: HTMLTextAreaElement, value: string): void => {
-  act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-    setter.call(el, value);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-};
-
-describe('Sender while loading', () => {
+describe('Sender', () => {
   let root: Root;
   let container: HTMLElement;
 
@@ -47,52 +31,97 @@ describe('Sender while loading', () => {
     container.remove();
   });
 
-  it('by default Enter is swallowed while loading and only the stop button is there', () => {
-    const onSubmit = vi.fn();
+  it('while loading there is only the stop button by default', () => {
     act(() => {
-      root.render(<Sender loading onSubmit={onSubmit} onCancel={() => {}} />);
+      root.render(<Sender value="排队？" input={input} loading onSubmit={() => {}} onCancel={() => {}} />);
     });
-    const textarea = container.querySelector('textarea')!;
-    type(textarea, 'queued?');
-    press(textarea, KEY_ENTER);
-    expect(onSubmit).not.toHaveBeenCalled();
     expect(byTestId('sender-cancel', container)).toBeDefined();
     expect(queryByTestId('sender-submit', container)).toBeNull();
   });
 
-  it('with submitWhileLoading: Enter submits while loading, the stop button stays and the box clears', () => {
-    const onSubmit = vi.fn();
+  it('with submitWhileLoading the send button stays next to stop, and only once there is something to send', () => {
     act(() => {
-      root.render(<Sender loading submitWhileLoading onSubmit={onSubmit} onCancel={() => {}} />);
+      root.render(<Sender value="  " input={input} loading submitWhileLoading onSubmit={() => {}} onCancel={() => {}} />);
     });
-    const textarea = container.querySelector('textarea')!;
-    type(textarea, '帮我把测试也跑了');
-    // A send button shows up next to stop once there is something to send.
+    expect(byTestId('sender-cancel', container)).toBeDefined();
+    expect(queryByTestId('sender-submit', container)).toBeNull();
+
+    act(() => {
+      root.render(<Sender value=" 帮我把测试也跑了 " input={input} loading submitWhileLoading onSubmit={() => {}} onCancel={() => {}} />);
+    });
     expect(byTestId('sender-submit', container)).toBeDefined();
     expect(byTestId('sender-cancel', container)).toBeDefined();
-    press(textarea, KEY_ENTER);
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith('帮我把测试也跑了');
-    expect(textarea.value).toBe('');
-    // Nothing left to send: back to stop only.
-    expect(queryByTestId('sender-submit', container)).toBeNull();
   });
 
-  it('Escape still cancels while loading, whichever submit mode is on', () => {
+  it('the send button submits the trimmed value, and never when there is nothing to send or it is disabled', () => {
+    const onSubmit = vi.fn();
+    act(() => {
+      root.render(<Sender value="  帮我把测试也跑了  " input={input} onSubmit={onSubmit} onCancel={() => {}} />);
+    });
+    act(() => {
+      byTestId('sender-submit', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('帮我把测试也跑了');
+
+    act(() => {
+      root.render(<Sender value="禁用时的内容" input={input} disabled onSubmit={onSubmit} onCancel={() => {}} />);
+    });
+    expect((byTestId('sender-submit', container) as HTMLButtonElement).disabled).toBe(true);
+    act(() => {
+      byTestId('sender-submit', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('the stop button cancels', () => {
     const onCancel = vi.fn();
     act(() => {
-      root.render(<Sender loading submitWhileLoading onSubmit={() => {}} onCancel={onCancel} />);
+      root.render(<Sender value="" input={input} loading onSubmit={() => {}} onCancel={onCancel} />);
     });
-    press(container.querySelector('textarea')!, KEY_ESCAPE);
+    act(() => {
+      byTestId('sender-cancel', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('an empty line is never submitted', () => {
-    const onSubmit = vi.fn();
+  it('clicking the shell outside the input asks for the input to be focused; clicking the input or a button does not', () => {
+    const onRequestInputFocus = vi.fn();
     act(() => {
-      root.render(<Sender loading submitWhileLoading onSubmit={onSubmit} onCancel={() => {}} />);
+      root.render(
+        <Sender value="x" input={input} onSubmit={() => {}} onCancel={() => {}} onRequestInputFocus={onRequestInputFocus} />,
+      );
     });
-    press(container.querySelector('textarea')!, KEY_ENTER);
-    expect(onSubmit).not.toHaveBeenCalled();
+    const click = (target: Element): void => {
+      act(() => {
+        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+    };
+    click(byTestId('input', container));
+    click(byTestId('sender-submit', container));
+    expect(onRequestInputFocus).not.toHaveBeenCalled();
+    click(container.querySelector('.wayang-sender-actions') as Element);
+    click(container.querySelector('.wayang-sender-input-area') as Element);
+    expect(onRequestInputFocus).toHaveBeenCalledTimes(2);
+  });
+
+  it('the focus ring follows the input area, not the buttons', () => {
+    act(() => {
+      root.render(<Sender value="x" input={input} onSubmit={() => {}} onCancel={() => {}} />);
+    });
+    const shell = container.querySelector('.wayang-sender') as HTMLElement;
+    expect(shell.className).not.toContain('wayang-sender-focused');
+    act(() => {
+      byTestId('input', container).dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(shell.className).toContain('wayang-sender-focused');
+    act(() => {
+      byTestId('input', container).dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(shell.className).not.toContain('wayang-sender-focused');
+    act(() => {
+      byTestId('sender-submit', container).dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(shell.className).not.toContain('wayang-sender-focused');
   });
 });

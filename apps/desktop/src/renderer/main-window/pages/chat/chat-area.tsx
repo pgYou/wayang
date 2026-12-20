@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ConversationEntry, ControllerSignal } from '@wayang-ai/protocol';
+import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
-  buildConversationItems,
-  buildStreamingItems,
   buildUnreadSignalItems,
   useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
+import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
+import { Button } from '@/renderer/shared/components/ui/button';
+import { useConversationStream } from './use-conversation-stream';
+import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
+import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
 import { AssistantRow } from './rows/assistant-row';
@@ -20,6 +23,7 @@ import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
 import { StopFollowingProvider } from './use-stop-following';
+import { WorkspaceRootContext } from './rows/tool-renderers';
 
 interface ChatAreaProps {
   busy: boolean;
@@ -85,19 +89,31 @@ export function ChatArea({ busy }: ChatAreaProps) {
     if (stopFollowing()) setAtBottomState(false);
   }, [stopFollowing]);
 
-  const conversation = useSliceValue<ConversationEntry[]>(SLICE.conversation);
+  // 对话是一份分页加载的列表（issue #124）：订阅先给尾部一页、之后只推增量，正在输出的那一行
+  // 来自 pending，转正时按 uuid 原位替换（不再靠去重）。列表顶部露出「加载更早」时取上一页。
+  const { stream: conversation, hasEarlier, loadingEarlier, loadEarlier } = useConversationStream();
+  const loadEarlierAnchored = usePrependAnchor(scrollRef, conversation.entries[0]?.uuid, loadEarlier);
+  const earlierRef = useRef<HTMLDivElement>(null);
+  useAutoLoadEarlier(earlierRef, scrollRef, hasEarlier && !loadingEarlier, loadEarlierAnchored);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
-  const streaming = useSliceValue<ConversationEntry[]>(SLICE.streaming);
   const sessionId = useConnectionStatus().sessionId;
 
-  const conversationItems = useMemo(
-    () => buildConversationItems({ [SLICE.conversation]: conversation }),
-    [conversation],
+  // controller 时间线的会话锚点（issue #130）：根 = controllerWorkspace，home = 锚点里的
+  // home（桌面端 controllerWorkspace 恰好就是 home，但 `~` 的展开仍按 home 走，不借根）。
+  // 锚点未取回时是 undefined，范围字段退原样标注分支。
+  const anchors = useWorkspaceAnchors();
+
+  const conversationItems = useMemo<DisplayItem[]>(
+    // 整份一起转：压缩摘要要挂到它的标记上（单条转不出这层关系）。
+    () => entriesToDisplayItems(conversation.entries).filter((d): d is DisplayItem => d !== null),
+    [conversation.entries],
   );
-  const streamingItems = useMemo(
-    () => buildStreamingItems({ [SLICE.conversation]: conversation, [SLICE.streaming]: streaming }),
-    [conversation, streaming],
-  );
+  // The streaming row is the list's pending entry; it is not in `entries`
+  // until it is committed, where it lands under the same uuid.
+  const streamingItems = useMemo<DisplayItem[]>(() => {
+    const item = conversation.pending ? entryToDisplayItem(conversation.pending) : null;
+    return item ? [item] : [];
+  }, [conversation.pending]);
   const unreadSignalItems = useMemo(
     () => buildUnreadSignalItems({ [SLICE.signals]: signals }),
     [signals],
@@ -216,8 +232,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
     !busy;
 
   return (
-    <StopFollowingProvider value={onProgrammaticScroll}>
-      <div className="relative min-h-0 flex-1 ">
+    <WorkspaceRootContext.Provider value={anchors ? { root: anchors.controllerWorkspace, home: anchors.home } : undefined}>
+      <StopFollowingProvider value={onProgrammaticScroll}>
+        <div className="relative min-h-0 flex-1 ">
         <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
           {isEmpty ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
@@ -237,6 +254,20 @@ export function ChatArea({ busy }: ChatAreaProps) {
             // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
             // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
             <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
+              {/* 还有更早的记录：露出来就自动取一页，也可以点。取回来接在最前面，视口不动。 */}
+              {hasEarlier && (
+                <div ref={earlierRef} className="flex justify-center">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid="load-earlier"
+                    disabled={loadingEarlier}
+                    onClick={loadEarlierAnchored}
+                  >
+                    {loadingEarlier ? '加载中…' : '加载更早'}
+                  </Button>
+                </div>
+              )}
               {blocks.map((block, index) => (
                 <TimelineBlock
                   key={blockKey(block)}
@@ -289,6 +320,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
 
         <TurnNav items={turnDots} scrollContainer={scrollEl} />
       </div>
-    </StopFollowingProvider>
+      </StopFollowingProvider>
+    </WorkspaceRootContext.Provider>
   );
 }

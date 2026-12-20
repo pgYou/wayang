@@ -2,7 +2,7 @@
  * SessionLock — per-session ownership lock.
  *
  * Two wayang processes that resume the same session would append to the same
- * `conversation.jsonl` at the same time, interleaving unrelated turns and
+ * the conversation file at the same time, interleaving unrelated turns and
  * corrupting the transcript's parent/child lineage. This lock keeps a session
  * single-owner while deliberately NOT restricting the home dir: different
  * sessions are expected to run in parallel, so the lock is scoped to one

@@ -1,7 +1,6 @@
 import type { LoggingConfig, WayangConfig } from '@wayang-ai/protocol';
-import { parseDirList, setIdleTimeoutMs, setLogging, setSignalWindowSize, setSkillsDirs, setTavilyApiKey } from '@/renderer/shared/lib/config-draft';
+import { setIdleTimeoutMs, setLogging, setSignalWindowSize, setTavilyApiKey } from '@/renderer/shared/lib/config-draft';
 import { Input } from '@/renderer/shared/components/ui/input';
-import { Textarea } from '@/renderer/shared/components/ui/textarea';
 import { FormField, parsePositiveInt } from '@/renderer/main-window/components/settings';
 import { DraftRow } from './draft-row';
 import { SettingsSection } from '@/renderer/main-window/components/settings/settings-section';
@@ -56,23 +55,18 @@ export function AdvancedGroup({ config, commit }: { config: WayangConfig; commit
         <DraftRow label="Tavily API Key" committed={config.tavilyApiKey ?? ''} onSave={(value) => commit(setTavilyApiKey(config, value))}>
           {(value, set) => <Input type="password" value={value} onChange={(e) => set(e.target.value)} />}
         </DraftRow>
-        <DraftRow
-          label="Skills 目录（skillsDirs）"
-          committed={(config.skillsDirs ?? []).join('\n')}
-          onSave={(text) => commit(setSkillsDirs(config, parseDirList(text)))}
-        >
-          {(text, set) => <Textarea placeholder="/Users/me/skills" value={text} onChange={(e) => set(e.target.value)} />}
-        </DraftRow>
       </SettingsSection>
 
       <SettingsSection title="运行参数" restart>
+        {/* 占位文字有九个字，数字惯用的 sm 档（96px）放不下会截断——按 field-size.ts
+            「按内容长度选档」用 md；数字框仍不拉满整行。 */}
         <DraftRow
           label="空闲超时（idleTimeoutMs）"
           committed={config.idleTimeoutMs !== undefined ? String(config.idleTimeoutMs) : ''}
           onSave={(text) => commit(setIdleTimeoutMs(config, idleTimeout.parse(text)))}
           problem={idleTimeout.problem}
         >
-          {(value, set) => <Input inputMode="numeric" fieldSize="sm" placeholder="留空表示使用默认值" value={value} onChange={(e) => set(e.target.value)} />}
+          {(value, set) => <Input inputMode="numeric" fieldSize="md" placeholder="留空表示使用默认值" value={value} onChange={(e) => set(e.target.value)} />}
         </DraftRow>
         <DraftRow
           label="信号窗口大小（signalWindowSize）"
@@ -80,20 +74,20 @@ export function AdvancedGroup({ config, commit }: { config: WayangConfig; commit
           onSave={(text) => commit(setSignalWindowSize(config, signalWindow.parse(text)))}
           problem={signalWindow.problem}
         >
-          {(value, set) => <Input inputMode="numeric" fieldSize="sm" placeholder="留空表示使用默认值" value={value} onChange={(e) => set(e.target.value)} />}
+          {(value, set) => <Input inputMode="numeric" fieldSize="md" placeholder="留空表示使用默认值" value={value} onChange={(e) => set(e.target.value)} />}
         </DraftRow>
       </SettingsSection>
 
       <SettingsSection title="日志滚动" restart>
         <DraftRow committed={loggingCommitted} onSave={saveLogging} problem={(form) => logSize.problem(form.maxFileSizeBytes) ?? logFiles.problem(form.maxFiles)}>
           {(form, set) => (
+            // 两个字段各占一列，输入框撑满所在列（默认档），和卡片右缘对齐。
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField label="单文件最大字节（maxFileSizeBytes）">
                 {(id) => (
                   <Input
                     id={id}
                     inputMode="numeric"
-                    fieldSize="sm"
                     placeholder="默认 10MiB"
                     value={form.maxFileSizeBytes}
                     onChange={(e) => set({ ...form, maxFileSizeBytes: e.target.value })}
@@ -105,7 +99,6 @@ export function AdvancedGroup({ config, commit }: { config: WayangConfig; commit
                   <Input
                     id={id}
                     inputMode="numeric"
-                    fieldSize="sm"
                     placeholder="默认 3"
                     value={form.maxFiles}
                     onChange={(e) => set({ ...form, maxFiles: e.target.value })}

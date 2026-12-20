@@ -1,4 +1,4 @@
-import { argText, firstArg, oneLine } from '../field-utils';
+import { argText, firstArg, oneLine, scopePath } from '../field-utils';
 import type { FieldSpec, ToolRenderContext, ToolRenderer } from '../registry';
 
 /**
@@ -29,7 +29,8 @@ const KIND_LABELS: Record<string, string> = {
 const SUMMARY_PATHS: string[][] = [['path', 'file_path'], ['command', 'cmd'], ['pattern', 'query'], ['url']];
 
 const KIND_FIELDS: FieldSpec[] = [
-  { key: 'path', label: '路径', kind: 'code', value: firstArg('path', 'file_path') },
+  // 路径字段按会话根补全成绝对路径（issue 130）：ACP 行在 worker 会话里，与 worker 工具集同根。
+  { key: 'path', label: '路径', kind: 'path', value: scopePath('path', 'file_path') },
   { key: 'command', label: '命令', kind: 'code', maxLines: 20, value: firstArg('command', 'cmd') },
   { key: 'pattern', label: '匹配模式', kind: 'code', value: firstArg('pattern', 'query') },
   { key: 'url', label: '网址', kind: 'code', value: argText('url') },

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useReportDraftDirty } from './draft-dirty';
 
 /**
  * 「输入类」字段的缓冲 + 显式保存（设置页保存策略 §「输入类」）：本地维护
@@ -29,6 +30,8 @@ export function useDraftSection<T>(committed: T, onSave: (value: T) => Promise<v
   const [error, setError] = useState<string | null>(null);
   const committedKey = keyOf(committed);
   const dirty = keyOf(value) !== committedKey;
+  // 报给页面：离开设置前据此决定要不要先问一句——没保存的改动会跟着页面一起没。
+  useReportDraftDirty(dirty);
   const followedKey = useRef(committedKey);
 
   useEffect(() => {

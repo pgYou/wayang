@@ -8,7 +8,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { connectRemoteServer } from './client/connect';
+import { connectRemoteServer, resolveReadyTimeoutMs } from './client/connect';
 import type { ConnectOptions, RemoteConnection } from './client/connect';
 import { getSession, getLatestSessionForWorkspace } from '@wayang-ai/core/infra/session-helpers';
 import { normalizeWorkspacePath, resolveWorkspaceRef } from '@wayang-ai/core/infra/workspace-registry';
@@ -52,6 +52,12 @@ export interface BootstrapOptions {
   resume?: string;
   /** Show sessions from all workspaces (with --resume). */
   showAll?: boolean;
+  /**
+   * `--ready-timeout <ms>`: how long to wait for the server's ready notice.
+   * Raw flag value; `resolveReadyTimeoutMs` settles it with the
+   * `WAYANG_READY_TIMEOUT_MS` fallback and the default.
+   */
+  readyTimeout?: string;
 }
 
 function die(msg: string): never {
@@ -238,6 +244,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<void> {
     session,
     injectPreviousTasks,
     logLevel: options.logLevel,
+    readyTimeoutMs: resolveReadyTimeoutMs(options.readyTimeout, process.env.WAYANG_READY_TIMEOUT_MS),
   });
 
   // Graceful shutdown on SIGTERM (external kill)

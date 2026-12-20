@@ -8,8 +8,8 @@ import { StatusBar } from '@/tui/components/status-bar';
 import { OverlayPanel } from '@/tui/components/overlay-panel';
 import { useSupervisor } from '@/tui/providers/supervisor-provider';
 import { useWayangState } from '@/tui/hooks/use-wayang-state';
+import { useConversationStream } from '@/tui/hooks/use-conversation-stream';
 import { useSlashCommands } from '@/tui/hooks/use-slash-commands';
-import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { INQUIRE_SKIPPED_ANSWER } from '@wayang-ai/protocol';
 import type { ControllerSignal, TaskDetail, PendingInquiry } from '@wayang-ai/protocol';
 import type { ActiveWorkerInfo } from '@wayang-ai/protocol';
@@ -28,13 +28,10 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
   const terminalCols = stdout?.columns ?? 80;
   const chatContentWidth = terminalCols - 4;
 
-  const conversation = useWayangState<ConversationEntry[]>(
-    supervisor.controllerAgent, 'conversation',
-  );
-
-  const streamingEntries = useWayangState<ConversationEntry[]>(
-    supervisor.controllerAgent, 'dynamicState.streamingEntries',
-  );
+  // The conversation is a list (issue #124): the server opens with its tail
+  // (200 entries) and then sends only deltas. The entry being generated is
+  // `pending`; when it is committed it replaces itself in place.
+  const conversation = useConversationStream(supervisor.controllerAgent);
 
   // Subscribe to signals so useMemo recomputes when signals change
   const signals = useWayangState<ControllerSignal[]>(
@@ -70,21 +67,18 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
 
   // Build DisplayItem[]: conversation entries (read) + unread signals
   const displayItems = useMemo<DisplayItem[]>(() => {
-    const readItems = (conversation ?? []).map(entryToDisplayItem).filter((d): d is DisplayItem => d !== null);
+    const readItems = conversation.entries.map(entryToDisplayItem).filter((d): d is DisplayItem => d !== null);
     const unreadSignals = (signals ?? []).filter(s => s.status === 'unread').map(signalToDisplayItem);
     return [...readItems, ...unreadSignals];
-  }, [conversation, signals]);
+  }, [conversation.entries, signals]);
 
-  // Build streaming display items from streamingEntries, deduplicated against conversation
+  // The streaming row is the list's pending entry. It is not in `entries`
+  // until it is committed, where it lands under the same uuid — no dedup needed.
   const streamingItems = useMemo<DisplayItem[]>(() => {
-    const entries = streamingEntries ?? [];
-    if (entries.length === 0) return [];
-    const conversationIds = new Set((conversation ?? []).map(e => e.uuid));
-    return entries
-      .filter(e => !conversationIds.has(e.uuid))
-      .map(entryToDisplayItem)
-      .filter((d): d is DisplayItem => d !== null);
-  }, [streamingEntries, conversation]);
+    if (!conversation.pending) return [];
+    const item = entryToDisplayItem(conversation.pending);
+    return item ? [item] : [];
+  }, [conversation.pending]);
 
   const [overlay, setOverlay] = useState<Overlay | null>(null);
 
@@ -140,7 +134,13 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
       if (cmdResult.action === 'compact') {
         setOverlay(cmdResult.output ? { kind: 'text', content: cmdResult.output } : null);
         supervisor.controllerAgent.performCompaction()
-          .then(() => setOverlay(null))
+          .then((result) => setOverlay(
+            // Nothing changed and no marker lands in the transcript — say so instead of
+            // closing the overlay as if a compaction had run.
+            result.outcome === 'skipped'
+              ? { kind: 'text', content: 'Nothing to compact: the conversation still fits the retained zone', hint: '(esc to dismiss)' }
+              : null,
+          ))
           .catch(() => setOverlay({ kind: 'text', content: 'Compaction failed', hint: '(esc to dismiss)' }));
         return;
       }

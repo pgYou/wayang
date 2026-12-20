@@ -6,7 +6,16 @@
 
 import { join } from 'node:path';
 import type { StoragePaths, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ControllerReadLimit } from '@wayang-ai/core/services/agents/utils/turn-read-budget';
 import type { HostFlags } from './flags';
+
+/**
+ * Controller per-turn read budget (issue #122 §2.5): the desktop pins 5 —
+ * the three read tools (search_files / read_file / search_content) share at
+ * most 5 calls per controller turn, past which the call is refused with an
+ * error pointing at add_task. The value is a host decision, not user config.
+ */
+export const CONTROLLER_READ_LIMIT: ControllerReadLimit = { perTurn: 5 };
 
 /**
  * Explicit storage injection (§2.5, values produced by the platform config

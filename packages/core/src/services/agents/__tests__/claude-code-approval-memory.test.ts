@@ -25,7 +25,7 @@ import { SignalQueue } from '@/services/signal/signal-queue';
 import { ApprovalMemory } from '@/services/permission/approval-memory';
 import { wrapWithPermissionMiddleware } from '@/services/tools/permission-middleware';
 import { decideToolAccess, type WorkerAccessScope } from '@/services/tools/permission-rules';
-import { createMockCtx, createMockLogger } from '@/__tests__/helpers';
+import { createMockCtx, createMockLogger, workerPersistence } from '@/__tests__/helpers';
 
 vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: vi.fn(),
@@ -43,7 +43,9 @@ vi.mock('@/services/agents/claude-code-worker/worker-cli', async (importOriginal
 import { query } from '@anthropic-ai/claude-agent-sdk';
 const mockQuery = vi.mocked(query);
 
+import type { ResolvedModel } from '@/services/config/model-resolution';
 const skills = new SkillRegistry([]);
+import type { SystemContext } from '@/infra/system-context';
 const config: WorkerConfig = { type: 'claude-code', description: 'Test worker' };
 const TASK_ID = 't-acm';
 
@@ -79,6 +81,18 @@ let userHome: string;
 let workspace: string;
 let target: string;
 
+/** Build a claude-code worker the way the engine does: its persistence group comes from its own ctx. */
+function makeClaudeWorker(
+  config: WorkerConfig,
+  sessionDir: string,
+  workspaceDir: string,
+  ctx: SystemContext,
+  registry: SkillRegistry,
+  model?: ResolvedModel,
+): ClaudeCodeWorker {
+  return new ClaudeCodeWorker(config, sessionDir, workspaceDir, ctx, registry, workerPersistence(ctx), model);
+}
+
 describe('ClaudeCodeWorker task approval memory (#58)', () => {
   beforeEach(() => {
     userHome = mkdtempSync(join(tmpdir(), 'wayang-cc-am-home-'));
@@ -101,7 +115,7 @@ describe('ClaudeCodeWorker task approval memory (#58)', () => {
    */
   function makeWiredWorker(opts: { grants: ApprovalMemory; approvalMemory?: ApprovalMemoryMode; taskId?: string }) {
     const ctx = createMockCtx({ sessionDir: userHome, workspaceDir: workspace });
-    const worker = new ClaudeCodeWorker(config, userHome, workspace, ctx, skills);
+    const worker = makeClaudeWorker(config, userHome, workspace, ctx, skills);
     const signalQueue = new SignalQueue(createMockCtx({ sessionDir: userHome, workspaceDir: workspace }));
     worker.setSignalContext({
       signalQueue,

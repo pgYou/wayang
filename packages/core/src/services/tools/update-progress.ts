@@ -14,8 +14,8 @@ export interface UpdateProgressDeps {
 export function updateProgressTool(deps: UpdateProgressDeps) {
   return defineTool({
     description:
-      `Report progress for the current task with one short message (at most ${MAX_PROGRESS_CHARS} characters). `
-      + 'Use it only at moments the user would genuinely want to know about (new phase, sub-deliverable ready, error recovered). '
+      `Report progress for the current task with one short message (at most ${MAX_PROGRESS_CHARS} characters) — while the task runs, this is the only thing the user sees. `
+      + 'Call it when you enter a new phase, when a sub-deliverable lands, when you recover from an error, and whenever 10 tool calls have passed since your last report. '
       + 'A longer or empty message is rejected with an error and NOT reported — shorten it; the details belong in the done/fail report. '
       + `If nothing is reported for ${PROGRESS_FALLBACK_MS / 60_000} minutes, your latest text is reported once on your behalf.`,
     parameters: z.object({

@@ -1,54 +1,88 @@
 import { get, set, cloneDeep } from 'lodash-es';
 import type { StateEvent } from '@wayang-ai/protocol';
-import type { ConversationEntry } from '@wayang-ai/protocol';
-import type { IPersistenceHelper, PersistOp } from './persistence/types';
-import { applyAppendEnvelope } from './conversation-envelope';
+import type { SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
+import type { MutableObject } from '../persistence/mutable-object';
 
 export type { StateEvent };
 
-// --- Persistence Mapping ---
+// --- Persistence declaration ---
 
-export interface PersistMapping {
-  /** Top-level key in data */
-  path: string;
-  helper: IPersistenceHelper;
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * The state tree is intentionally untyped at this layer: typed reads happen via get<T>() at call
+ * sites, and the persistence declarations mirror whatever shape each concrete state class holds.
+ */
+type AnyData = Record<string, any>;
+
+/**
+ * 快照字段怎么落盘：改了就把整个顶层值写回去。
+ *
+ * 直接给 MutableObject；盘上写的内容和字段不一样时，再带一个 `project`
+ * （信号快照就是这种：state 里只有 `signals`，盘上要写 `{ signals, idHighWaterMark }`）。
+ */
+export type ObjectField<V> = MutableObject<V> | { object: MutableObject<any>; project: (value: V, data: AnyData) => unknown };
+
+/** 一个 state 哪些字段落盘、落到哪个持久化对象。key 就是顶层字段名，拼错编译不过。 */
+export interface StatePersistence<Data extends object = AnyData> {
+  objects?: { [K in keyof Data]?: ObjectField<Data[K]> };
 }
 
 // --- BaseWayangState ---
 
-export abstract class BaseWayangState {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- state-tree root is intentionally untyped at this layer; typed reads happen via get<T>() at call sites (changing the default cascades across every bare get() in the repo)
+export abstract class BaseWayangState<Data extends object = AnyData> {
   protected data: Record<string, any>;
-  private persistMappings: PersistMapping[];
+  private readonly objectFields = new Map<string, ObjectField<AnyData>>();
+  /**
+   * list 字段：值不在 data 里，在 state 拿着的持久化列表上。对它 get 没有意义、set 直接报错；
+   * 读走列表，订阅走这里——订阅时先给尾部一页，之后只推增量。
+   */
+  private readonly listFields = new Set<string>();
   private subscriptions = new Map<string, Set<(event: StateEvent) => void>>();
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 
   constructor(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors `data`'s untyped state-tree root
-    initialData: Record<string, any>,
-    persistMappings: PersistMapping[] = [],
+    initialData: Data,
+    persistence: StatePersistence<Data> = {},
   ) {
-    this.data = initialData;
-    this.persistMappings = persistMappings;
+    this.data = initialData as AnyData;
+    for (const [key, field] of Object.entries(persistence.objects ?? {})) {
+      if (field !== undefined) this.objectFields.set(key, field as ObjectField<AnyData>);
+    }
+  }
+
+  /** 把一个顶层字段声明成 list 字段（见 {@link listFields}）。 */
+  protected declareListField(path: string): void {
+    this.listFields.add(path);
+  }
+
+  private rejectListField(path: string, operation: string): void {
+    if (this.listFields.has(path.split('.')[0])) {
+      throw new Error(
+        `State.${operation}: "${path}" is a list field — read it through the list, change it through the state's list methods`,
+      );
+    }
   }
 
   // --- Read ---
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public default generic: bare get() callers across the repo rely on it; per-call sites pass an explicit T
   get<T = any>(path: string): T {
+    this.rejectListField(path, 'get');
     return get(this.data, path);
   }
 
   // --- Write operations ---
 
   set(path: string, value: unknown): void {
+    this.rejectListField(path, 'set');
     const prev = get(this.data, path);
     set(this.data, path, value);
-    this.persist(path, 'set');
+    this.persist(path);
     this.notify(path, 'set', prev);
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- partial update merges an untyped object into the state tree root (see `data`)
   update(path: string, partial: Record<string, any>): void {
+    this.rejectListField(path, 'update');
     const prev = cloneDeep(get(this.data, path));
     const target = get(this.data, path);
     if (target && typeof target === 'object') {
@@ -56,30 +90,26 @@ export abstract class BaseWayangState {
     } else {
       set(this.data, path, partial);
     }
-    this.persist(path, 'update');
+    this.persist(path);
     this.notify(path, 'update', prev);
   }
 
+  /** 只给在内存里的数组用（`inbox`、`activeWorkers`、`tasks.*` 这些）。照常通知，不落盘到列表。 */
   append(path: string, entry: unknown): void {
+    this.rejectListField(path, 'append');
     const arr = get(this.data, path);
     if (!Array.isArray(arr)) {
       throw new Error(`State.append: path "${path}" is not an array`);
     }
-    // Conversation entries get v/parentId stamped by the shared envelope
-    // module (single source of truth, compaction-boundary aware), computed
-    // from the pre-append array value (the array reference is replaced by
-    // the set below).
-    const stamped = path === 'conversation'
-      ? applyAppendEnvelope(entry as ConversationEntry, arr as ConversationEntry[])
-      : entry;
-    arr.push(stamped);
+    arr.push(entry);
     // Replace with new array reference so React detects the change
     set(this.data, path, [...arr]);
-    this.persist(path, 'append', stamped);
+    this.persist(path);
     this.notify(path, 'append', undefined);
   }
 
   remove(path: string, idx?: number): void {
+    this.rejectListField(path, 'remove');
     const arr = get(this.data, path);
     if (!Array.isArray(arr)) {
       throw new Error(`State.remove: path "${path}" is not an array`);
@@ -90,18 +120,39 @@ export abstract class BaseWayangState {
     } else {
       arr.splice(idx, 1);
     }
-    this.persist(path, 'remove');
+    this.persist(path);
     this.notify(path, 'remove', prev);
   }
 
   // --- Subscription ---
 
-  on(path: string, callback: (event: StateEvent) => void): () => void {
+  on(path: string, callback: (event: StateEvent) => void, options: SubscribeOptions = {}): () => void {
+    // List field: the opening snapshot is delivered synchronously first, then
+    // events flow — nothing can slip between the two on a single thread.
+    if (this.listFields.has(path)) this.onList(path, callback, options);
     if (!this.subscriptions.has(path)) {
       this.subscriptions.set(path, new Set());
     }
     this.subscriptions.get(path)!.add(callback);
     return () => this.subscriptions.get(path)?.delete(callback);
+  }
+
+  /**
+   * 订阅一个 list 字段时先给什么。默认什么都不给；持有列表的子类决定
+   * （对话是先给尾部一页加待转正的那条）。
+   */
+  protected onList(_path: string, _callback: (event: StateEvent) => void, _options: SubscribeOptions): void {
+    // no opening snapshot by default
+  }
+
+  /** 发一个 list 字段的变更：`data` 是增量，原样给这条路径上的订阅者。 */
+  protected emitList(path: string, data: unknown): void {
+    const event: StateEvent = { type: 'append', path, data, prev: undefined };
+    for (const [subPath, callbacks] of this.subscriptions) {
+      if (subPath === path || subPath.startsWith(path + '.') || path.startsWith(subPath + '.')) {
+        for (const cb of callbacks) cb(event);
+      }
+    }
   }
 
   // --- Restore (abstract) ---
@@ -110,27 +161,19 @@ export abstract class BaseWayangState {
 
   // --- Persistence ---
 
-  /**
-   * Hand the change to whichever helper owns this field, with enough context
-   * for the helper to pick its own strategy. Snapshot helpers replace the
-   * file; append helpers write only the new entry and ignore window edits.
-   */
-  private persist(path: string, op: PersistOp, entry?: unknown): void {
+  /** 快照字段：这个路径所属的顶层字段声明了落盘，就把整个顶层值写回去。 */
+  private persist(path: string): void {
     const topKey = path.split('.')[0];
-    for (const mapping of this.persistMappings) {
-      if (mapping.path !== topKey) continue;
-      mapping.helper.write({
-        path: topKey,
-        op,
-        value: this.data[topKey],
-        entry,
-      });
-    }
+    const field = this.objectFields.get(topKey);
+    if (field === undefined) return;
+    const value = this.data[topKey];
+    if ('project' in field) field.object.write(field.project(value, this.data));
+    else field.write(value);
   }
 
   // --- Notification ---
 
-  private notify(changePath: string, type: StateEvent['type'], prev: unknown): void {
+  protected notify(changePath: string, type: StateEvent['type'], prev: unknown): void {
     const event: StateEvent = { type, path: changePath, data: get(this.data, changePath), prev };
 
     for (const [subPath, callbacks] of this.subscriptions) {

@@ -4,10 +4,12 @@ import type { ConversationEntry } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
 import { LoadingDots } from '@/renderer/shared/components/ui/thinking';
-import { entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
+import { attachCompactionSummaries, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { renderRow } from '../rows/render-row';
+import { WorkspaceRootContext } from '../rows/tool-renderers';
 import { useScrollLock } from '../use-scroll-lock';
-import type { WorkerConversationState } from './use-worker-conversation';
+import { usePrependAnchor, useAutoLoadEarlier } from '../use-prepend-anchor';
+import type { WorkerConversationState } from '../use-conversation-stream';
 import './worker-side-page.scss';
 
 /** 末尾这几条不进缓存：最可能被原地改写（中断标记、工具结果回填）。 */
@@ -34,7 +36,8 @@ function useDisplayItems(entries: ConversationEntry[]): DisplayItem[] {
     });
     // 整份被换过（压缩）之后，旧条目的缓存就没有意义了。
     for (const uuid of cache.current.keys()) if (!seen.has(uuid)) cache.current.delete(uuid);
-    return next;
+    // 压缩摘要挂到它的标记上（worker 也会压缩）；只有标记那一项会被换成带摘要的新对象。
+    return attachCompactionSummaries(next, entries).filter((item): item is DisplayItem => item !== null);
   }, [entries]);
 }
 
@@ -52,10 +55,16 @@ export function WorkerConversation({
   workerId,
   state,
   active,
+  workspaceRoot,
+  workspaceHome,
 }: {
   workerId: string;
   state: WorkerConversationState;
   active: boolean;
+  /** 该 worker 会话的工作区根（任务 workspace，回退 controller 会话根）；工具行按它补全相对入参与缺省。 */
+  workspaceRoot?: string;
+  /** `~` 入参的展开基准：用户 home，与根无关（issue #130 的执行语义）；锚点未取回时 undefined。 */
+  workspaceHome?: string;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
@@ -65,7 +74,12 @@ export function WorkerConversation({
   // 翻页键）一出现就同步置 ref 停掉吸底；scroll 事件只负责「往下走并落回距底 ≤ 64px」时解锁。
   const { refreshAtBottom } = useScrollLock(scrollerRef, pinnedRef, setAtBottom);
 
-  const items = useDisplayItems(state.entries);
+  const items = useDisplayItems(state.stream.entries);
+
+  // 往上翻（issue #124）：顶部露出「加载更早」时取上一页，接在最前面，视口不动。
+  const loadEarlier = usePrependAnchor(scrollerRef, state.stream.entries[0]?.uuid, state.loadEarlier);
+  const earlierRef = useRef<HTMLDivElement>(null);
+  useAutoLoadEarlier(earlierRef, scrollerRef, state.hasEarlier && !state.loading, loadEarlier);
   const lastAssistantId = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) if (items[i].role === 'assistant') return items[i].id;
     return undefined;
@@ -108,7 +122,7 @@ export function WorkerConversation({
   }, [items, refreshAtBottom]);
 
   let body: ReactNode;
-  if (state.loading) {
+  if (state.loading && items.length === 0) {
     body = (
       <div className="flex justify-center py-10" data-testid="worker-conversation-loading">
         <WayangMark size={48} animated />
@@ -131,6 +145,13 @@ export function WorkerConversation({
   } else {
     body = (
       <div className="flex flex-col gap-3">
+        {state.hasEarlier && (
+          <div ref={earlierRef} className="flex justify-center">
+            <Button variant="ghost" size="sm" data-testid="worker-load-earlier" onClick={loadEarlier}>
+              加载更早
+            </Button>
+          </div>
+        )}
         {items.map((item, index) => {
           const next = items[index + 1];
           return renderRow(item, next?.role !== 'assistant', {
@@ -144,28 +165,30 @@ export function WorkerConversation({
   }
 
   return (
-    <div className="relative min-h-0 flex-1">
-      <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
-        {body}
-        {active && !state.loading && (
-          <div className="pt-3" data-testid="worker-busy-indicator">
-            <LoadingDots />
-          </div>
+    <WorkspaceRootContext.Provider value={{ root: workspaceRoot, home: workspaceHome }}>
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollerRef} className="h-full overflow-y-auto px-4 py-4" data-testid="worker-conversation">
+          {body}
+          {active && !state.loading && !state.stream.closed && (
+            <div className="pt-3" data-testid="worker-busy-indicator">
+              <LoadingDots />
+            </div>
+          )}
+        </div>
+        {!atBottom && (
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="回到底部"
+            title="回到底部"
+            data-testid="worker-conversation-bottom"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
+            onClick={scrollToBottom}
+          >
+            <ArrowDownIcon />
+          </Button>
         )}
       </div>
-      {!atBottom && (
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="回到底部"
-          title="回到底部"
-          data-testid="worker-conversation-bottom"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
-          onClick={scrollToBottom}
-        >
-          <ArrowDownIcon />
-        </Button>
-      )}
-    </div>
+    </WorkspaceRootContext.Provider>
   );
 }

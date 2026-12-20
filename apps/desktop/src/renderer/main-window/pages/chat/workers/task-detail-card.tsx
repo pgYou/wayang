@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { ClipboardListIcon } from 'lucide-react';
 import type { TaskDetail } from '@wayang-ai/protocol';
+import { Badge } from '@/renderer/shared/components/ui/badge';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
-import { LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePre } from '../rows/line-parts';
+import { LINE_BADGE_CLASS, LINE_BUTTON_CLASS, LineBlock, LineCard, LineChevron, LinePath, LinePre, LineText } from '../rows/line-parts';
 import { formatGroupDuration } from '../signal-groups';
 import { formatProgressTime } from './worker-progress';
 
@@ -18,6 +19,8 @@ export interface TaskDetailCardProps {
   task: TaskDetail;
   /** 运行中的任务用时走到「现在」。 */
   now: number;
+  /** 主进程给的默认工作区（normalizeWorkspacePath 归一后的 defaultWorkerWorkspace）；取不到时不显示「默认」徽标。 */
+  defaultWorkspace?: string;
   testId?: string;
 }
 
@@ -31,7 +34,7 @@ export interface TaskDetailCardProps {
  * .wayang-worker-side__detail）；Collapse 走 grid-template-rows 0fr → 1fr，不量高度，
  * 动画到的就是限高后的高度。
  */
-export function TaskDetailCard({ task, now, testId }: TaskDetailCardProps) {
+export function TaskDetailCard({ task, now, defaultWorkspace, testId }: TaskDetailCardProps) {
   const [open, setOpen] = useState(false);
   const started = task.startedAt;
   const ended = task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
@@ -80,6 +83,39 @@ export function TaskDetailCard({ task, now, testId }: TaskDetailCardProps) {
                 </div>
               </LineBlock>
             </div>
+            {/* 工作区与授权目录（issue #129）：长路径放不进两列网格，两行都占整行。
+                「默认」的判定：workspace.path 等于主进程归一后的 defaultWorkerWorkspace——
+                两边过同一个 normalizeWorkspacePath，可以直接比较；锚点没取回时不显示。 */}
+            <LineBlock label="工作区">
+              {task.workspace ? (
+                <div className="flex items-center gap-2">
+                  <LinePath value={task.workspace.path} testId="task-detail-workspace-path" className="min-w-0 flex-1" />
+                  <Badge variant="secondary" className={LINE_BADGE_CLASS}>
+                    {task.workspace.slug}
+                  </Badge>
+                  {defaultWorkspace !== undefined && task.workspace.path === defaultWorkspace && (
+                    <Badge className={LINE_BADGE_CLASS}>默认</Badge>
+                  )}
+                </div>
+              ) : (
+                <LineText muted testId="task-detail-workspace-missing">
+                  未记录（按会话默认工作区执行）
+                </LineText>
+              )}
+            </LineBlock>
+            <LineBlock label="授权目录">
+              {task.taskAllowedDirs && task.taskAllowedDirs.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  {task.taskAllowedDirs.map((dir) => (
+                    <LinePath key={dir} value={dir} testId="task-detail-allowed-dir" />
+                  ))}
+                </div>
+              ) : (
+                <LineText muted testId="task-detail-allowed-dirs-empty">
+                  无额外授权目录
+                </LineText>
+              )}
+            </LineBlock>
             {task.result && (
               <LineBlock label="结果">
                 <LinePre testId="task-detail-result">{task.result}</LinePre>

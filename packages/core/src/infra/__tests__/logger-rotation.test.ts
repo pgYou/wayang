@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import pino from 'pino';
 import { RotatingFileSink } from '@/infra/rotating-file-sink';
 import { createFileLogger } from '@/infra/logger';
 import type { WayangConfig } from '@wayang-ai/protocol';
@@ -166,6 +168,22 @@ describe('createFileLogger (rotation wiring)', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(readFileSync(logPath, 'utf8')).toContain('before close');
   });
+
+  it('close still resolves when pino-pretty has already ended the sink (shutdown hang)', async () => {
+    const sink = createFileLogger('info', logPath, { maxFileSizeBytes: 1024 * 1024, maxFiles: 1 });
+    sink.logger.info('before close');
+    // pino-pretty 内部的 pump 先走完：pretty 流结束，sink 被它带关。真机上它和 close()
+    // 谁先谁后是竞态；server 挂在关闭上的那一次就是它先。
+    const pretty = (sink.logger as unknown as Record<symbol, Duplex>)[pino.symbols.streamSym];
+    const closed = new Promise((resolve) => pretty.once('close', resolve));
+    pretty.end();
+    await closed;
+
+    await expect(
+      Promise.race([sink.close(), new Promise((_, reject) => setTimeout(() => reject(new Error('close() did not resolve')), 2_000))]),
+    ).resolves.toBeUndefined();
+    expect(readFileSync(logPath, 'utf8')).toContain('before close');
+  });
 });
 
 describe('resume flow is unaffected by log rotation', () => {
@@ -195,7 +213,7 @@ describe('resume flow is unaffected by log rotation', () => {
     await state.restore();
 
     // The full history came back — restore never reads wayang.log.
-    const conversation = state.get<unknown[]>('conversation') ?? [];
+    const conversation = state.readConversation();
     expect(conversation).toHaveLength(2);
 
     await ctx.closeLogger();

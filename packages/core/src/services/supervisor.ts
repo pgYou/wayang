@@ -10,6 +10,7 @@ import { readSessionUnfinishedTasks } from '../infra/session-helpers';
 import { SessionLock } from '../infra/session-lock';
 import { join } from 'node:path';
 import type { ConversationIndex, TurnView, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ControllerReadLimit } from './agents/utils/turn-read-budget';
 
 /** Parameters for Supervisor initialization. */
 export interface SupervisorOptions {
@@ -51,6 +52,12 @@ export interface SupervisorOptions {
    * `defaultWorkerWorkspace` = `<dataDir>/workspace`.
    */
   workspacePolicy?: WorkspacePolicy;
+  /**
+   * Controller per-turn read budget (issue #122 §2.5), forwarded verbatim to
+   * `ControllerAgent.create` — unset means core's default applies at the
+   * assembly point. Host-injected (desktop pins 5), never user-config.
+   */
+  controllerReadLimit?: ControllerReadLimit;
 }
 
 /**
@@ -111,16 +118,21 @@ export class Supervisor {
     // pre-4.2 field kept for direct/test construction).
     const dataDir = options.storagePaths?.dataDir ?? options.dataDir;
 
-    // Create session manager
+    // Plan the session identity first — no disk access. The directory is
+    // needed for the lock and for SystemContext, and the session meta object
+    // lives on ctx.persistence, so the session state can only be built once
+    // ctx exists (see bind below).
     if (options.resume) {
-      this.sessionManager = SessionManager.resume(
+      this.sessionManager = SessionManager.plan(
         options.resume.sessionId,
         options.resume.sessionDir,
+        true,
         dataDir ?? null,
       );
     } else {
       if (!dataDir) throw new Error('dataDir is required for new sessions');
-      this.sessionManager = SessionManager.create(dataDir, workspaceDir);
+      const planned = SessionManager.planNew(dataDir);
+      this.sessionManager = SessionManager.plan(planned.sessionId, planned.sessionDir, false, dataDir);
     }
 
     // Take ownership of the session directory BEFORE anything writes into it.
@@ -150,6 +162,11 @@ export class Supervisor {
       logLevel,
       paths,
     );
+
+    // ctx.persistence exists from here on: build the session state on it. A new
+    // session's first meta write happens in bind (the directory itself was
+    // created by the lock above); a resumed session writes nothing until restore().
+    this.sessionManager.bind(this.ctx.persistence, workspaceDir);
 
     if (lockResult.staleTakeover) {
       // The previous owner died without releasing (SIGKILL, power loss). We
@@ -194,6 +211,9 @@ export class Supervisor {
       engine: this.engine,
       signalQueue: this.signalQueue,
       skills: this.skills,
+      // Read budget contract (issue #122 §2.5): verbatim pass-through; unset
+      // lets the agent assembly apply core's default.
+      controllerReadLimit: options.controllerReadLimit,
     });
 
     this.controllerLoop = new ControllerLoop(
@@ -272,16 +292,17 @@ export class Supervisor {
       startedAt: this.ctx.startedAt,
     });
 
-    // Cold-start compaction: when resuming (notably the sessionless default),
-    // the inherited conversation tail may already exceed the context window.
-    // Compact once before the loop starts so the first signal isn't processed
-    // against an overflowing context. No-op when already within budget.
-    if (this.controllerAgent.needsCompaction()) {
-      this.ctx.logger.info('Cold-start: inherited context exceeds budget, compacting');
-      await this.controllerAgent.performCompaction();
-    }
-
-    // Start controller loop (fire-and-forget, runs until abort)
+    // Start controller loop (fire-and-forget, runs until abort).
+    //
+    // A cold-start compaction — the inherited conversation already over the
+    // context budget — runs in the loop's first iteration, not here. The loop
+    // checks before it dequeues any signal, so no signal is ever processed
+    // against an overflowing context; and that check sets `compacting` and
+    // sends the summarizer request before its first await, then yields.
+    // Awaiting it here held NOTIFY.READY (and with it the whole RPC channel)
+    // for the length of an LLM call: the clients' 30s ready timeout killed the
+    // server mid-summary, every time, over the same unchanged history — the
+    // session could never be resumed (issue #101).
     this.controllerLoop.start().catch((err) => {
       this.ctx.logger.error({ error: err.message }, 'Controller loop crashed');
     });

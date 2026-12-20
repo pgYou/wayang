@@ -26,8 +26,7 @@ import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import { homedir } from 'node:os';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
-import { buildThirdPartyPrompt } from '../prompts/index';
-import { applyTurnEnvelope } from '../utils/entry-envelope';
+import { buildThirdPartyRowPrefix } from '../prompts/index';
 import { AcpClient, buildAcpCapabilities } from '../../acp/client';
 import { StdioAcpTransport, type AcpTransport } from '../../acp/transport';
 import { AcpError, acpUserMessage } from '../../acp/errors';
@@ -102,11 +101,12 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
 
     this.state.set('runtimeState.task', { id: task.id, description: task.description });
     const turnEnv = this.buildTurnEnv(task);
-    this._currentTurnEnv = turnEnv;
+    // 记下这一轮：之后的追加由 state 盖上轮次信息。
+    this.state.beginTurn(turnEnv);
 
     // Initial user entry — the orchestration engine writes the task prompt.
     const promptTs = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.User,
       uuid: generateId('u'),
       parentUuid: null,
@@ -115,7 +115,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       actor: { kind: 'system', id: 'engine', taskId: task.id },
       endedAt: promptTs,
       message: { role: 'user', content: task.description },
-    } as ConversationEntry, turnEnv));
+    } satisfies ConversationEntry);
 
     let client: AcpClient | null = null;
     try {
@@ -258,7 +258,8 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
         // Step 7: guard-driven turn loop (#56). One session/prompt per turn;
         // queued controller messages are delivered all at once at a turn
         // boundary (ACP has no mid-turn injection, 01 §2.4).
-        let promptText = `${buildThirdPartyPrompt(this.skills)}${task.description}`;
+        const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
+        let promptText = `${prefix}${task.description}`;
         const initialQueued = this._messageQueue.splice(0, this._messageQueue.length);
         if (initialQueued.length > 0) promptText += `\n\n${joinControllerMessages(initialQueued)}`;
         // §9.1 per-turn reissue evidence: consecutive denial reissues that led
@@ -329,7 +330,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
             promptText = joinControllerMessages(queued);
           }
           const injectedKind: 'acp-denial-notice' | 'controller-delivery' = verdict.action === 'reissue' ? 'acp-denial-notice' : 'controller-delivery';
-          this.state.append('conversation', applyTurnEnvelope(makeInjectedEntry(promptText, injectedKind, this.ctx.sessionId), this._currentTurnEnv ?? undefined));
+          this.state.appendEntry(makeInjectedEntry(promptText, injectedKind, this.ctx.sessionId));
         }
       } finally {
         // Turn loop over — no fallback may fire after this point.
@@ -458,7 +459,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
 
   private recordInquiryAudit(question: string, answer: string): void {
     const ts = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.System,
       uuid: generateId('s'),
       parentUuid: null,
@@ -468,7 +469,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       content: `ask_question: ${question}\ncontroller: ${answer}`,
       startedAt: ts,
       endedAt: ts,
-    } as ConversationEntry, this._currentTurnEnv ?? undefined));
+    } satisfies ConversationEntry);
   }
 
   private handleStderrLine(line: string): void {
@@ -577,7 +578,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
   private writeResultEntry(): void {
     if (!this._terminalResult) return;
     const resultTs = nowISO();
-    this.state.append('conversation', applyTurnEnvelope({
+    this.state.appendEntry({
       type: EEntryType.System,
       uuid: generateId('s'),
       parentUuid: null,
@@ -587,7 +588,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       content: this._terminalResult.summary ?? this._terminalResult.error ?? '',
       startedAt: resultTs,
       endedAt: resultTs,
-    } as ConversationEntry, this._currentTurnEnv ?? undefined));
+    } satisfies ConversationEntry);
   }
 
   /**

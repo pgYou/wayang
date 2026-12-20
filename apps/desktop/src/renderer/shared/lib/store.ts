@@ -22,13 +22,19 @@ import { isPendingInquiry } from '@wayang-ai/protocol';
 import type {
   ActiveWorkerInfo,
   ContextUsage,
-  ConversationEntry,
   ControllerSignal,
   PendingInquiry,
   TaskDetail,
 } from '@wayang-ai/protocol';
-import { SLICE, sliceKey, type ConnectionStatus, type StateUpdate } from '@/shared/ipc-contract';
-import { entryToDisplayItem, signalToDisplayItem, type DisplayItem } from './display';
+import { SLICE, sliceKey, workerConversationKey, type ConnectionStatus, type StateUpdate } from '@/shared/ipc-contract';
+import type { ListPage } from '@wayang-ai/protocol';
+import {
+  EMPTY_CONVERSATION_STREAM,
+  applyConversationEvent,
+  prependConversationPage,
+  type ConversationStream,
+} from '@wayang-ai/shared/conversation-stream';
+import { entriesToDisplayItems, signalToDisplayItem, type DisplayItem } from './display';
 import { wayang, type BridgeLike } from './wayang-api';
 
 // Single source moved to the shared IPC contract: the slice keys
@@ -88,7 +94,24 @@ export class WayangStore {
 
   applyState(update: StateUpdate): void {
     const key = sliceKey(update.target, update.path);
-    this.slices.set(key, update.data);
+    if (isConversationKey(key)) {
+      // A conversation is a list (issue #124): what arrives is a tail page or a
+      // delta, applied onto what is already loaded — never a whole array.
+      this.slices.set(key, applyConversationEvent(this.conversationOf(key), update.data));
+    } else {
+      this.slices.set(key, update.data);
+    }
+    this.notifySlice(key);
+  }
+
+  /** One conversation's loaded state under `key`; empty when nothing arrived yet. */
+  conversationOf(key: string): ConversationStream {
+    return (this.slices.get(key) as ConversationStream | undefined) ?? EMPTY_CONVERSATION_STREAM;
+  }
+
+  /** An earlier page was fetched (scrolling up): put it in front and move the cursor back. */
+  prependConversation(key: string, page: ListPage): void {
+    this.slices.set(key, prependConversationPage(this.conversationOf(key), page));
     this.notifySlice(key);
   }
 
@@ -145,7 +168,7 @@ export class WayangStore {
   private async pullAndSeed(): Promise<void> {
     const snapshot = await this.bridge.getInitialState();
     for (const [key, value] of Object.entries(snapshot.slices)) {
-      this.slices.set(key, value);
+      this.slices.set(key, isConversationKey(key) ? applyConversationEvent(EMPTY_CONVERSATION_STREAM, value) : value);
     }
     this.status = snapshot.status;
     // From here on events apply live; the buffer replays in order AFTER the
@@ -207,12 +230,19 @@ export function useConnectionStatus(): ConnectionStatus {
   );
 }
 
-export function useConversation(): ConversationEntry[] {
-  return useSliceValue<ConversationEntry[]>(SLICE.conversation) ?? [];
+/** The controller's conversation as the page holds it (issue #124): loaded entries + the pending one. */
+export function useConversation(): ConversationStream {
+  return useSliceValue<ConversationStream>(SLICE.conversation) ?? EMPTY_CONVERSATION_STREAM;
 }
 
-export function useStreamingEntries(): ConversationEntry[] {
-  return useSliceValue<ConversationEntry[]>(SLICE.streaming) ?? [];
+/** One worker's conversation, while this component follows it (see use-worker-conversation). */
+export function useWorkerConversationStream(workerId: string | null): ConversationStream {
+  return useSliceValue<ConversationStream>(workerId === null ? '' : workerConversationKey(workerId)) ?? EMPTY_CONVERSATION_STREAM;
+}
+
+/** Whether a slice key is a conversation list: the controller's, or a worker's followed on demand. */
+export function isConversationKey(key: string): boolean {
+  return key === SLICE.conversation || /^worker:[^:]+:conversation$/.test(key);
 }
 
 export function useSignals(): ControllerSignal[] {
@@ -221,6 +251,14 @@ export function useSignals(): ControllerSignal[] {
 
 export function useBusy(): boolean {
   return useSliceValue<boolean>(SLICE.busy) ?? false;
+}
+
+/**
+ * True while the controller compacts its context — whichever side started it:
+ * the loop on its own, or the context ring's button (issue #101).
+ */
+export function useCompacting(): boolean {
+  return useSliceValue<boolean>(SLICE.compacting) ?? false;
 }
 
 export function usePendingInquiry(): PendingInquiry | null {
@@ -262,17 +300,14 @@ export function useAllTasks(): TaskDetail[] {
 
 /* -------- Typed selectors with the same `?? fallback` tolerance the TUI uses -------- */
 
-export const selectConversation = (s: SliceStore): ConversationEntry[] =>
-  (s[SLICE.conversation] as ConversationEntry[] | undefined) ?? [];
-
-export const selectStreaming = (s: SliceStore): ConversationEntry[] =>
-  (s[SLICE.streaming] as ConversationEntry[] | undefined) ?? [];
-
-export const selectSignals = (s: SliceStore): ControllerSignal[] =>
-  (s[SLICE.signals] as ControllerSignal[] | undefined) ?? [];
+export const selectConversation = (s: SliceStore): ConversationStream =>
+  (s[SLICE.conversation] as ConversationStream | undefined) ?? EMPTY_CONVERSATION_STREAM;
 
 export const selectBusy = (s: SliceStore): boolean =>
   (s[SLICE.busy] as boolean | undefined) ?? false;
+
+export const selectCompacting = (s: SliceStore): boolean =>
+  (s[SLICE.compacting] as boolean | undefined) ?? false;
 
 /**
  * The pending ask_user_question call. Runtime state is persisted, so a session
@@ -306,19 +341,11 @@ export const selectTasks = (s: SliceStore): { pending: TaskDetail[]; running: Ta
 
 /** Conversation entries → display rows. */
 export function buildConversationItems(s: SliceStore): DisplayItem[] {
-  return selectConversation(s)
-    .map(entryToDisplayItem)
-    .filter((d): d is DisplayItem => d !== null);
+  return entriesToDisplayItems(selectConversation(s).entries).filter((d): d is DisplayItem => d !== null);
 }
 
-/** Streaming entries not yet committed to the conversation (the live row). */
-export function buildStreamingItems(s: SliceStore): DisplayItem[] {
-  const seen = new Set(selectConversation(s).map((e) => e.uuid));
-  return selectStreaming(s)
-    .filter((e) => !seen.has(e.uuid))
-    .map(entryToDisplayItem)
-    .filter((d): d is DisplayItem => d !== null);
-}
+export const selectSignals = (s: SliceStore): ControllerSignal[] =>
+  (s[SLICE.signals] as ControllerSignal[] | undefined) ?? [];
 
 /** Unread worker signals → display rows. */
 export function buildUnreadSignalItems(s: SliceStore): DisplayItem[] {

@@ -205,8 +205,8 @@ describe('OnboardWizard', () => {
     expect(button('wizard-next').disabled).toBe(true);
     click(button('model-add'));
     expect(queryByTestId('model-add-dialog')).not.toBeNull();
-    typeInto(controlFor('名称'), 'fast');
-    typeInto(controlFor('模型名'), 'gpt-x');
+    typeInto(controlFor('显示名称'), 'fast');
+    typeInto(controlFor('模型 ID'), 'gpt-x');
     await submitDialog();
     await settle();
     expect(openDialog()).toBeNull();
@@ -216,7 +216,7 @@ describe('OnboardWizard', () => {
     // Step 2「Agent」— the first model was auto-bound to both sides; adjustable here.
     expect(selectFor('Controller 模型').value).toBe('fast');
     expect(selectFor('Worker 模型').value).toBe('fast');
-    expect(queryByTestId('agent-puppet-defaults')).not.toBeNull();
+    expect(queryByTestId('agent-puppet')).not.toBeNull();
     click(button('wizard-next'));
     expect(onComplete).toHaveBeenCalledTimes(1);
 
@@ -278,7 +278,7 @@ describe('OnboardWizard', () => {
     expect(text()).toContain('controller');
     click(rowButton('model-edit', 'main'));
     expect(queryByTestId('model-edit-dialog')).not.toBeNull();
-    typeInto(controlFor('名称'), 'sonnet');
+    typeInto(controlFor('显示名称'), 'sonnet');
     await submitDialog();
     await settle();
     expect(Object.keys(latest?.models ?? {})).toEqual(['sonnet']);
@@ -304,8 +304,11 @@ describe('OnboardWizard', () => {
   it('the Agent step offers no third-party workers — they are added later on the settings page', () => {
     const complete = setWorkerModel(setControllerModel(prefilled, 'main'), 'main');
     act(() => root!.render(<Harness initial={complete} initialStep="agent" onComplete={() => undefined} onCancel={() => undefined} />));
-    expect(queryByTestId('agent-bindings')).not.toBeNull();
-    expect(queryByTestId('agent-puppet-defaults')).not.toBeNull();
+    expect(queryByTestId('agent-controller')).not.toBeNull();
+    expect(queryByTestId('agent-puppet')).not.toBeNull();
+    // 提示词是设置页的事：onboard 的 Agent 一步不摆提示词行（issue 120）。
+    expect(queryByTestId('agent-prompt-controller')).toBeNull();
+    expect(queryByTestId('agent-prompt-puppet')).toBeNull();
     expect(queryByTestId('agent-workers')).toBeNull();
     expect(queryByTestId('worker-add')).toBeNull();
     expect(button('wizard-next').disabled).toBe(false);
@@ -314,12 +317,12 @@ describe('OnboardWizard', () => {
   it('starts on the given step (where the confirm page sends you back) and 上一步 walks back to the start page', () => {
     const onCancel = vi.fn();
     act(() => root!.render(<Harness initial={prefilled} initialStep="agent" onComplete={() => undefined} onCancel={onCancel} />));
-    expect(queryByTestId('agent-bindings')).not.toBeNull();
+    expect(queryByTestId('agent-controller')).not.toBeNull();
     expect(byTestId('step-problem').textContent).toContain('controller 未绑定模型');
     expect(button('wizard-next').disabled).toBe(true);
 
     click(button('wizard-back'));
-    expect(queryByTestId('agent-bindings')).toBeNull();
+    expect(queryByTestId('agent-controller')).toBeNull();
     expect(queryByTestId('model-add')).not.toBeNull();
     expect(queryByTestId('provider-add')).not.toBeNull();
     click(button('wizard-back'));
@@ -367,12 +370,13 @@ describe('FinalConfirm', () => {
   it('shows both groups on one page — editable in place — and 应用 waits until the whole config is valid', async () => {
     const onConfirm = vi.fn();
     act(() => root!.render(<ConfirmHarness initial={prefilled} onCancel={() => undefined} onConfirm={onConfirm} />));
-    // 两步的卡片都在：模型（provider 卡片）和 Agent（模型绑定、puppet 默认参数）。
+    // 两步的卡片都在：模型（provider 卡片）和 Agent（Controller、Puppet 两张卡）。
     expect(text()).toContain('https://hub.example/v1');
     // 模型的 provider 卡片和 Agent 的两个分区都在；页首有大标题。
     expect(document.querySelector('[data-testid="provider-edit"][data-id="hub"]')).not.toBeNull();
-    expect(queryByTestId('agent-bindings')).not.toBeNull();
-    expect(queryByTestId('agent-puppet-defaults')).not.toBeNull();
+    expect(queryByTestId('agent-controller')).not.toBeNull();
+    expect(queryByTestId('agent-puppet')).not.toBeNull();
+    expect(queryByTestId('agent-prompt-controller')).toBeNull();
     expect(queryByTestId('confirm-title')?.tagName).toBe('H1');
     // 第三方 worker 不在 onboard 里添加。
     expect(queryByTestId('agent-workers')).toBeNull();

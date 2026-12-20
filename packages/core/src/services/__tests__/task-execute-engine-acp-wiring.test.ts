@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { TaskExecuteEngine } from '@/services/task-execute-engine';
 import { SignalQueue } from '@/services/signal/signal-queue';
 import { createMockCtx, makeTask } from '@/__tests__/helpers';
+import { MemoryAppendOnlyList } from '@/__tests__/helpers/memory-persistence';
 import { SkillRegistry } from '@/services/skills/registry';
 import { CodebuddyAcpWorker } from '@/services/agents/acp/codebuddy-acp-worker';
 import { OpenCodeAcpWorker } from '@/services/agents/acp/opencode-acp-worker';
@@ -46,6 +47,11 @@ function makeEngine(workers: Record<string, WorkerConfig> = acpWorkers, permissi
   return { engine, ctx, signalQueue };
 }
 
+/** The persistence group the engine builds before the worker itself (issue #124). */
+function ownFor(engine: unknown, id: string): unknown {
+  return (engine as { ctx: { persistence: { addWorker(id: string): unknown } } }).ctx.persistence.addWorker(`own-${id}`);
+}
+
 describe('createWorker: *-acp dispatch (freeze §7 ①)', () => {
   beforeEach(() => {
     tempDir = mkdtempSync(join(tmpdir(), 'wayang-acp-dispatch-'));
@@ -56,34 +62,37 @@ describe('createWorker: *-acp dispatch (freeze §7 ①)', () => {
 
   it('constructs a CodebuddyAcpWorker for a codebuddy row (minimal config, mock ctx)', () => {
     const { engine } = makeEngine();
-    const worker = (engine as any).createWorker('codebuddy', makeTask('t1'));
+    const worker = (engine as any).createWorker('codebuddy', makeTask('t1'), ownFor(engine, 't1'));
 
     expect(worker).toBeInstanceOf(CodebuddyAcpWorker);
-    // ACP skeleton id prefix + the process workspace fallback (no task workspace).
-    expect(worker.id).toMatch(/^aw/);
+    // The instance takes the id of the persistence group the engine built for
+    // it (issue #124) + the process workspace fallback (no task workspace).
+    expect(worker.id).toMatch(/^own-t\d$/);
     expect(worker.workspaceDir).toBe(tempDir);
   });
 
   it('constructs an OpenCodeAcpWorker for an opencode row', () => {
     const { engine } = makeEngine();
-    const worker = (engine as any).createWorker('opencode', makeTask('t2'));
+    const worker = (engine as any).createWorker('opencode', makeTask('t2'), ownFor(engine, 't2'));
 
     expect(worker).toBeInstanceOf(OpenCodeAcpWorker);
-    expect(worker.id).toMatch(/^aw/);
+    // The instance takes the id of the persistence group the engine built for it.
+    expect(worker.id).toMatch(/^own-t\d$/);
   });
 
   it('constructs a GenericAcpWorker for an acp row', () => {
     const { engine } = makeEngine();
-    const worker = (engine as any).createWorker('mycli', makeTask('t4'));
+    const worker = (engine as any).createWorker('mycli', makeTask('t4'), ownFor(engine, 't4'));
 
     expect(worker).toBeInstanceOf(GenericAcpWorker);
     expect(worker).not.toBeInstanceOf(CodebuddyAcpWorker);
-    expect(worker.id).toMatch(/^aw/);
+    // The instance takes the id of the persistence group the engine built for it.
+    expect(worker.id).toMatch(/^own-t\d$/);
   });
 
   it('still throws for an unconfigured worker id', () => {
     const { engine } = makeEngine();
-    expect(() => (engine as any).createWorker('nope', makeTask('t3'))).toThrow('Unknown worker type');
+    expect(() => (engine as any).createWorker('nope', makeTask('t3'), ownFor(engine, 't3'))).toThrow('Unknown worker type');
   });
 });
 
@@ -118,7 +127,7 @@ describe('workers.<id>.model wiring (issue #88)', () => {
       model: 'coder',
     });
 
-    const worker = (engine as any).createWorker('coder', makeTask('t-model'));
+    const worker = (engine as any).createWorker('coder', makeTask('t-model'), ownFor(engine, 't-model'));
 
     expect((worker as any).resolvedModel).toMatchObject({
       providerKey: 'openai',
@@ -134,7 +143,7 @@ describe('workers.<id>.model wiring (issue #88)', () => {
       model: 'coder',
     });
 
-    (engine as any).createWorker('coder', makeTask('t-acp-model'));
+    (engine as any).createWorker('coder', makeTask('t-acp-model'), ownFor(engine, 't-acp-model'));
 
     const warn = vi.mocked(ctx.logger.warn);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -149,7 +158,7 @@ describe('workers.<id>.model wiring (issue #88)', () => {
       description: 'ACP worker',
     });
 
-    (engine as any).createWorker('coder', makeTask('t-acp-nomodel'));
+    (engine as any).createWorker('coder', makeTask('t-acp-nomodel'), ownFor(engine, 't-acp-nomodel'));
 
     expect(vi.mocked(ctx.logger.warn)).not.toHaveBeenCalled();
   });
@@ -165,7 +174,7 @@ describe('wireWorker: ACP capability probes (freeze §7 ②)', () => {
 
   it('setSignalContext receives grants + approvalMemory; permissionHandler is registered', () => {
     const { engine, signalQueue } = makeEngine();
-    const worker = (engine as any).createWorker('codebuddy', makeTask('w1')) as CodebuddyAcpWorker;
+    const worker = (engine as any).createWorker('codebuddy', makeTask('w1'), (engine as any).ctx.persistence.addWorker('own-w1')) as CodebuddyAcpWorker;
     const spy = vi.spyOn(worker, 'setSignalContext');
 
     (engine as any).wireWorker(worker, makeTask('w1'), 'eng-w1', 'codebuddy');
@@ -185,7 +194,7 @@ describe('wireWorker: ACP capability probes (freeze §7 ②)', () => {
 
   it('honours permission.approvalMemory: "off" in the wired deps', () => {
     const { engine } = makeEngine(acpWorkers, { approvalMemory: 'off' });
-    const worker = (engine as any).createWorker('opencode', makeTask('w2')) as OpenCodeAcpWorker;
+    const worker = (engine as any).createWorker('opencode', makeTask('w2'), (engine as any).ctx.persistence.addWorker('own-w2')) as OpenCodeAcpWorker;
     const spy = vi.spyOn(worker, 'setSignalContext');
 
     (engine as any).wireWorker(worker, makeTask('w2'), 'eng-w2', 'opencode');
@@ -195,7 +204,7 @@ describe('wireWorker: ACP capability probes (freeze §7 ②)', () => {
 
   it('attaches the inquiry channel to an ACP worker (MCP ask_question)', () => {
     const { engine } = makeEngine();
-    const worker = (engine as any).createWorker('codebuddy', makeTask('w3')) as CodebuddyAcpWorker;
+    const worker = (engine as any).createWorker('codebuddy', makeTask('w3'), (engine as any).ctx.persistence.addWorker('own-w3')) as CodebuddyAcpWorker;
     const spy = vi.spyOn(worker, 'setInquirySupport');
 
     expect(() => (engine as any).wireWorker(worker, makeTask('w3'), 'eng-w3', 'codebuddy')).not.toThrow();
@@ -212,6 +221,7 @@ describe('wireWorker: ACP capability probes (freeze §7 ②)', () => {
       run: vi.fn(),
       abort: vi.fn(),
       getConversation: () => [],
+      getConversationList: () => new MemoryAppendOnlyList('conversation'),
       getState: () => null,
       acceptMessage: vi.fn(() => true),
       subscribe: () => () => {},

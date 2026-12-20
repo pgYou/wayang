@@ -3,18 +3,46 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { BaseWayangState } from '@/infra/state/base-state';
-import type { PersistMapping } from '@/infra/state/base-state';
-import { JSONFileHelper } from '@/infra/state/persistence/json-file';
-import { JSONLFileHelper } from '@/infra/state/persistence/jsonl-file';
+import type { StatePersistence } from '@/infra/state/base-state';
+import { JsonMutableObject } from '@/infra/persistence/json-mutable-object';
 import type { StateEvent } from '@wayang-ai/protocol';
 
 // Minimal concrete subclass for testing
 class TestState extends BaseWayangState {
   constructor(
     initialData: Record<string, any>,
-    persistMappings: PersistMapping[] = [],
+    persistence: StatePersistence = {},
   ) {
-    super(initialData, persistMappings);
+    super(initialData, persistence);
+  }
+
+  async restore(): Promise<void> {
+    // no-op for base tests
+  }
+}
+
+/** A state with one list field: the opening snapshot is whatever `onList` decides. */
+class TestStateWithList extends BaseWayangState {
+  constructor(initialData: Record<string, any>) {
+    super(initialData);
+    this.declareListField('items');
+  }
+
+  publish(path: string, data: unknown): void {
+    this.emitList(path, data);
+  }
+
+  protected override onList(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options: { limit?: number },
+  ): void {
+    callback({
+      type: 'set',
+      path,
+      data: { opening: true, ...(options.limit !== undefined && { limit: options.limit }) },
+      prev: undefined,
+    });
   }
 
   async restore(): Promise<void> {
@@ -112,207 +140,62 @@ describe('BaseWayangState', () => {
     });
   });
 
-  // --- append: conversation envelope auto-fill ---
 
-  describe('append (conversation envelope)', () => {
-    let convState: TestState;
+  // --- list fields (a value that lives in a persistence list, not in data) ---
 
-    beforeEach(() => {
-      convState = new TestState({
-        conversation: [],
-        runtimeState: [] as Array<Record<string, unknown>>,
-      });
+  describe('list fields', () => {
+    it('refuses get / set / append on the path — the value is not in data', () => {
+      const s = new TestStateWithList({ other: 1 });
+      expect(() => s.get('items')).toThrow(/is a list field/);
+      expect(() => s.set('items', [1])).toThrow(/is a list field/);
+      expect(() => s.set('items.length', 0)).toThrow(/is a list field/);
+      expect(() => s.append('items', 1)).toThrow(/is a list field/);
+      expect(() => s.remove('items', 0)).toThrow(/is a list field/);
+      // Other fields are untouched by the guard.
+      s.set('other', 2);
+      expect(s.get('other')).toBe(2);
     });
 
-    /** Minimal conversation entry shaped like the persisted JSONL records. */
-    const userEntry = (uuid: string, extra: Record<string, unknown> = {}) => ({
-      type: 'user',
-      uuid,
-      parentUuid: null,
-      sessionId: 's1',
-      timestamp: new Date().toISOString(),
-      message: { role: 'user', content: 'hi' },
-      ...extra,
+    it('delivers the opening snapshot on subscribe, then the emitted deltas', () => {
+      const s = new TestStateWithList({ other: 1 });
+      const events: StateEvent[] = [];
+      s.on('items', (event) => events.push(event), { limit: 50 });
+
+      // Synchronous, before subscribe returns.
+      expect(events).toEqual([{ type: 'set', path: 'items', data: { opening: true, limit: 50 }, prev: undefined }]);
+
+      s.publish('items', { appended: [1] });
+      s.publish('items', { appended: [2] });
+      expect(events.slice(1)).toEqual([
+        { type: 'append', path: 'items', data: { appended: [1] }, prev: undefined },
+        { type: 'append', path: 'items', data: { appended: [2] }, prev: undefined },
+      ]);
     });
 
-    it('should stamp v=1 and parentId=null on the first conversation entry', () => {
-      convState.append('conversation', userEntry('u1'));
-      const first = convState.get<Record<string, unknown>[]>('conversation')[0];
-      expect(first.v).toBe(1);
-      expect(first.parentId).toBeNull();
-    });
-
-    it('should chain parentId to the pre-append last entry uuid', () => {
-      convState.append('conversation', userEntry('u1'));
-      convState.append('conversation', userEntry('u2'));
-      const entries = convState.get<Record<string, unknown>[]>('conversation');
-      expect(entries[0].parentId).toBeNull();
-      expect(entries[1].parentId).toBe('u1');
-      expect(entries[1].v).toBe(1);
-    });
-
-    it('should not overwrite explicit v / parentId values (explicit null included)', () => {
-      convState.append('conversation', userEntry('u1'));
-      convState.append('conversation', userEntry('u2', { v: 2, parentId: null }));
-      convState.append('conversation', userEntry('u3', { parentId: 'custom-parent' }));
-
-      const entries = convState.get<Record<string, unknown>[]>('conversation');
-      expect(entries[1].v).toBe(2);
-      expect(entries[1].parentId).toBeNull();
-      expect(entries[2].parentId).toBe('custom-parent');
-    });
-
-    it('should anchor the compact marker and the first entry after it to parentId=null', () => {
-      convState.append('conversation', userEntry('u1'));
-      convState.append('conversation', {
-        type: 'system',
-        uuid: 'c1',
-        parentUuid: null,
-        sessionId: 's1',
-        timestamp: new Date().toISOString(),
-        subtype: 'compact',
-        content: 'summary',
-        compactMeta: { summarizedTokenCount: 5 },
-      });
-      convState.append('conversation', userEntry('u2'));
-
-      const entries = convState.get<Record<string, unknown>[]>('conversation');
-      // A compaction boundary starts a fresh chain: the marker and the first
-      // entry after it both anchor to null (shared envelope semantics).
-      expect(entries[1].parentId).toBeNull();
-      expect(entries[2].parentId).toBeNull();
-      // Chaining resumes after the boundary.
-      convState.append('conversation', userEntry('u3'));
-      const after = convState.get<Record<string, unknown>[]>('conversation');
-      expect(after[3].parentId).toBe('u2');
-    });
-
-    it('should not chain or stamp version on non-conversation paths', () => {
-      convState.append('runtimeState', { note: 'a' });
-      convState.append('runtimeState', { note: 'b' });
-
-      const rt = convState.get<Record<string, unknown>[]>('runtimeState');
-      expect(rt[0].v).toBeUndefined();
-      expect(rt[0].parentId).toBeUndefined();
-      expect(rt[1].v).toBeUndefined();
-      expect(rt[1].parentId).toBeUndefined();
-    });
-
-    it('should leave non-object conversation entries untouched', () => {
-      convState.append('conversation', 'raw-string');
-      const entries = convState.get('conversation');
-      expect(entries).toEqual(['raw-string']);
+    it('emits nothing for a path nobody declared a list field', () => {
+      const plain = new TestState({ items: [] });
+      const events: StateEvent[] = [];
+      plain.on('items', (event) => events.push(event));
+      expect(events).toEqual([]);
     });
   });
 
-  // --- remove ---
+  // --- Persistence by field name ---
 
-  describe('remove', () => {
-    it('should remove last element by default', () => {
-      state.remove('items');
-      expect(state.get('items')).toEqual([10, 20]);
-    });
-
-    it('should remove at index', () => {
-      state.remove('items', 1);
-      expect(state.get('items')).toEqual([10, 30]);
-    });
-
-    it('should throw if target is not array', () => {
-      expect(() => state.remove('name')).toThrow('not an array');
-    });
-  });
-
-  // --- Subscription ---
-
-  describe('on (subscription)', () => {
-    it('should notify on exact match', () => {
-      const events: StateEvent[] = [];
-      state.on('count', (e) => events.push(e));
-
-      state.set('count', 5);
-      expect(events).toHaveLength(1);
-      expect(events[0].type).toBe('set');
-      expect(events[0].data).toBe(5);
-    });
-
-    it('should notify ancestor subscribers', () => {
-      const events: StateEvent[] = [];
-      state.on('nested', (e) => events.push(e));
-
-      state.set('nested.b.c', 99);
-      expect(events).toHaveLength(1);
-      expect(events[0].data).toEqual({ a: 1, b: { c: 99 } });
-    });
-
-    it('should notify descendant subscribers', () => {
-      const events: StateEvent[] = [];
-      state.on('nested.b.c', (e) => events.push(e));
-
-      state.set('nested', { a: 1, b: { c: 99 } });
-      expect(events).toHaveLength(1);
-      expect(events[0].data).toBe(99);
-    });
-
-    it('should not notify unrelated subscribers', () => {
-      const events: StateEvent[] = [];
-      state.on('name', (e) => events.push(e));
-
-      state.set('count', 5);
-      expect(events).toHaveLength(0);
-    });
-
-    it('should support unsubscribe', () => {
-      const events: StateEvent[] = [];
-      const unsub = state.on('count', (e) => events.push(e));
-
-      state.set('count', 1);
-      unsub();
-      state.set('count', 2);
-
-      expect(events).toHaveLength(1);
-    });
-
-    it('should notify on append', () => {
-      const events: StateEvent[] = [];
-      state.on('items', (e) => events.push(e));
-
-      state.append('items', 40);
-      expect(events).toHaveLength(1);
-      expect(events[0].type).toBe('append');
-    });
-
-    it('should notify on remove', () => {
-      const events: StateEvent[] = [];
-      state.on('items', (e) => events.push(e));
-
-      state.remove('items', 0);
-      expect(events).toHaveLength(1);
-      expect(events[0].type).toBe('remove');
-    });
-  });
-
-  // --- Auto Persistence ---
-
-  describe('auto persistence', () => {
+  describe('persistence by field name', () => {
     let tempDir: string;
-    let jsonFile: JSONFileHelper;
-    let jsonlFile: JSONLFileHelper;
+    let snapshot: JsonMutableObject<any>;
 
     beforeEach(() => {
       tempDir = mkdtempSync(join(tmpdir(), 'wayang-test-'));
-      jsonFile = new JSONFileHelper(join(tempDir, 'state.json'));
-      jsonlFile = new JSONLFileHelper(join(tempDir, 'log.jsonl'));
+      snapshot = new JsonMutableObject<any>('config', join(tempDir, 'state.json'));
 
       state = new TestState(
         {
           config: { name: 'test' },
-          entries: [],
+          items: { list: [] },
         },
-        [
-          { path: 'config', helper: jsonFile },
-          { path: 'entries', helper: jsonlFile },
-        ],
+        { objects: { config: snapshot } },
       );
     });
 
@@ -320,19 +203,58 @@ describe('BaseWayangState', () => {
       rmSync(tempDir, { recursive: true, force: true });
     });
 
+    // --- Snapshot fields (MutableObject) ---
+
     it('should auto-persist to JSON on set', () => {
       state.set('config', { name: 'updated' });
-      expect(jsonFile.read()).toEqual({ name: 'updated' });
+      expect(snapshot.read()).toEqual({ name: 'updated' });
     });
 
     it('should auto-persist to JSON on update', () => {
       state.update('config', { extra: true });
-      expect(jsonFile.read()).toEqual({ name: 'test', extra: true });
+      expect(snapshot.read()).toEqual({ name: 'test', extra: true });
     });
 
     it('should auto-persist to JSON on deep set', () => {
       state.set('config.name', 'new');
-      expect(jsonFile.read()).toEqual({ name: 'new' });
+      expect(snapshot.read()).toEqual({ name: 'new' });
+    });
+
+    it('persists the whole top-level value after an append under a snapshot field', () => {
+      const items = new JsonMutableObject<any>('items', join(tempDir, 'items.json'));
+      const s = new TestState({ items: { list: [] } }, { objects: { items } });
+      s.append('items.list', { id: 1 });
+      expect(items.read()).toEqual({ list: [{ id: 1 }] });
+    });
+
+    it('persists the whole top-level value after a remove under a snapshot field', () => {
+      const items = new JsonMutableObject<any>('items', join(tempDir, 'items2.json'));
+      const s = new TestState({ items: { list: [1, 2, 3] } }, { objects: { items } });
+      s.remove('items.list', 0);
+      expect(items.read()).toEqual({ list: [2, 3] });
+    });
+
+    it('writes the projected shape when the declaration carries a project', () => {
+      const store = new JsonMutableObject<any>('window', join(tempDir, 'window.json'));
+      const s = new TestState(
+        { window: [1], mark: 7 },
+        {
+          objects: {
+            window: { object: store, project: (value, data) => ({ window: value, mark: data.mark }) },
+          },
+        },
+      );
+      s.set('window', [1, 2]);
+      expect(store.read()).toEqual({ window: [1, 2], mark: 7 });
+      s.set('mark', 9);
+      s.set('window', [3]);
+      expect(store.read()).toEqual({ window: [3], mark: 9 });
+    });
+
+    it('does not persist a field that declared nothing', () => {
+      state.set('items.list', []);
+      expect(state.get('items.list')).toEqual([]);
+      expect(snapshot.exists()).toBe(false);
     });
   });
 });

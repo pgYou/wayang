@@ -2,12 +2,17 @@
  * RpcClient — request/response correlation plus notification dispatch,
  * with a remote Subscribable facade on top.
  *
- * Subscription model: server events always carry the FULL value at the
- * subscribed path (see BaseWayangState.notify), so the client keeps a
- * per-path cache and overwrites on every event — idempotent, no merging.
- * `getSnapshot` is served from that cache; until the first subscribe
- * completes it returns undefined, which TUI components already tolerate
- * via `?? fallback`.
+ * Subscription model: for a snapshot field, server events carry the FULL
+ * value at the subscribed path (see BaseWayangState.notify), so the client
+ * keeps a per-path cache and overwrites on every event — idempotent, no
+ * merging. `getSnapshot` is served from that cache; until the first
+ * subscribe completes it returns undefined, which TUI components already
+ * tolerate via `?? fallback`.
+ *
+ * A list field (a conversation, issue #124) differs: the subscribe response
+ * is a tail page and later events are deltas. The store forwards them as they
+ * come and leaves the applying to the subscriber; `getSnapshot` is the last
+ * payload, not a merged value.
  */
 
 import type { RpcTransport, TransportErrorEvent } from './transport';
@@ -113,10 +118,20 @@ export class RpcClient {
 // Remote subscribable state
 // ---------------------------------------------------------------------------
 
+export interface RemoteSubscribeOptions {
+  /** For the `worker` target: which worker instance's state. */
+  workerId?: string;
+  /** For a list field: how many entries the opening tail page carries. */
+  limit?: number;
+}
+
 interface SubscriptionEntry {
   subscriptionId: string;
   target: string;
   path: string;
+  options: RemoteSubscribeOptions;
+  /** `${target}:${path}`, with the worker id in between for a worker target. */
+  key: string;
   data: unknown;
   listeners: Set<(event: StateEvent) => void>;
   /** Guard against subscribe responses arriving after local teardown. */
@@ -138,11 +153,16 @@ export class RemoteStateStore {
     });
   }
 
-  subscribe(target: string, path: string, callback: (event: StateEvent) => void): () => void {
-    const key = `${target}:${path}`;
+  subscribe(
+    target: string,
+    path: string,
+    callback: (event: StateEvent) => void,
+    options: RemoteSubscribeOptions = {},
+  ): () => void {
+    const key = subscriptionKey(target, path, options);
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = { subscriptionId: '', target, path, data: undefined, listeners: new Set(), settled: false };
+      entry = { subscriptionId: '', target, path, options, key, data: undefined, listeners: new Set(), settled: false };
       this.entries.set(key, entry);
       this.connect(entry, key);
     }
@@ -153,13 +173,18 @@ export class RemoteStateStore {
     };
   }
 
-  getSnapshot(target: string, path: string): unknown {
-    return this.entries.get(`${target}:${path}`)?.data;
+  getSnapshot(target: string, path: string, options: RemoteSubscribeOptions = {}): unknown {
+    return this.entries.get(subscriptionKey(target, path, options))?.data;
   }
 
   private connect(entry: SubscriptionEntry, key: string): void {
     this.rpc
-      .request<{ subscriptionId: string; data: unknown }>(METHOD.SUBSCRIBE, { target: entry.target, path: entry.path })
+      .request<{ subscriptionId: string; data: unknown }>(METHOD.SUBSCRIBE, {
+        target: entry.target,
+        path: entry.path,
+        ...(entry.options.workerId !== undefined && { workerId: entry.options.workerId }),
+        ...(entry.options.limit !== undefined && { limit: entry.options.limit }),
+      })
       .then((res) => {
         // Local listeners may have gone away (or a retry happened) while in flight.
         if (this.entries.get(key) !== entry || !res?.subscriptionId) return;
@@ -193,18 +218,31 @@ export class RemoteStateStore {
   }
 }
 
-/** Subscribable facade bound to one server-side target (e.g. 'controllerAgent'). */
+/** One subscription's cache key: the target, the worker id when there is one, and the path. */
+function subscriptionKey(target: string, path: string, options: RemoteSubscribeOptions): string {
+  return options.workerId === undefined ? `${target}:${path}` : `${target}:${options.workerId}:${path}`;
+}
+
+/**
+ * Subscribable facade bound to one server-side target (e.g. 'controllerAgent',
+ * or 'worker' pinned to one workerId).
+ */
 export class RemoteSubscribable implements Subscribable {
   constructor(
     private readonly store: RemoteStateStore,
     private readonly target: string,
+    private readonly defaultOptions: RemoteSubscribeOptions = {},
   ) {}
 
-  subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    return this.store.subscribe(this.target, path, callback);
+  subscribe(
+    path: string,
+    callback: (event: StateEvent) => void,
+    options: RemoteSubscribeOptions = {},
+  ): () => void {
+    return this.store.subscribe(this.target, path, callback, { ...this.defaultOptions, ...options });
   }
 
   getSnapshot<T>(path: string): T {
-    return this.store.getSnapshot(this.target, path) as T;
+    return this.store.getSnapshot(this.target, path, this.defaultOptions) as T;
   }
 }
