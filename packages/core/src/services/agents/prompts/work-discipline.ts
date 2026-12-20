@@ -6,7 +6,10 @@
  *
  * Two shapes, one source of truth:
  * - `WORK_DISCIPLINE_SECTION` — the full section, spliced into the puppet
- *   worker's system prompt (worker-prompt.ts).
+ *   worker's system prompt (worker-prompt.ts). Its reading-efficiency rules
+ *   (locate before reading, keep reads small, no whole-repo sweeps) read as
+ *   how-to rather than discipline, so they sit in that prompt's "Reading"
+ *   subsection instead of here; the condensed list below still carries them.
  * - `WORK_DISCIPLINE_RULES` — one-line condensations, spliced into the
  *   third-party worker's compact `<Rules>` block (third-party-prompt.ts);
  *   those agents never see the puppet prompt, so the same norms ride along
@@ -20,7 +23,7 @@
 import { section } from './prompt-utils';
 
 /** Full discipline section for the puppet worker's system prompt. */
-export const WORK_DISCIPLINE_SECTION = section('Work discipline',
+export const WORK_DISCIPLINE_SECTION = section('Scope, git and evidence',
   `## Scope
 
 - Do only what the task description says. No drive-by refactors, no extra docs, tests, or script changes the task did not ask for — the classic overrun is "add one config" ending with edits to docs, tests, and dev scripts. When unsure whether something is in scope, ask the controller instead of assuming.
@@ -33,17 +36,15 @@ export const WORK_DISCIPLINE_SECTION = section('Work discipline',
 - Never discard others' uncommitted work: git checkout -- <file>, git clean, and git reset --hard require explicit authorization in the task. Do not touch git metadata (.git/info/exclude, hooks) unasked.
 - Before committing, review git status item by item: stage only your own changes; leave pre-existing dirty files untouched and mention them in your report.
 
-## Investigation efficiency
+## When the budget runs out
 
-- Locate before reading: after a search hit, read only the relevant line range (about ≤120 lines per read); never read a >400-line file end to end.
-- No whole-repo sweeps — no full-history git scans, root-level find, or whole-tree recursive grep. For history questions use git log --grep / -S with --max-count.
 - When the task sets a tool-call/step budget, report where you stand once it is spent instead of silently retrying. Report a stuck tool call (no new output and no stream end) as stuck — never treat it as completed and move on.
 
 ## Sensitive data
 
 - Reading credential-like files (.env, keys, tokens, secrets in config): report structure and key names only, masking values as [REDACTED]. Never copy credentials into logs, reports, or test fixtures.
 
-## Reporting
+## The final report
 
 - Back every conclusion with evidence: file:line or a commit hash, and keep what you actually verified apart from what you infer.
 - Tests you write must cover failure paths (timeout, abort, invalid input), not only the happy path.

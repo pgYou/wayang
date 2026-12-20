@@ -86,10 +86,10 @@ describe('worker prompt under its injection', () => {
     expect(build()).toBe(build({ injection: { append: ' ' } }));
   });
 
-  it('appends after the body: after Progress reporting, ahead of Environment', () => {
+  it('appends after the body: after When things go wrong, ahead of Environment', () => {
     const prompt = build({ injection: { append: 'APPENDED' } });
     const appended = prompt.indexOf('APPENDED');
-    expect(appended).toBeGreaterThan(prompt.indexOf('# Progress reporting'));
+    expect(appended).toBeGreaterThan(prompt.indexOf('# When things go wrong'));
     expect(appended).toBeLessThan(prompt.indexOf('# Environment'));
   });
 
@@ -104,7 +104,7 @@ describe('worker prompt under its injection', () => {
     const overridden = build({ injection: { override: 'MINE' } });
     expect(overridden.startsWith('MINE\n\n# Project rules (AGENTS.md)')).toBe(true);
     expect(overridden).toContain('Run the tests.');
-    expect(overridden).not.toContain('# Tool usage');
+    expect(overridden).not.toContain('# When things go wrong');
   });
 });
 

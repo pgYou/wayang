@@ -1,6 +1,6 @@
 # issue #120 分册二：内置 worker 与第三方前缀的内置正文
 
-> 状态：已实施，源码正文与本册逐字一致。以后改正文直接改源码，快照基线（`__tests__/prompt-snapshot.test.ts`）会让改动出现在 diff 里。行号基线同[索引](./prompt-injection-research.md)。
+> 状态：已实施。本册是 #120 落地时的正文。之后内置 worker（puppet）的正文按「一次运行怎么走」重新组织过一次（七节，规则逐条保留，进度上报改成硬要求），源码与本册不再逐字一致——现行正文以 `prompts/worker-prompt.ts` 为准，快照基线（`__tests__/prompt-snapshot.test.ts`）记录它的改动。第三方前缀（`prompts/third-party-prompt.ts`）与本册仍然一致。行号基线同[索引](./prompt-injection-research.md)。
 > 本册是 core 内置的那一份：内置 worker 落在 `prompts/worker-prompt.ts`，第三方前缀落在 `prompts/third-party-prompt.ts`。宿主注入与用户调优不在本册，见索引 2.2–2.4。
 
 ## 1. 内置 worker：怎么用这一册

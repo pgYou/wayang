@@ -7,7 +7,7 @@
  *     with the general workspace's RESOLVED absolute path (never `~/…`); the
  *     scratch-file rule sits with the task-description rules (issue #120
  *     moved both here out of "Working principles").
- *   - Worker: inside "Execution strategy → File operations".
+ *   - Worker: inside "Doing the work → Files".
  *   - Third-party worker: a single line in its <Rules> block.
  */
 
@@ -130,7 +130,7 @@ describe('worker prompt — scratch file convention', () => {
       homeDir,
     );
 
-    const fileOps = prompt.slice(prompt.indexOf('## File operations'), prompt.indexOf('## Web search'));
+    const fileOps = prompt.slice(prompt.indexOf('## Files'), prompt.indexOf('## Reading'));
     expect(fileOps).toContain('.agents/tmp/');
     expect(fileOps).toContain('Never `/tmp`');
     expect(fileOps).toContain('confirm which workspace you are in');
@@ -150,7 +150,7 @@ describe('worker prompt — scratch file convention', () => {
       homeDir,
     );
 
-    const fileOps = prompt.slice(prompt.indexOf('## File operations'), prompt.indexOf('## Web search'));
+    const fileOps = prompt.slice(prompt.indexOf('## Files'), prompt.indexOf('## Reading'));
     expect(fileOps).toContain('that one outranks any path you assume');
     expect(fileOps).toContain('Do not override it with a location you merely think the project lives in');
   });
@@ -162,7 +162,7 @@ describe('worker prompt — scratch file convention', () => {
       homeDir,
     );
 
-    const fileOps = prompt.slice(prompt.indexOf('## File operations'), prompt.indexOf('## Web search'));
+    const fileOps = prompt.slice(prompt.indexOf('## Files'), prompt.indexOf('## Reading'));
     expect(fileOps).toContain('needs a path outside the task workspace');
     expect(fileOps).toContain('instead of probing repeatedly');
   });
