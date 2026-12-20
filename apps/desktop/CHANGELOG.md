@@ -2,54 +2,37 @@
 
 桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
-## v1.1.0 (规划中)
+## v1.1.0 (2026-12-20)
 
-1.1.0 是桌面端的一次功能版本，当前为规划稿：范围共十五项——系统提示词调优与 controller 读文件能力，加上会话查看、并行 worker、消息渲染等问题的修复；发版前按实际交付校准。本段兼作进度记录，各条目以「状态 / 方案」标注完成情况与方案文档地址，随开发推进更新。
+1.1.0 是桌面端的一次功能版本：会话改成活满会话的持久化对象（重启后能读到压缩前的全部历史，往上翻按页加载），并行 worker 不再卡住 core，恢复大会话时的冷启动压缩不再挡住就绪；系统提示词分层、可按角色追加，controller 能读文件、查文件，composer 支持 skill 引用，另有一批渲染、权限和设置页上的修复。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
 ### 桌面端
 
 #### 问题修复
 
 - **对话改成活满会话的持久化对象**：对话是一份只能往后追加的列表，跟会话走，页面和 LLM 都从它读、按游标取。重启后 controller 页能读到压缩前的全部历史，往上翻按页加载（顶部「加载更早」），压缩、截断上下文不再缩短页面上的历史；worker 页改成订阅推送，不再每秒轮询；正在输出的那一条转正时原位替换，不再先消失再出现。底层持久化按形状分成追加列表和快照对象两种接口，由 ctx.persistence 管实例，state 只留运行时状态。压缩摘要不再显示成用户消息：压缩标记是一行标签（「上下文已压缩 · N tokens」），悬停看摘要；居中的系统提示一律单行、最宽占列表宽度的 60%，超出显示省略号，悬停看全文。压缩摘要也不再作为一条用户消息落盘：摘要存在压缩标记上，发请求时拼成第一条 user 消息、排在保留的最近记录之前，窗口里有多个标记时只认最后一个；再次压缩时上一份摘要整份带上（此前只带 600 字）。此为 core 行为，随桌面包内联生效 (#124)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-124-conversation-store.md
 - **并行 worker 时 core 卡顿**：定位到的瓶颈是 `bash` 工具同步执行命令——worker 每跑一条命令，server 就整段停住，并行时几条命令串行叠加（8 个 worker 各跑一条 3 秒的命令，连续卡 18 秒）。`bash` 改成异步执行：命令跑着的时候 server 照常响应，几条命令真正并行（同一场景最长卡 0.3 秒）；超时从 30 秒放宽到 120 秒，任务取消时命令跟着停，超时和取消都连子进程一起杀，输出超过 1 MB 截断而不是报错。「消息完成后不立刻出现在列表」已随 #124 解决。此为 core 行为，随桌面包内联生效 (#121)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-121-parallel-worker-lag-investigation.md
 - **文本与 skip_reply 混合输出**：混合条目正文照常展示并进入回放上下文，不再闪没、不再重复作答；skip_reply 仍是终止工具，纯 skip_reply 条目维持隐藏与剥离不变 (#96)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-96-mixed-text-skip-reply.md
 - **会话恢复冷启动压缩阻塞 NOTIFY.READY**：恢复超阈值的会话时，server 原来要等冷启动压缩跑完才发就绪通知；压缩是一次 LLM 调用（40–90 秒），客户端等 30 秒就强杀，压缩没做完不落盘，下次启动原样再来，这个会话就再也恢复不了。现在就绪通知不等压缩，压缩挪到 controller 循环的第一轮在后台做：实测 30 万 token 的会话，到就绪从 45 秒降到 38 毫秒，连启三次都正常挂接（原来三次都被杀）。压缩期间输入照旧排队、压缩后处理，server 照常应答。桌面上自动触发和手动触发的压缩一视同仁：状态行显示「压缩中」，上下文圆环里的按钮禁用并显示「压缩中…」，压缩完不再弹成功提示（列表里的「上下文已压缩」那一行就是提示）；server 判定不需要压缩时没有那一行，会提示一句「上下文还不需要压缩」（CLI 的 /compact 同样留一行说明）。同时补上压缩的重入保护，循环、圆环按钮、CLI 的 /compact 撞在一起时共用同一次压缩；CLI 新增 `--ready-timeout <ms>`（环境变量 `WAYANG_READY_TIMEOUT_MS`）可以调就绪超时，默认仍 30 秒。此为 core 行为，随桌面包内联生效 (#101)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-101-cold-start-compaction-blocks-ready.md
 - **server 关闭偶发挂住**：关闭日志文件的那一步和日志美化库内部都会去结束同一个文件流，后者先走完时，前者等的「已关闭」事件在它开始等之前就发过了，于是永远不返回——server 收到 SHUTDOWN 或 SIGTERM 都不退出，靠宿主「等 5 秒再强杀」收场（集成测试 13 个真实会话里出现 1 次）。改成等「流已结束」这个状态，谁先谁后都能返回。此为 core 行为，随桌面包内联生效
-  - 状态：已完成
 - **工具面板的检索范围显示完整路径**：工具面板的检索范围显示完整路径，不再只显示截断后的片段 (#130)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-130-tool-scope-full-path.md
 - **打包版的 claude-code worker 无法启动**：claude-agent-sdk 被外置但没有随包，修复为随包内联 (#132)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-132-claude-sdk-bundle.md
 - **add_task 漏传 title**：title 漏传失败率 31%，修复为 repairToolCall 兜底自动补全并瘦身校验报错 (#133)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/add-task-title-missing-research.md、docs/develop/desktop-v1.1.0/add-task-title-repair-plan.md
 - **轮次导航不显示滚动条、层级在输入卡片之上**：轮次导航 rail 溢出时不再画滚动条；层级由 z-10 抬到 z-30，高于输入卡片浮层，两者重叠时不被盖住
-  - 状态：已完成
 - **输出时列表尾部不再抖动**：流式条目或已提交的步骤只有空白、没有工具调用时不再留一个空行，loading 圆点上方的空白不再在 12px 与 24px 之间来回跳
-  - 状态：已完成
 
 #### 体验优化
 
 - **composer 输入草稿跨页面保留**：主窗口状态层重构为 MobX store（UiStore / SessionViewStore，实例经 StoreProvider 注入），composer 改为受控组件、草稿存入 store，切换设置页后返回不丢失；sender.tsx 未动
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/main-window-ui-store-plan.md
 - **设置页的几处收拾**（真机走查后）：切换分组时回到顶部，原先带着上一个分组的滚动位置、新分组一打开顶部就被切掉；提示词这类要手动保存的输入，没保存就点返回会先问一句，原先直接丢；Skills 目录从「高级」挪到「工作区」，默认工作区那行补一句说明；用词统一——页面标题「模型服务」（原 Providers）、「最大轮数」「工具选择」（原 Max turns / Tool choice），模型弹窗里的两个字段叫「显示名称」「模型 ID」（原「名称」「模型名」）
-  - 状态：已完成
 
 #### 功能迭代
 
 - **系统提示词分层**：core 只保留公共的、系统通用的内置提示词并精简（controller 339 行降到 247 行）；只属于某个宿主的要求由 CLI 和桌面各自注入（桌面只给 controller 注入：允许克制地用基础语法、不用标题；CLI 给三个角色注入纯文本要求），用户可以按角色追加，第三方 worker 可以单独追加。设置页的 Agent 分组收成 Controller、Puppet 两张卡，提示词在各自的卡里改 (#120)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/prompt-injection-research.md
-- **controller 支持读文件 / 查文件**：controller 支持读文件 / 查文件，配套提示词引导其做简单验证与信息收集 (#122)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-122-controller-read-file-search.md
+- **controller 支持读文件 / 查文件**：controller 多了 read_file、search_files、search_content 三个工具，配套提示词引导它做简单验证与信息收集——派任务前自己看一眼文件，任务做完后核对结果 (#122)
 - **桌面 composer 支持 skill 引用**：输入框从 textarea 换成 Lexical 编辑器，打 `/` 唤出候选面板（顶部是类目 tab，现在只有 Skill 一类；↑ ↓ 选条目，← → 切类目；候选多时七行封顶、只有列表滚动，上下沿有渐变提示还有内容），选中的是一个引用块，发出去写作 `@skill 名字`，controller 照名字加载 skill；用户消息气泡里把引用画回同样的块。CLI 的斜杠命令是程序命令，桌面用按钮承载：上下文圆环的悬浮面板里加了「压缩上下文」 (#128)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-128-composer-commands-and-skills.md
-- **任务详情展示 workspace 与 allowedDirs**：任务详情展示 workspace 与 allowedDirs (#129)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-129-task-detail-workspace-alloweddirs.md
+- **任务详情展示 workspace 与 allowedDirs**：worker 侧边页的任务详情多出「工作区」和「授权目录」两栏 (#129)
 - **puppet 自然收尾兜底**：未调 done 但自然收尾时兜底判 completed，以最后一步文本作为结果 (#131)
-  - 状态：已完成；方案：docs/develop/desktop-v1.1.0/issue-131-natural-finish-fallback.md
 
 ## v1.0.1 (2026-12-05)
 
