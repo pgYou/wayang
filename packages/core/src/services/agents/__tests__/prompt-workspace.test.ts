@@ -3,10 +3,10 @@
  * scratch convention, and the pre-dispatch decision (worker type, workspace,
  * allowedDirs, parallelism) are stated where the agent acts, not appended at
  * the end:
- *   - Controller: inside "Task delegation → 拆分、工作区与分工", next to the
- *     other dispatch rules, with the general workspace's RESOLVED absolute path
- *     (never `~/…`); the scratch-file rule sits with the task-description rules
- *     (issue #120 moved both here out of "Working principles").
+ *   - Controller: inside "Assigning work", next to the other dispatch rules,
+ *     with the general workspace's RESOLVED absolute path (never `~/…`); the
+ *     scratch-file rule sits with the task-description rules (issue #120
+ *     moved both here out of "Working principles").
  *   - Worker: inside "Execution strategy → File operations".
  *   - Third-party worker: a single line in its <Rules> block.
  */
@@ -43,9 +43,9 @@ const mockCtx = () =>
     storagePaths: { dataDir: path.join(homeDir, '.wayang'), logDir: sessionDir, cacheDir: sessionDir },
   });
 
-/** The controller's "拆分、工作区与分工" sub-section: where the dispatch rules live. */
+/** The controller's "Assigning work" section: where the dispatch rules live. */
 const dispatchBlock = (prompt: string) =>
-  prompt.slice(prompt.indexOf('## 拆分、工作区与分工'), prompt.indexOf('## How to write a good task description'));
+  prompt.slice(prompt.indexOf('# Assigning work'), prompt.indexOf('# Checking and troubleshooting'));
 
 describe('controller prompt — workspace rules', () => {
   it('carries the resolved general workspace path inside the dispatch rules', () => {
@@ -54,7 +54,7 @@ describe('controller prompt — workspace rules', () => {
       new SkillRegistry([]),
     );
 
-    expect(prompt).toContain(`用通用工作区 ${generalWorkspace()}`);
+    expect(prompt).toContain(`use the general workspace ${generalWorkspace()}`);
     // An absolute path, not the `~/…` spelling an agent would have to expand.
     const block = dispatchBlock(prompt);
     expect(block).toContain(generalWorkspace());
@@ -68,10 +68,10 @@ describe('controller prompt — workspace rules', () => {
     );
 
     const descriptionRules = prompt.slice(
-      prompt.indexOf('## How to write a good task description'),
-      prompt.indexOf('## Argument order for add_task'),
+      prompt.indexOf('Write the task description in this order'),
+      prompt.indexOf('In every add_task call'),
     );
-    expect(descriptionRules).toContain('`.agents/tmp/` inside the task workspace, never `/tmp`');
+    expect(descriptionRules).toContain('`.agents/tmp/` inside the task workspace, not `/tmp`');
   });
 
   it('builds the prompt without creating the general workspace', () => {
@@ -85,37 +85,37 @@ describe('controller prompt — dispatch decision (worker, workspace, allowedDir
     mockCtx(),
     new SkillRegistry([]),
   );
-  // The dispatch rules live inside "拆分、工作区与分工", next to the task
-  // split and the design/implementation split they belong to — not in a
-  // section of their own.
+  // The dispatch rules live inside "Assigning work", next to the task split
+  // and the design/implementation split they belong to — not in a section of
+  // their own.
   const workspaceBlock = dispatchBlock;
 
   it('settles worker type, workspace and allowedDirs as one pre-dispatch decision', () => {
     const block = workspaceBlock(buildPrompt());
 
-    expect(block).toContain('派发前先定三件事');
-    expect(block).toContain('claude-code 适合实现、重构、调试');
-    expect(block).toContain('puppet 适合文件操作、检索、机械执行');
-    expect(block).toContain('任务工作目录');
-    expect(block).toContain('是否需要额外 allowedDirs');
+    expect(block).toContain('Settle three things first');
+    expect(block).toContain('claude-code suits implementation, refactoring and debugging');
+    expect(block).toContain('puppet suits file operations, search and mechanical execution');
+    expect(block).toContain('**Which directory.** Write `workspace` in every task');
+    expect(block).toContain('**Whether it needs allowedDirs.**');
   });
 
   it('demands an explicit workspace and allowedDirs at boundaries', () => {
     const block = workspaceBlock(buildPrompt());
 
-    expect(block).toContain('任务在哪个目录干活就显式写 workspace');
-    expect(block).toContain('跨仓库、跨 worktree、要读任务外目录时必须加 allowedDirs');
-    expect(block).toContain('不声明会让 worker 每条命令都撞审批');
+    expect(block).toContain('Write `workspace` in every task');
+    expect(block).toContain('whenever the task crosses repositories or worktrees, or reads outside its own directory');
+    expect(block).toContain('the worker hits an approval on every command');
   });
 
   it('keeps same-workspace writes serial and different-worktree tasks parallel', () => {
     const prompt = buildPrompt();
     const block = workspaceBlock(prompt);
 
-    expect(block).toContain('按依赖关系切分任务');
-    expect(block).toContain('同一工作区内会写文件的任务必须串行');
-    expect(block).toContain('不同 worktree 才并行');
-    expect(block).toContain('不要把一个可并行的需求串成一条长链');
+    expect(block).toContain('Split along dependencies');
+    expect(block).toContain('Tasks that write files in the same workspace run one after another');
+    expect(block).toContain('only separate worktrees run in parallel');
+    expect(block).toContain("Don't chain a parallelisable request into one long line");
     // The old 【并行】 phrasing is gone: the rule is stated once, as part of
     // the dispatch decision, instead of twice in slightly different words.
     expect(prompt).not.toContain('只有独立工作区才能并行');

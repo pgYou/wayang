@@ -44,13 +44,13 @@ describe('controller prompt under its injection', () => {
     const plain = build(undefined);
     expect(build({ injection: undefined })).toBe(plain);
     expect(build({ injection: { append: '  ' } })).toBe(plain);
-    expect(plain.startsWith('# Identity\n')).toBe(true);
+    expect(plain.startsWith('# Role\n')).toBe(true);
   });
 
   it('appends after the body and ahead of the runtime context', () => {
     const prompt = build({ injection: { append: 'APPENDED' } });
     const appended = prompt.indexOf('APPENDED');
-    expect(appended).toBeGreaterThan(prompt.indexOf('# Hard constraints'));
+    expect(appended).toBeGreaterThan(prompt.indexOf('# Judging and acting'));
     expect(prompt.indexOf('# Available workers')).toBeGreaterThan(appended);
   });
 
@@ -58,13 +58,13 @@ describe('controller prompt under its injection', () => {
     const prompt = build({ injection: { override: 'MINE' } });
     expect(prompt.startsWith('MINE\n\n# Available workers')).toBe(true);
     expect(prompt).toContain('# Environment');
-    expect(prompt).not.toContain('# Handling signals');
+    expect(prompt).not.toContain('# When a worker signals');
   });
 
   it('prepend, override and append together: all three in place, then the runtime context', () => {
     const prompt = build({ injection: { override: 'MINE', prepend: 'BEFORE', append: 'AFTER' } });
     expect(prompt.startsWith('BEFORE\n\nMINE\n\nAFTER\n\n# Available workers')).toBe(true);
-    expect(prompt).not.toContain('# Handling signals');
+    expect(prompt).not.toContain('# When a worker signals');
   });
 });
 
