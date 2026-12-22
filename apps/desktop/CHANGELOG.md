@@ -15,7 +15,7 @@
 #### 体验优化
 
 - **「中间过程」分组历时实时计时**：折叠「中间过程」分组的「历时」在轮次进行中实时走表、结束定格（状态：计划中；方案：[docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md](../../docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md)；无 issue）
-- **会话窗口分批扩容**：主对话窗口默认加载 200→1000 条，首屏仍是尾部 200 条、随后后台每批 200 条错峰补齐（状态：计划中；方案：[docs/develop/desktop-v1.1.1/conversation-window-fill.md](../../docs/develop/desktop-v1.1.1/conversation-window-fill.md)；无 issue）
+- **会话窗口分批扩容**：主对话窗口默认加载 200→1000 条，首屏仍是尾部 200 条、随后后台每批 200 条错峰补齐（`useBackgroundFill`：尾部页落地后 300ms 起、批间 200ms、硬上限 8 批；切会话 / 卸载 / 懒新会话 / 批失败或游标不动即停，用户上滚不取消）。时间线不加虚拟化；1000 条 DOM 真机成本与每批全量重渲染两项待真机 profiling 验证（状态：已交付，待合流；方案：[docs/develop/desktop-v1.1.1/conversation-window-fill.md](../../docs/develop/desktop-v1.1.1/conversation-window-fill.md)；无 issue）
 
 ## v1.1.0 (2026-12-20)
 
