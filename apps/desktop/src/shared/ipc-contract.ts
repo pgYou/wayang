@@ -517,8 +517,9 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 15_000;
  */
 export const INVOKE_TIMEOUT_OVERRIDES_MS: Partial<Record<InvokeChannel, number>> = {
   [IPC.newSession]: 60_000,
-  // 压缩要跑一次摘要模型调用，比默认的 15 秒长。
-  [IPC.performCompaction]: 120_000,
+  // 压缩最坏要跑 SUMMARIZER_TIMEOUT_MS × (1 + COMPACT_MAX_RETRIES) = 3 × 60 s（两次超时后
+  // 第三次才成功），再加落盘和状态刷新的开销；原来的 120 s 会在 server 仍在压缩时报超时。
+  [IPC.performCompaction]: 200_000,
   [IPC.switchSession]: 60_000,
   // A save may boot the server (30s ready timeout) before resolving.
   [IPC.saveConfig]: 60_000,

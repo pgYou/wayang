@@ -27,6 +27,12 @@ import { WorkspaceRootContext } from './rows/tool-renderers';
 
 interface ChatAreaProps {
   busy: boolean;
+  /**
+   * The controller is compacting its context (cold-start or the context ring's
+   * button). Not `busy` — no turn is running — but the list still shows the
+   * activity dots, otherwise the tail is silent for the whole compaction.
+   */
+  compacting?: boolean;
 }
 
 /**
@@ -71,7 +77,7 @@ export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void }
  * 自动滚底与浮动回底按钮 + 侧边轮次圆点导航。
  * 空态建议卡片是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍。
  */
-export function ChatArea({ busy }: ChatAreaProps) {
+export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -215,15 +221,15 @@ export function ChatArea({ busy }: ChatAreaProps) {
     };
   }, []);
 
-  // 尾部的进行中指示（跳动圆点）：controller 在忙，且最后一行还没有可见输出——没有流式行，
+  // 尾部的进行中指示（跳动圆点）：controller 在忙或在压缩，且最后一行还没有可见输出——没有流式行，
   // 或流式行还没有正文和工具（只有 reasoning，甚至 sections 一时还是空的：新一步刚开始的那
   // 一瞬）。只看「有没有可见输出」，不看「有没有 reasoning」：否则那个空的一瞬会让圆点闪灭。
-  // 思考框自己不画圆点。
+  // 思考框自己不画圆点。压缩（冷启动或按钮触发）可能跑几分钟，期间列表尾部同样要有动静。
   const lastLive = streamingItems[streamingItems.length - 1]?.sections ?? [];
   const liveHasOutput = lastLive.some(
     (section) => section.kind === 'content' || section.kind === 'tool_call' || section.kind === 'tool_result',
   );
-  const showBusy = busy && !liveHasOutput;
+  const showBusy = (busy || compacting) && !liveHasOutput;
 
   const isEmpty =
     conversationItems.length === 0 &&

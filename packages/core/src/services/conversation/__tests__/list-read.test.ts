@@ -89,6 +89,37 @@ describe('list-read', () => {
       list.append(assistant('a2', 'new', { inputTokens: 12_000, outputTokens: 1 }));
       expect(lastStepUsage(list, { since: 'lastCompaction' })).toEqual({ inputTokens: 12_000, outputTokens: 1, cachedInputTokens: 0 });
     });
+
+    // A turn that overlapped a compaction: the step began before the marker
+    // and was committed after it, so it sits behind the marker in the list
+    // while its usage still describes the pre-compaction prompt.
+    it("with since: 'lastCompaction' skips a step that started before the marker but landed after it", () => {
+      const list = memoryCtx().persistence.controllerConversation;
+      list.appendAll([
+        user('u1'),
+        { ...system('m1', ESystemSubtype.Compact), timestamp: ts(2), compactMeta: { summarizedTokenCount: 1 } },
+        assistant('a-straddled', 'late reply', { inputTokens: 343_153, outputTokens: 1 }, undefined, { startedAt: ts(1), endedAt: ts(3) }),
+      ]);
+      // Position alone would seed 343k — the pre-compaction prompt size.
+      expect(lastStepUsage(list)).toEqual({ inputTokens: 343_153, outputTokens: 1, cachedInputTokens: 0 });
+      expect(lastStepUsage(list, { since: 'lastCompaction' })).toBeUndefined();
+
+      // A step that started after the marker is still the seed, straddled one or not.
+      list.append(assistant('a-new', 'fresh', { inputTokens: 12_000, outputTokens: 1 }, undefined, { startedAt: ts(3) }));
+      expect(lastStepUsage(list, { since: 'lastCompaction' })).toEqual({ inputTokens: 12_000, outputTokens: 1, cachedInputTokens: 0 });
+
+      // Without since, the newest usage is returned whatever its timing.
+      expect(lastStepUsage(list)).toEqual({ inputTokens: 12_000, outputTokens: 1, cachedInputTokens: 0 });
+    });
+
+    it("with since: 'lastCompaction' keeps a step with no startedAt (older records) as the seed", () => {
+      const list = memoryCtx().persistence.controllerConversation;
+      list.appendAll([
+        { ...system('m1', ESystemSubtype.Compact), timestamp: ts(2), compactMeta: { summarizedTokenCount: 1 } },
+        assistant('a-legacy', 'no timing', { inputTokens: 12_000, outputTokens: 1 }),
+      ]);
+      expect(lastStepUsage(list, { since: 'lastCompaction' })).toEqual({ inputTokens: 12_000, outputTokens: 1, cachedInputTokens: 0 });
+    });
   });
 
   describe('recent', () => {

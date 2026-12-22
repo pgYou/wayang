@@ -458,6 +458,32 @@ describe('ChatArea tail activity dots', () => {
     renderBusy(false);
     expect(dots()).toBeNull();
   });
+
+  // A compaction (cold-start or the context ring's button) is not a turn — nothing streams —
+  // but it can run for minutes, so the tail keeps the dots until it ends.
+  it('compacting with nothing streaming: dots at the tail, busy or not', () => {
+    act(() => {
+      root.render(<ChatArea busy={false} compacting />);
+    });
+    expect(dots()?.querySelector('.wayang-loading-dots')).not.toBeNull();
+  });
+
+  it('compacting steps aside for visible live output, like busy does', () => {
+    act(() => {
+      root.render(<ChatArea busy={false} compacting />);
+    });
+    act(() => {
+      setStreaming([live({ message: { role: 'assistant', content: '好，' } })]);
+    });
+    expect(dots()).toBeNull();
+  });
+
+  it('compacting off: no dots when neither busy nor compacting', () => {
+    act(() => {
+      root.render(<ChatArea busy={false} compacting={false} />);
+    });
+    expect(dots()).toBeNull();
+  });
 });
 
 /**

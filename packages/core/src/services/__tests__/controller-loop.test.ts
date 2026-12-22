@@ -13,6 +13,7 @@ function createMocks() {
       return { text: 'ok' };
     })()),
     needsCompaction: vi.fn().mockReturnValue(false),
+    hasCompactionInFlight: vi.fn().mockReturnValue(false),
     reportError: vi.fn(),
   };
   const heartbeat: HeartbeatProvider = {
@@ -112,6 +113,70 @@ describe('ControllerLoop', () => {
 
     expect(performCompaction).toHaveBeenCalledTimes(1);
     expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Context full, triggering compaction');
+  });
+
+  // --- a compaction started elsewhere (context ring, /compact) is awaited, threshold or not ---
+
+  it('waits for a compaction in flight even when the context is under the threshold', async () => {
+    let release!: () => void;
+    const performCompaction = vi.fn().mockReturnValue(new Promise<void>((resolve) => { release = resolve; }));
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionInFlight.mockReturnValue(true);
+    // Under the threshold the whole time: only the in-flight run makes it wait.
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return [];
+    });
+
+    const started = createLoop(mocks).start();
+    await Promise.resolve();
+
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.signalQueue.dequeueUnread).not.toHaveBeenCalled();
+    expect(mocks.controllerAgent.run).not.toHaveBeenCalled();
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Compaction in flight, waiting for it before processing signals');
+    expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Context full, triggering compaction');
+
+    release();
+    await started;
+
+    expect(mocks.signalQueue.dequeueUnread).toHaveBeenCalledTimes(1);
+  });
+
+  it('an in-flight compaction on top of a full context keeps the regular log line', async () => {
+    const performCompaction = vi.fn().mockResolvedValue(undefined);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionInFlight.mockReturnValue(true);
+    mocks.controllerAgent.needsCompaction.mockReturnValue(true);
+    let calls = 0;
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      calls += 1;
+      if (calls >= 3) mocks.ctx.abortController.abort();
+      return [];
+    });
+    mocks.signalQueue.waitForSignal.mockImplementation(() => {
+      if (calls >= 3) mocks.ctx.abortController.abort();
+      return Promise.resolve();
+    });
+
+    await createLoop(mocks).start();
+
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Context full, triggering compaction');
+    expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Compaction in flight, waiting for it before processing signals');
+  });
+
+  it('does not wait when nothing is in flight and the context is under the threshold', async () => {
+    const performCompaction = vi.fn().mockResolvedValue(undefined);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return [];
+    });
+
+    await createLoop(mocks).start();
+
+    expect(performCompaction).not.toHaveBeenCalled();
+    expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Compaction in flight, waiting for it before processing signals');
   });
 
   it('should emit controller:loop-start and controller:loop-end hooks', async () => {

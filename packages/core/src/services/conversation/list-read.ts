@@ -52,7 +52,8 @@ export function lastReply(list: AppendOnlyList<ConversationEntry>): string | nul
 /**
  * 最近一次模型上报的用量。
  * `since: 'lastCompaction'`：只认最后一次压缩标记之后的步骤——压缩之前的用量说的是压缩前的
- * 提示词，拿来做种子会把压缩再触发一遍。
+ * 提示词，拿来做种子会把压缩再触发一遍。一条与压缩并发的步骤（标记前开始、标记后才落盘）
+ * 位置在标记之后，量的却还是压缩前的提示词，同样不算（见 predatesLastCompaction）。
  */
 export function lastStepUsage(
   list: AppendOnlyList<ConversationEntry>,
@@ -67,9 +68,28 @@ export function lastStepUsage(
     }
     if (entry.type !== EEntryType.Assistant) continue;
     const usage = normalizeStepUsage(entry.message.usage);
-    if (usage) return usage;
+    if (!usage) continue;
+    if (stopAtMarker && predatesLastCompaction(entries, entry.startedAt)) continue;
+    return usage;
   }
   return undefined;
+}
+
+/**
+ * 这一步是否在最后一次压缩标记之前就开始了。压缩期间仍在跑的那一轮 step 落盘在标记之后，
+ * 但它发给模型的提示词是压缩前的：用量不能当作压缩后的用量（覆盖状态条、做重启种子都不行）。
+ * 只看列表里最后一个标记：在 lastStepUsage 的回溯里，更靠后的标记早已让它停下。
+ */
+export function predatesLastCompaction(entries: readonly ConversationEntry[], startedAt: string | undefined): boolean {
+  if (startedAt === undefined) return false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (!isCompactMarker(entry)) continue;
+    const startedMs = Date.parse(startedAt);
+    const markerMs = Date.parse(entry.timestamp);
+    return Number.isFinite(startedMs) && Number.isFinite(markerMs) && startedMs < markerMs;
+  }
+  return false;
 }
 
 /** Normalize a step usage payload, or undefined when the provider gave none. */

@@ -83,14 +83,25 @@ export class ControllerLoop {
         // Check if context needs compaction. On the first iteration this is
         // the cold-start compaction (issue #101): it runs here, after
         // NOTIFY.READY, instead of holding the server's startup.
+        // A compaction already in flight (the context ring's button, the
+        // CLI's /compact) is awaited unconditionally — the threshold is not
+        // the point: a turn started against the pre-compaction context would
+        // write that stale prompt size over the fresh estimate when it ends.
         const coldStart = firstIteration;
         firstIteration = false;
-        if (controllerAgent.needsCompaction()) {
-          ctx.logger.info(
-            coldStart
-              ? 'Cold-start: inherited context exceeds budget, compacting'
-              : 'Context full, triggering compaction',
-          );
+        const inFlight = controllerAgent.hasCompactionInFlight();
+        const needsCompaction = controllerAgent.needsCompaction();
+        if (inFlight || needsCompaction) {
+          if (inFlight && !needsCompaction) {
+            ctx.logger.info('Compaction in flight, waiting for it before processing signals');
+          } else {
+            ctx.logger.info(
+              coldStart
+                ? 'Cold-start: inherited context exceeds budget, compacting'
+                : 'Context full, triggering compaction',
+            );
+          }
+          // Re-entrant: joins the run in flight instead of starting another.
           await controllerAgent.performCompaction();
         }
 
