@@ -75,7 +75,7 @@ export function ChatPage() {
             悬浮态的玻璃片浮在这一行的右上角，不占宽度。 */}
         <div className="relative flex min-h-0 flex-1">
           <div className="wayang-chat-column chat-column relative flex min-w-0 flex-1 flex-col" data-panel={panel.mode === 'pinned' ? 'pinned' : undefined}>
-            <ChatArea busy={busy} />
+            <ChatArea busy={busy} compacting={compacting} />
 
             <div className="absolute inset-x-0 bottom-0 z-20">
               {pendingInquiry ? (

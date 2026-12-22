@@ -9,7 +9,7 @@ import type { ControllerAgentState } from '../controller-state';
 import type { ToolSet } from 'ai';
 import type { Logger } from '../../../infra/logger';
 import type { ContextUsage } from '@wayang-ai/protocol';
-import { lastStepUsage, normalizeStepUsage } from '../../conversation/list-read';
+import { lastStepUsage, normalizeStepUsage, predatesLastCompaction } from '../../conversation/list-read';
 import { buildLlmCallStartPayload, debugLoggingEnabled } from '../utils/llm-call-logging';
 import { recordToolCalls, ToolCallRecorder } from '../utils/tool-call-recorder';
 import { wrapReadBudget, TurnReadBudget } from '../utils/turn-read-budget';
@@ -169,11 +169,21 @@ export class ControllerAgentBase extends BaseAgent {
    * step that just finished); falls back to the local estimate when usage is
    * unavailable. Ratio stays raw (not clamped to 1) so over-budget states
    * remain visible. dynamicState is never persisted.
+   *
+   * `startedAt` (the step's) guards against a turn that overlapped a
+   * compaction: a step that began before the last marker measured the
+   * pre-compaction prompt, so its usage is dropped rather than written over
+   * the estimate the compaction just refreshed.
    */
-  protected updateContextUsage(stepUsage?: { inputTokens?: number }): void {
+  protected updateContextUsage(stepUsage?: { inputTokens?: number; startedAt?: string }): void {
     const contextWindowTokens = this.contextManager.getContextWindowTokens();
     const reported = stepUsage?.inputTokens;
-    const hasReported = typeof reported === 'number' && Number.isFinite(reported) && reported > 0;
+    const predatesCompaction = predatesLastCompaction(
+      this.state.conversation.readAll(),
+      stepUsage?.startedAt,
+    );
+    const hasReported = !predatesCompaction
+      && typeof reported === 'number' && Number.isFinite(reported) && reported > 0;
     if (hasReported) {
       // Feed the real prompt size to the context manager so compaction
       // triggers on real usage, not the (under)estimator.
@@ -198,6 +208,17 @@ export class ControllerAgentBase extends BaseAgent {
   /** Check if context needs compaction. */
   needsCompaction(): boolean {
     return this.contextManager.isFull();
+  }
+
+  /**
+   * Whether a compaction is running right now — whichever caller started it
+   * (the loop, the desktop's context ring, the CLI's /compact). The loop
+   * waits on this before processing signals: a turn that starts mid-compaction
+   * would run on the pre-compaction context and, when its step ends, write
+   * that stale prompt size over the fresh estimate.
+   */
+  hasCompactionInFlight(): boolean {
+    return this.compactionInFlight !== null;
   }
 
   /**
@@ -236,6 +257,16 @@ export class ControllerAgentBase extends BaseAgent {
     // no-op. Reset in finally so a summarizer failure cannot leave the flag
     // stuck on after the truncation fallback returns.
     this.state.set('dynamicState.compacting', true);
+    this.logger.info(
+      {
+        compactions: this.compactionsSinceRestore,
+        limit: MAX_COMPACTIONS_PER_RUN,
+        estimatedTokens: this.contextManager.getEstimatedTokens(),
+        contextWindowTokens: this.contextManager.getContextWindowTokens(),
+        modelName: this.resolvedModel.modelName,
+      },
+      'Compaction started',
+    );
     let result: CompactionResult;
     try {
       if (this.compactionsSinceRestore >= MAX_COMPACTIONS_PER_RUN) {

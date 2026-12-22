@@ -34,7 +34,9 @@ interface ComposerProps {
   /**
    * The controller is compacting its context (on its own, or from the context
    * ring's button). It is not `busy`: input stays open and is queued until the
-   * compaction ends, so the status line says what is happening (issue #101).
+   * compaction ends — the loop awaits any compaction in flight before it
+   * processes signals, whichever caller started it — so the status line says
+   * what is happening (issue #101).
    */
   compacting?: boolean;
   connection: ConnectionStatus;

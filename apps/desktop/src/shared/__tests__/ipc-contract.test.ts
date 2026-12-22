@@ -135,4 +135,9 @@ describe('invoke timeouts', () => {
     }
     expect(Object.keys(INVOKE_TIMEOUT_OVERRIDES_MS)).toHaveLength(WIDE.length);
   });
+
+  it('compaction outlasts the worst case: three summarizer attempts of 60 s plus overhead', () => {
+    // 120 s reported "failed" while the server was still on its third attempt (two timeouts).
+    expect(invokeTimeoutMs(IPC.performCompaction)).toBeGreaterThanOrEqual(200_000);
+  });
 });
