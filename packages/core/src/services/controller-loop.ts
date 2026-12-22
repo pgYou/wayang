@@ -157,8 +157,10 @@ export class ControllerLoop {
           'Controller loop error',
         );
 
-        // Surface the error in the UI as a system entry in conversation
-        controllerAgent.reportError(friendly);
+        // Surface the error in the UI as a system entry in conversation —
+        // unless a compaction the user requested while idle already did (the
+        // gate joined that run): one error line per failed compaction.
+        if (!controllerAgent.consumeReportedCompactionFailure(err)) controllerAgent.reportError(friendly);
 
         await new Promise((r) => setTimeout(r, 1000));
       }

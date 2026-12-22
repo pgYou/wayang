@@ -914,6 +914,62 @@ describe('ControllerAgent', () => {
     expect(String(errorLines[0].content)).toContain('disk full');
   });
 
+  it('a failure the idle path reported is handed to the loop\'s catch once, so no second error line', async () => {
+    const err = new Error('disk full');
+    vi.spyOn(agent, 'performCompaction').mockRejectedValue(err);
+    await expect(agent.requestCompaction()).rejects.toThrow('disk full');
+
+    // The loop's gate joins the same run and sees the same throw: marked, once.
+    expect(agent.consumeReportedCompactionFailure(err)).toBe(true);
+    expect(agent.consumeReportedCompactionFailure(err)).toBe(false);
+    // Any other error is the loop's to report.
+    expect(agent.consumeReportedCompactionFailure(new Error('model down'))).toBe(false);
+    expect(agent.consumeReportedCompactionFailure('a string')).toBe(false);
+  });
+
+  it('run() holds the turn in flight from entry to exit — a request during it queues, after a normal end or a throw the next one runs right away', async () => {
+    const internal = agent as unknown as {
+      _run: (s: ControllerSignal[]) => Promise<{ text: string }>;
+      turnInFlight: boolean;
+    };
+    const signals: ControllerSignal[] = [
+      { id: 'sig-turn-in-flight', source: 'user', type: 'input', payload: { text: 'hello' }, timestamp: Date.now(), status: 'unread' },
+    ];
+    let release!: () => void;
+    internal._run = vi.fn().mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ text: 'done' });
+    }));
+
+    expect(internal.turnInFlight).toBe(false);
+    const turn = agent.run(signals);
+    expect(internal.turnInFlight).toBe(true);
+    expect(state.get('dynamicState.busy')).toBe(true);
+    const during = agent.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+    expect(agent.hasCompactionInFlight()).toBe(false);
+
+    release();
+    await expect(turn).resolves.toEqual({ text: 'done' });
+    expect(internal.turnInFlight).toBe(false);
+    expect(state.get('dynamicState.busy')).toBe(false);
+    agent.failQueuedCompaction(new Error('test: request dropped'));
+    await expect(during).rejects.toThrow('request dropped');
+
+    internal._run = vi.fn().mockRejectedValue(new Error('model down'));
+    const failing = agent.run(signals);
+    expect(internal.turnInFlight).toBe(true);
+    await expect(failing).rejects.toThrow('model down');
+    expect(internal.turnInFlight).toBe(false);
+    expect(state.get('dynamicState.busy')).toBe(false);
+
+    // Idle again on both exits: the next request runs right away (nothing to
+    // compact in this conversation, so it resolves `skipped`) instead of queueing.
+    const after = agent.requestCompaction();
+    expect(agent.hasCompactionInFlight()).toBe(true);
+    expect((await after).outcome).toBe('skipped');
+    expect(agent.hasCompactionQueued()).toBe(false);
+  });
+
   it('should omit compactMeta.model when the resolved model carries no model name', async () => {
     const noNameModel = { ...mockModel, modelName: undefined } as any;
     const agentNoModel = new ControllerAgent(

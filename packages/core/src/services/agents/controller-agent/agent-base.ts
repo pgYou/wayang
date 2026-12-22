@@ -79,6 +79,13 @@ export class ControllerAgentBase extends BaseAgent {
    */
   private compactionWaiters: Array<{ resolve: (r: CompactionResult) => void; reject: (e: Error) => void }> = [];
   /**
+   * Compaction failures already written to the conversation by the idle path
+   * of requestCompaction(). The loop's gate joins that same run, so its catch
+   * sees the same throw — it asks consumeReportedCompactionFailure() first
+   * and stays silent, keeping one error line per failed compaction.
+   */
+  private reportedCompactionFailures = new WeakSet<object>();
+  /**
    * Registry slug of the workspace this controller executes in (the process
    * workspace). Stamped on every controller turn envelope so its entries are
    * attributable to a directory, matching worker entries. Resolved once at
@@ -284,11 +291,22 @@ export class ControllerAgentBase extends BaseAgent {
         return result;
       },
       (err: unknown) => {
-        // Nobody else reports this path (the loop's catch covers the gate).
+        // The loop's catch may see this same throw (its gate joins the run in
+        // flight) — marked so that it does not write a second error line.
         this.reportError(formatLlmError(err));
+        if (typeof err === 'object' && err !== null) this.reportedCompactionFailures.add(err);
         throw err;
       },
     );
+  }
+
+  /**
+   * True once, for a compaction failure the idle path of requestCompaction()
+   * already reported: the loop's catch then skips its own error line.
+   */
+  consumeReportedCompactionFailure(err: unknown): boolean {
+    if (typeof err !== 'object' || err === null) return false;
+    return this.reportedCompactionFailures.delete(err);
   }
 
   /**

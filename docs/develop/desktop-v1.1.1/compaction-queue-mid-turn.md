@@ -49,7 +49,7 @@ fd1a059 的修复靠 `predatesLastCompaction`（`packages/core/src/services/conv
 
 桌面不再拿 invoke 返回值判断成败（§4），所以 server 侧补齐「用户看得到」的两种结局：
 
-- **skipped**（请求了但没东西可压）：写一条 `ESystemSubtype.Notice`（新增，`'notice'`）系统行「上下文还不需要压缩：…」（`agent-base.ts:318`），空闲路径与排队路径一样写。`notice` 不进模型上下文、不计入轮次状态（与 `interrupted` 同样惰性）。
+- **skipped**（请求了但没东西可压）：写一条 `ESystemSubtype.Notice`（新增，`'notice'`）系统行「上下文还不需要压缩：…」（`agent-base.ts:318`），空闲路径与排队路径一样写。`notice` 不进主模型上下文（`conversation-to-sdk-messages.ts` 只回放 `interrupted`）、不计入轮次状态；但会进下一次压缩的 summarizer 输入（`summarizer-input.ts:80-84`，与 error 行同待遇）。
 - **失败**：排队路径走 loop catch 的 `reportError`（错误行，与现状同）；空闲路径在 `requestCompaction` 里 catch → `reportError` → 仍向上抛（`:273`）。`reportError` 从 facade 下沉到 `agent-base.ts:334`，纯移动。
 - 成功：列表里的压缩行（现状不变）。
 
