@@ -4,13 +4,14 @@
 
 ## v1.1.1 (2026-12-22)
 
-1.1.1 规划段（draft）：以下三项为维护者直接下达的规划需求，均已交付、待合流（PR #157），未建 GitHub issue；细节见各自方案文档，收口时按实际交付校准本段。
+1.1.1 规划段（draft）：以下前三项为维护者直接下达的规划需求，均已交付、待合流（PR #157），未建 GitHub issue；第四项来自 #154。细节见各自方案文档，收口时按实际交付校准本段。
 
 ### 桌面端
 
 #### 问题修复
 
 - **上下文压缩 UX 与状态同步修复**：压缩中的对话列表给出「压缩中」标识、期间新消息阻塞 / 排队，压缩完成后 Context% 与压缩行实时更新；`runCompaction` 补入口日志。手动压缩改为「排队到本轮结束后执行」：一轮进行中按压缩按钮 / CLI `/compact` 只记标记（按钮三态：可点 / 「本轮结束后压缩」/ 「压缩中…」，不再因忙碌禁用），本轮结束后、处理下一条消息前才压缩；压缩按钮 IPC 发出即返回，成败由列表压缩行 / 系统提示行说明；对话列表尾部加压缩生命周期临时行（等待压缩→压缩中走表→标记行接管，ephemeral 不落盘），标记行加图标与「已压缩上下文」标题；`contextUsage.lastUsage` 补同源用量防御。core 行为随桌面包内联生效（状态：已交付，待合流（PR #157）；方案：[docs/develop/desktop-v1.1.1/compaction-ux-and-state.md](../../docs/develop/desktop-v1.1.1/compaction-ux-and-state.md)、[compaction-queue-mid-turn.md](../../docs/develop/desktop-v1.1.1/compaction-queue-mid-turn.md)；无 issue）
+- **对话页 markdown 链接点击无反应**：AI 输出里的链接（`[文字](https://…)`）渲染成链接样式但点了没动静——x-markdown 把它渲成 `target="_blank"`，这条路在 Electron 里走的是主进程 `setWindowOpenHandler` 而不是 `will-navigate`，而守卫对前者一律拒绝、静默丢掉。改为：主进程守卫把 http(s) 链接交给系统浏览器（macOS 上 `openExternal` 默认 `activate`，浏览器会切到前台），仍然不开新窗口；协议门改用 URL 解析，`javascript:`、`file:`、自定义 scheme、非法 URL 一律丢弃，不碰 `shell.openExternal`；`will-navigate` 走同一道门。主会话与 worker 侧边页同一窗口、同一处守卫，一并生效；renderer 零改动（状态：已交付，待合流（PR #157）；方案：[docs/develop/desktop-v1.1.1/markdown-link-open-external.md](../../docs/develop/desktop-v1.1.1/markdown-link-open-external.md)；#154）
 
 #### 体验优化
 
