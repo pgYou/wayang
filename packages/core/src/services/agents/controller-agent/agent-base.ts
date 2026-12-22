@@ -1,15 +1,17 @@
 // ControllerAgentBase: the ControllerAgent fields (original declaration
 // order), constructor (incl. the beforeLLM/afterLLM logging hooks), restore,
-// context-usage tracking and compaction. The turn execution and the public
-// facade live in the layers above (turn-run.ts / controller-agent.ts).
+// context-usage tracking, compaction and the queued-compaction request. The
+// turn execution and the public facade live in the layers above
+// (turn-run.ts / controller-agent.ts).
 
 import { BaseAgent } from '../base-agent';
 import { ContextManager } from '../context-manager';
 import type { ControllerAgentState } from '../controller-state';
 import type { ToolSet } from 'ai';
 import type { Logger } from '../../../infra/logger';
-import type { ContextUsage } from '@wayang-ai/protocol';
-import { lastStepUsage, normalizeStepUsage } from '../../conversation/list-read';
+import { EEntryType, ESystemSubtype, type ContextUsage } from '@wayang-ai/protocol';
+import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
+import { lastStepUsage, normalizeStepUsage, predatesLastCompaction } from '../../conversation/list-read';
 import { buildLlmCallStartPayload, debugLoggingEnabled } from '../utils/llm-call-logging';
 import { recordToolCalls, ToolCallRecorder } from '../utils/tool-call-recorder';
 import { wrapReadBudget, TurnReadBudget } from '../utils/turn-read-budget';
@@ -21,6 +23,9 @@ import type { CompactionResult } from '../context/compaction';
 import { buildControllerSystemPrompt, logPromptInjection, promptInjectionOf } from '../prompts/index';
 import { resolveWorkspaceRef } from '../../../infra/workspace-registry';
 import { SystemContext } from '../../../infra/system-context';
+import { generateId } from '../../../utils/id';
+import { nowISO } from '../../../utils/time';
+import { formatLlmError } from '../../../utils/llm-error';
 
 export class ControllerAgentBase extends BaseAgent {
   protected readonly state: ControllerAgentState;
@@ -61,6 +66,25 @@ export class ControllerAgentBase extends BaseAgent {
    * others were still running. Concurrent callers now wait for the one run.
    */
   private compactionInFlight: Promise<CompactionResult> | null = null;
+  /**
+   * A turn is between run() entry and exit. Set by turn-run.ts; read by
+   * requestCompaction() to decide between running now and queueing.
+   */
+  protected turnInFlight = false;
+  /**
+   * Callers of requestCompaction() whose compaction is queued (a turn was
+   * running). Resolved by the loop's gate with the outcome of the compaction
+   * that satisfies them; rejected when that compaction throws or the session
+   * shuts down first.
+   */
+  private compactionWaiters: Array<{ resolve: (r: CompactionResult) => void; reject: (e: Error) => void }> = [];
+  /**
+   * Compaction failures already written to the conversation by the idle path
+   * of requestCompaction(). The loop's gate joins that same run, so its catch
+   * sees the same throw — it asks consumeReportedCompactionFailure() first
+   * and stays silent, keeping one error line per failed compaction.
+   */
+  private reportedCompactionFailures = new WeakSet<object>();
   /**
    * Registry slug of the workspace this controller executes in (the process
    * workspace). Stamped on every controller turn envelope so its entries are
@@ -139,6 +163,13 @@ export class ControllerAgentBase extends BaseAgent {
       },
     });
 
+    // Shutdown (SIGTERM, the SHUTDOWN RPC — which is also how the desktop
+    // switches sessions: stop this server, boot the next) ends a queued
+    // compaction request: the loop never reaches its gate again, so nobody
+    // would resolve the waiters.
+    this.ctx.abortController.signal.addEventListener('abort', () =>
+      this.failQueuedCompaction(new Error('Compaction request dropped: the session is shutting down')),
+    );
   }
 
   /** Restore persisted state (conversation, runtime). Called by Supervisor. */
@@ -169,11 +200,21 @@ export class ControllerAgentBase extends BaseAgent {
    * step that just finished); falls back to the local estimate when usage is
    * unavailable. Ratio stays raw (not clamped to 1) so over-budget states
    * remain visible. dynamicState is never persisted.
+   *
+   * `startedAt` (the step's) guards against a turn that overlapped a
+   * compaction: a step that began before the last marker measured the
+   * pre-compaction prompt, so its usage is dropped rather than written over
+   * the estimate the compaction just refreshed.
    */
-  protected updateContextUsage(stepUsage?: { inputTokens?: number }): void {
+  protected updateContextUsage(stepUsage?: { inputTokens?: number; startedAt?: string }): void {
     const contextWindowTokens = this.contextManager.getContextWindowTokens();
     const reported = stepUsage?.inputTokens;
-    const hasReported = typeof reported === 'number' && Number.isFinite(reported) && reported > 0;
+    const predatesCompaction = predatesLastCompaction(
+      this.state.conversation.readAll(),
+      stepUsage?.startedAt,
+    );
+    const hasReported = !predatesCompaction
+      && typeof reported === 'number' && Number.isFinite(reported) && reported > 0;
     if (hasReported) {
       // Feed the real prompt size to the context manager so compaction
       // triggers on real usage, not the (under)estimator.
@@ -182,8 +223,11 @@ export class ControllerAgentBase extends BaseAgent {
     const usedTokens = hasReported ? reported : this.contextManager.getEstimatedTokens();
     // Last provider usage: prefer the newest assistant entry in the conversation
     // (which already covers the step that just finished AND restore), falling
-    // back to the step usage handed in when the entry has no usage yet.
-    const lastUsage = lastStepUsage(this.state.conversation) ?? normalizeStepUsage(stepUsage);
+    // back to the step usage handed in when the entry has no usage yet. Same
+    // guard as usedTokens: a step that predates the last marker measured the
+    // pre-compaction prompt and is skipped on both routes.
+    const lastUsage = lastStepUsage(this.state.conversation, { since: 'lastCompaction' })
+      ?? (predatesCompaction ? undefined : normalizeStepUsage(stepUsage));
     const usage: ContextUsage = {
       usedTokens,
       contextWindowTokens,
@@ -198,6 +242,131 @@ export class ControllerAgentBase extends BaseAgent {
   /** Check if context needs compaction. */
   needsCompaction(): boolean {
     return this.contextManager.isFull();
+  }
+
+  /**
+   * Whether a compaction is running right now — whichever caller started it
+   * (the loop, the desktop's context ring, the CLI's /compact). The loop
+   * waits on this before processing signals: a turn that starts mid-compaction
+   * would run on the pre-compaction context and, when its step ends, write
+   * that stale prompt size over the fresh estimate.
+   */
+  hasCompactionInFlight(): boolean {
+    return this.compactionInFlight !== null;
+  }
+
+  /**
+   * A compaction the user asked for is queued: a turn was running when the
+   * request came in, so it was only flagged (dynamicState.compactionQueued —
+   * the UIs say "本轮结束后压缩"); the loop's gate runs it after the turn.
+   */
+  hasCompactionQueued(): boolean {
+    return this.state.get('dynamicState.compactionQueued') === true;
+  }
+
+  /**
+   * Compaction on the user's behalf (the desktop's context ring, the CLI's
+   * /compact — both through the perform_compaction RPC). Never alongside a
+   * turn: a compaction rewrites the history a running step still reads, and
+   * that step's usage would then be written over the fresh estimate.
+   *   - idle → runs right away (performCompaction), as before;
+   *   - a compaction already in flight → joins it;
+   *   - a turn in flight → only flagged; the loop's gate runs it once the
+   *     turn ends, and the returned promise settles with that run's outcome.
+   * A requested run that changes nothing (`skipped`) is said in the
+   * conversation — no marker lands in the list, and a caller that does not
+   * wait for the outcome (the desktop button) has nothing else to show.
+   */
+  requestCompaction(): Promise<CompactionResult> {
+    if (this.compactionInFlight !== null) return this.compactionInFlight;
+    if (this.turnInFlight) {
+      this.state.set('dynamicState.compactionQueued', true);
+      return new Promise<CompactionResult>((resolve, reject) => {
+        this.compactionWaiters.push({ resolve, reject });
+      });
+    }
+    return this.performCompaction().then(
+      (result) => {
+        if (result.outcome === 'skipped') this.announceSkippedCompaction();
+        return result;
+      },
+      (err: unknown) => {
+        // The loop's catch may see this same throw (its gate joins the run in
+        // flight) — marked so that it does not write a second error line.
+        this.reportError(formatLlmError(err));
+        if (typeof err === 'object' && err !== null) this.reportedCompactionFailures.add(err);
+        throw err;
+      },
+    );
+  }
+
+  /**
+   * True once, for a compaction failure the idle path of requestCompaction()
+   * already reported: the loop's catch then skips its own error line.
+   */
+  consumeReportedCompactionFailure(err: unknown): boolean {
+    if (typeof err !== 'object' || err === null) return false;
+    return this.reportedCompactionFailures.delete(err);
+  }
+
+  /**
+   * The loop's gate finished the compaction a queued request was waiting for:
+   * clear the flag and hand every waiter the outcome. The automatic
+   * compaction satisfies a queued request just the same — one run for both.
+   */
+  settleQueuedCompaction(result: CompactionResult): void {
+    if (this.compactionWaiters.length === 0) return;
+    this.state.set('dynamicState.compactionQueued', false);
+    if (result.outcome === 'skipped') this.announceSkippedCompaction();
+    for (const waiter of this.compactionWaiters.splice(0)) waiter.resolve(result);
+  }
+
+  /**
+   * The gate's compaction threw (the loop's catch reports the error): the
+   * waiters learn that instead of hanging. Also the shutdown path with the
+   * reason swapped — the loop never reaches its gate again.
+   */
+  failQueuedCompaction(reason: Error): void {
+    if (this.compactionWaiters.length === 0) return;
+    this.state.set('dynamicState.compactionQueued', false);
+    for (const waiter of this.compactionWaiters.splice(0)) waiter.reject(reason);
+  }
+
+  /** A user-requested compaction that had nothing to do — a notice line, not an error. */
+  private announceSkippedCompaction(): void {
+    const ts = nowISO();
+    this.state.appendEntry({
+      type: EEntryType.System,
+      uuid: generateId('sys-notice'),
+      parentUuid: null,
+      sessionId: this.ctx.sessionId,
+      timestamp: ts,
+      subtype: ESystemSubtype.Notice,
+      content: '上下文还不需要压缩：最近的对话都还在保留区里，没有可压缩的内容。',
+      startedAt: ts,
+      endedAt: ts,
+    });
+  }
+
+  /** Surface an error in the UI as a system conversation entry. */
+  reportError(message: string): void {
+    const errTs = nowISO();
+    const entry: ConversationEntry = {
+      type: EEntryType.System,
+      uuid: generateId('err'),
+      parentUuid: null,
+      sessionId: this.ctx.sessionId,
+      timestamp: errTs,
+      subtype: ESystemSubtype.Error,
+      content: `${message}\n详情: ${this.ctx.logFilePath}`,
+      // Point-in-time event: startedAt/endedAt share the recording moment.
+      startedAt: errTs,
+      endedAt: errTs,
+    };
+    // The state attaches it to the current turn, so the error is grouped with
+    // the run that failed (reportError fires from the controller loop's catch
+    // path, before any later turn begins).
+    this.state.appendEntry(entry);
   }
 
   /**
@@ -236,6 +405,16 @@ export class ControllerAgentBase extends BaseAgent {
     // no-op. Reset in finally so a summarizer failure cannot leave the flag
     // stuck on after the truncation fallback returns.
     this.state.set('dynamicState.compacting', true);
+    this.logger.info(
+      {
+        compactions: this.compactionsSinceRestore,
+        limit: MAX_COMPACTIONS_PER_RUN,
+        estimatedTokens: this.contextManager.getEstimatedTokens(),
+        contextWindowTokens: this.contextManager.getContextWindowTokens(),
+        modelName: this.resolvedModel.modelName,
+      },
+      'Compaction started',
+    );
     let result: CompactionResult;
     try {
       if (this.compactionsSinceRestore >= MAX_COMPACTIONS_PER_RUN) {

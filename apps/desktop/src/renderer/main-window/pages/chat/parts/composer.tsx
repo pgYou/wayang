@@ -34,9 +34,16 @@ interface ComposerProps {
   /**
    * The controller is compacting its context (on its own, or from the context
    * ring's button). It is not `busy`: input stays open and is queued until the
-   * compaction ends, so the status line says what is happening (issue #101).
+   * compaction ends — the loop awaits any compaction in flight before it
+   * processes signals, whichever caller started it — so the status line says
+   * what is happening (issue #101).
    */
   compacting?: boolean;
+  /**
+   * A compaction asked for while a turn was running waits for the turn to end
+   * (compaction-queue-mid-turn); only the context ring's button shows it.
+   */
+  compactionQueued?: boolean;
   connection: ConnectionStatus;
   activeWorkers: ActiveWorkerInfo[];
   tasks: { pending: TaskDetail[]; running: TaskDetail[]; completed: TaskDetail[] };
@@ -63,6 +70,7 @@ function phaseLabel(phase: string): string {
 export const Composer = observer(function Composer({
   busy,
   compacting = false,
+  compactionQueued = false,
   connection,
   activeWorkers,
   tasks,
@@ -132,7 +140,7 @@ export const Composer = observer(function Composer({
           // 忙碌时也能发：消息排进时间线的待处理段，等 controller 这轮结束再处理（同 TUI）。
           submitWhileLoading
           prefix={status}
-          suffix={<ContextRing usage={contextUsage} busy={busy} compacting={compacting} />}
+          suffix={<ContextRing usage={contextUsage} compacting={compacting} compactionQueued={compactionQueued} />}
           onSubmit={submit}
           onCancel={onAbort}
           input={

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
@@ -10,6 +10,11 @@ import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/r
 import { Button } from '@/renderer/shared/components/ui/button';
 import { useConversationStream } from './use-conversation-stream';
 import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
+import { useBackgroundFill } from './use-background-fill';
+import { registerScrollToBottom, setAtBottomState } from './use-at-bottom';
+import { useLiveGroupId } from './use-live-group-id';
+import { useCompactionLifecycle } from './use-compaction-lifecycle';
+import { CompactionLifecycleRow } from './parts/compaction-lifecycle-row';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
@@ -27,43 +32,12 @@ import { WorkspaceRootContext } from './rows/tool-renderers';
 
 interface ChatAreaProps {
   busy: boolean;
-}
-
-/**
- * 滚动位置状态（页面级共享）：atBottom（距底 <64px）与 scrollToBottom。
- * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
- * Composer 悬浮卡内锚定的回底按钮。
- */
-const atBottomListeners = new Set<() => void>();
-let atBottomState = true;
-let scrollBottomAction: (() => void) | null = null;
-
-function setAtBottomState(next: boolean): void {
-  if (atBottomState === next) return;
-  atBottomState = next;
-  for (const listener of atBottomListeners) listener();
-}
-
-function subscribeAtBottom(listener: () => void): () => void {
-  atBottomListeners.add(listener);
-  return () => {
-    atBottomListeners.delete(listener);
-  };
-}
-
-/**
- * 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。
- * 走 useSyncExternalStore，不用 useState + useEffect 订阅：ChatArea 是消费者的子组件，它的挂载
- * effect 先于消费者的订阅跑，吸底压底后同步重算的 atBottom 可能在没人订阅时就翻转了——useState 在
- * 渲染时取的值停在旧状态上，之后同一个值不再通知，回底按钮就一直留着。useSyncExternalStore 在
- * 订阅时重读快照，不存在这段空窗。
- */
-export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void } {
-  const atBottom = useSyncExternalStore(subscribeAtBottom, () => atBottomState);
-  const scrollToBottom = useCallback((): void => {
-    scrollBottomAction?.();
-  }, []);
-  return { atBottom, scrollToBottom };
+  /**
+   * The controller is compacting its context (cold-start or the context ring's
+   * button). Not `busy` — no turn is running — but the list still shows the
+   * activity dots, otherwise the tail is silent for the whole compaction.
+   */
+  compacting?: boolean;
 }
 
 /**
@@ -71,7 +45,7 @@ export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void }
  * 自动滚底与浮动回底按钮 + 侧边轮次圆点导航。
  * 空态建议卡片是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍。
  */
-export function ChatArea({ busy }: ChatAreaProps) {
+export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -95,8 +69,18 @@ export function ChatArea({ busy }: ChatAreaProps) {
   const loadEarlierAnchored = usePrependAnchor(scrollRef, conversation.entries[0]?.uuid, loadEarlier);
   const earlierRef = useRef<HTMLDivElement>(null);
   useAutoLoadEarlier(earlierRef, scrollRef, hasEarlier && !loadingEarlier, loadEarlierAnchored);
-  const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
+  // 默认窗口 = 首屏 200 + 后台分批补到 1000（CONVERSATION_FILL_TARGET）。后台批也走带锚的那条，
+  // 视口不动；前台触顶加载优先，用户上滚不取消（use-background-fill）。
   const sessionId = useConnectionStatus().sessionId;
+  useBackgroundFill({
+    sessionId,
+    hasEarlier,
+    loadingEarlier,
+    loadedCount: conversation.entries.length,
+    cursor: conversation.before,
+    fill: loadEarlierAnchored,
+  });
+  const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
 
   // controller 时间线的会话锚点（issue #130）：根 = controllerWorkspace，home = 锚点里的
   // home（桌面端 controllerWorkspace 恰好就是 home，但 `~` 的展开仍按 home 走，不借根）。
@@ -146,6 +130,11 @@ export function ChatArea({ busy }: ChatAreaProps) {
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
   const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
+  const liveGroupId = useLiveGroupId(blocks, busy);
+  // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
+  // 标记行落位即退场。有它的时候不再画进行中圆点——同一件事不画两遍。
+  const compaction = useCompactionLifecycle(conversation.entries);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
     setOpenGroups((prev) => {
@@ -204,26 +193,26 @@ export function ChatArea({ busy }: ChatAreaProps) {
   // scrollIntoView——锚点对齐语义受并行追加动画（streaming effect 的
   // 非平滑滚动）干扰时会让 smooth 滚动半途失去目标，压底恒定到最底。
   useEffect(() => {
-    scrollBottomAction = (): void => {
+    registerScrollToBottom((): void => {
       pinnedRef.current = true;
       setAtBottomState(true);
       const el = scrollRef.current;
       if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    };
+    });
     return () => {
-      scrollBottomAction = null;
+      registerScrollToBottom(null);
     };
   }, []);
 
-  // 尾部的进行中指示（跳动圆点）：controller 在忙，且最后一行还没有可见输出——没有流式行，
+  // 尾部的进行中指示（跳动圆点）：controller 在忙或在压缩，且最后一行还没有可见输出——没有流式行，
   // 或流式行还没有正文和工具（只有 reasoning，甚至 sections 一时还是空的：新一步刚开始的那
   // 一瞬）。只看「有没有可见输出」，不看「有没有 reasoning」：否则那个空的一瞬会让圆点闪灭。
-  // 思考框自己不画圆点。
+  // 思考框自己不画圆点。压缩（冷启动或按钮触发）可能跑几分钟，期间列表尾部同样要有动静。
   const lastLive = streamingItems[streamingItems.length - 1]?.sections ?? [];
   const liveHasOutput = lastLive.some(
     (section) => section.kind === 'content' || section.kind === 'tool_call' || section.kind === 'tool_result',
   );
-  const showBusy = busy && !liveHasOutput;
+  const showBusy = (busy || compacting) && !liveHasOutput && !compaction;
 
   const isEmpty =
     conversationItems.length === 0 &&
@@ -277,6 +266,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
                   pairs={pairs}
                   followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
                   pinnedAssistantId={lastAssistantId}
+                  live={block.kind === 'group' && block.id === liveGroupId}
                 />
               ))}
               {streamingItems.map((item, i, arr) =>
@@ -293,6 +283,8 @@ export function ChatArea({ busy }: ChatAreaProps) {
               )}
               {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
                   只跳动圆点，不带文案。 */}
+              {/* 压缩生命周期行：等待压缩 / 压缩中，紧跟流式行——标记行落位也在这个位置，由它接管。 */}
+              {compaction && <CompactionLifecycleRow lifecycle={compaction} />}
               {showBusy && (
                 <div data-testid="busy-indicator">
                   <LoadingDots />

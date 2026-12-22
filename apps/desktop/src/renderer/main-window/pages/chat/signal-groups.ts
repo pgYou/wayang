@@ -29,9 +29,9 @@ export type TimelineBlock =
 /** 不进组的行：自己占位，并把前后切成不同的组。 */
 export function isGroupAnchor(item: DisplayItem): boolean {
   if (item.role === 'user') return true;
-  // 错误要留在明面上；压缩标记也是——它是压缩留下的唯一一行（摘要在悬停它的浮层里）。
-  // 其余系统行是背景。
-  if (item.role === 'system') return item.subtype === 'error' || item.compactMeta !== undefined;
+  // 错误和提示（如「上下文还不需要压缩」，compaction-queue-mid-turn）要留在明面上；压缩标记也是——
+  // 它是压缩留下的唯一一行（摘要在悬停它的浮层里）。其余系统行是背景。
+  if (item.role === 'system') return item.subtype === 'error' || item.subtype === 'notice' || item.compactMeta !== undefined;
   if (item.role === 'assistant') {
     const sections = item.sections ?? [];
     if (sections.some((s) => s.kind === 'content')) return true;
@@ -184,11 +184,14 @@ export function formatGroupDuration(ms: number): string {
   return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
 }
 
-/** 组头的「历时」文案；不足 1 秒（同一秒内的事情，没有信息量）、时间戳不全或倒挂时不出。 */
-export function signalGroupDuration(items: DisplayItem[]): string | undefined {
+/**
+ * 组头的「历时」文案；不足 1 秒（同一秒内的事情，没有信息量）、时间戳不全或倒挂时不出。
+ * `until` 给出时（走表中的 live 组）算「首行 → until」，否则「首行 → 末行」；两道门槛不变。
+ */
+export function signalGroupDuration(items: DisplayItem[], until?: number): string | undefined {
   const first = items[0]?.timestamp;
   const last = items[items.length - 1]?.timestamp;
-  const span = (last ?? Number.NaN) - (first ?? Number.NaN);
+  const span = (until ?? last ?? Number.NaN) - (first ?? Number.NaN);
   if (!Number.isFinite(span) || span < 1000) return undefined;
   return formatGroupDuration(span);
 }

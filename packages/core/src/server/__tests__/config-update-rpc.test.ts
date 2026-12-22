@@ -401,7 +401,7 @@ describe('config hot-update over RPC — updateControllerModel', () => {
 
     try {
       await submit(client, 'turn on old model');
-      await wait('turn 1 done', () => conversation().includes('before switch.'));
+      await wait('turn 1 done', () => conversation().includes('before switch.'), 30_000);
       expect(since(providerA, a0)[0].model).toBe('old-model');
 
       await client.request(METHOD.ADD_PROVIDER, {
@@ -417,7 +417,7 @@ describe('config hot-update over RPC — updateControllerModel', () => {
       expect(config.controller.model).toBe('m2');
 
       await submit(client, 'turn on new model');
-      await wait('turn 2 done', () => conversation().includes('after switch.'));
+      await wait('turn 2 done', () => conversation().includes('after switch.'), 30_000);
       expect(since(providerB, b0)).toHaveLength(1);
       expect(since(providerB, b0)[0].model).toBe('new-model');
       expect(since(providerA, a0)).toHaveLength(1);

@@ -120,13 +120,19 @@ describe('IPC arg validators', () => {
 });
 
 describe('invoke timeouts', () => {
-  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer, IPC.performCompaction] as const;
+  const WIDE = [IPC.newSession, IPC.switchSession, IPC.saveConfig, IPC.restartServer] as const;
 
   it('defaults every channel to the shared guard', () => {
     for (const channel of Object.values(IPC)) {
       if ((WIDE as readonly string[]).includes(channel)) continue;
       expect(invokeTimeoutMs(channel)).toBe(DEFAULT_INVOKE_TIMEOUT_MS);
     }
+  });
+
+  it('performCompaction is fire-and-forget: the default guard, no result to wait for (compaction-queue-mid-turn)', () => {
+    // A request queued behind a turn has no upper bound on its wait; the 200 s
+    // override would only misreport a timeout. The outcome is not returned.
+    expect(invokeTimeoutMs(IPC.performCompaction)).toBe(DEFAULT_INVOKE_TIMEOUT_MS);
   });
 
   it('session boots and config saves/boots get the wider guard and only those', () => {

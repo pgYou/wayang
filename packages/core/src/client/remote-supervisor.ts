@@ -46,7 +46,12 @@ export class RemoteSupervisor {
   };
   readonly controllerAgent: RemoteSubscribable & {
     abort(): void;
-    /** What the compaction did; `skipped` when there was nothing to compact. */
+    /**
+     * What the compaction did; `skipped` when there was nothing to compact.
+     * Resolves once it ran: right away when the controller is idle, after the
+     * turn in flight ends when it was busy (the wait has no upper bound — a
+     * caller with a request timeout must not wait on it).
+     */
     performCompaction(): Promise<{ outcome: CompactionOutcome }>;
   };
   readonly signalQueue: RemoteSubscribable & {

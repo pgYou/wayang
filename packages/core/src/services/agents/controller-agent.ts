@@ -8,14 +8,11 @@
 import { ControllerAgentState } from './controller-state';
 import type { TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder } from './utils/tool-call-recorder';
-import { generateId } from '../../utils/id';
-import { nowISO } from '../../utils/time';
 import { join } from 'node:path';
 import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { AssistantEntry, ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
-import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
 import type { StateEvent } from '../../infra/state/base-state';
 import type { Subscribable, SubscribeOptions } from '@wayang-ai/protocol/types/subscribable';
 
@@ -181,27 +178,6 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
   /** Resolve a pending inquiry with the user's answer. */
   resolveInquiry(answer: string): void {
     this.state.resolveInquiry(answer);
-  }
-
-  /** Surface an error in the UI as a system conversation entry. */
-  reportError(message: string): void {
-    const errTs = nowISO();
-    const entry: ConversationEntry = {
-      type: EEntryType.System,
-      uuid: generateId('err'),
-      parentUuid: null,
-      sessionId: this.ctx.sessionId,
-      timestamp: errTs,
-      subtype: ESystemSubtype.Error,
-      content: `${message}\n详情: ${this.ctx.logFilePath}`,
-      // Point-in-time event: startedAt/endedAt share the recording moment.
-      startedAt: errTs,
-      endedAt: errTs,
-    };
-    // The state attaches it to the current turn, so the error is grouped with
-    // the run that failed (reportError fires from the controller loop's catch
-    // path, before any later turn begins).
-    this.state.appendEntry(entry);
   }
 
   /** This agent's conversation — the list that lives as long as the session (issue #124). */

@@ -37,9 +37,13 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // budgeting parameter, not a request parameter.
     this.refreshModel(this.ctx.controllerModel);
     this.state.set('dynamicState.busy', true);
+    // From here to the finally a requested compaction is queued, not run
+    // (requestCompaction) — the gate runs it after this turn.
+    this.turnInFlight = true;
     try {
       return await this._run(signals);
     } finally {
+      this.turnInFlight = false;
       this.state.set('dynamicState.busy', false);
     }
   }
@@ -132,8 +136,10 @@ export class ControllerTurnRun extends ControllerAgentBase {
         // step finish that lands after the turn was interrupted finds its
         // slot already closed: commit is rejected and nothing is written.
         if (!step.commit(entry)) return;
-        // Refresh the status bar's context usage from this step's real usage
-        this.updateContextUsage({ inputTokens: event.usage?.inputTokens });
+        // Refresh the status bar's context usage from this step's real usage.
+        // The step's start time lets it be skipped if a compaction landed
+        // meanwhile: its usage would describe the pre-compaction prompt.
+        this.updateContextUsage({ inputTokens: event.usage?.inputTokens, startedAt: entry.startedAt });
         // Claim the next step's slot.
         step = this.state.beginStep(this.createStreamingEntry());
       },

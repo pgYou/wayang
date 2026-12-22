@@ -25,6 +25,8 @@ export interface TimelineBlockProps {
   followingRole: DisplayItem['role'] | undefined;
   /** 拼接序列里最后一条 assistant 的 id（操作栏常驻展示）。 */
   pinnedAssistantId: string | undefined;
+  /** signal 组：是否还在进行中（「历时」走表）；普通行忽略。 */
+  live: boolean;
 }
 
 /**
@@ -33,14 +35,14 @@ export interface TimelineBlockProps {
  * 引用稳定（use-pair-lookups），开合是布尔——于是整条时间线只有真正变化的块会重渲染，
  * 而不是 ChatArea 每渲染一次、每个块都跟着跑一遍。
  */
-export const TimelineBlock = memo(function TimelineBlock({ block, open, onOpenChange, pairs, followingRole, pinnedAssistantId }: TimelineBlockProps) {
+export const TimelineBlock = memo(function TimelineBlock({ block, open, onOpenChange, pairs, followingRole, pinnedAssistantId, live }: TimelineBlockProps) {
   const options = (id: string) => ({ latestAssistant: id === pinnedAssistantId, pairs });
   if (block.kind === 'row') {
     return renderRow(block.item, followingRole !== 'assistant', options(block.item.id));
   }
   const lastIndex = block.items.length - 1;
   return (
-    <SignalGroup id={block.id} items={block.items} open={open} onOpenChange={onOpenChange}>
+    <SignalGroup id={block.id} items={block.items} open={open} onOpenChange={onOpenChange} live={live}>
       {block.items.map((item, offset) =>
         // 块内不是最后一行：下一行就在同一个组里。
         renderRow(item, (offset === lastIndex ? followingRole : block.items[offset + 1].role) !== 'assistant', options(item.id)),

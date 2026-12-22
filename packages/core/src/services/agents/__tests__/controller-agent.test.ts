@@ -7,6 +7,7 @@ import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import { SkillRegistry } from '@/services/skills/registry';
 import { ToolCallRecorder } from '../utils/tool-call-recorder';
+import { MAX_COMPACTIONS_PER_RUN } from '../context/compaction';
 import { COMPACTION_CONTINUATION } from '../utils/conversation-to-sdk-messages';
 import { ConversationIndexBuilder } from '@/services/conversation/conversation-index';
 import { mockModel, createMockCtx, createMockLogger } from '@/__tests__/helpers';
@@ -737,6 +738,7 @@ describe('ControllerAgent', () => {
     // One summarizer over the history, and the flag is up while it runs.
     expect(generateText).toHaveBeenCalledTimes(1);
     expect(state.get('dynamicState.compacting')).toBe(true);
+    expect(agent.hasCompactionInFlight()).toBe(true);
     // Neither caller has finished.
     let settled = false;
     void first.then(() => { settled = true; });
@@ -748,8 +750,28 @@ describe('ControllerAgent', () => {
 
     expect(generateText).toHaveBeenCalledTimes(1);
     expect(state.get('dynamicState.compacting')).toBe(false);
+    expect(agent.hasCompactionInFlight()).toBe(false);
     // One marker in the conversation.
     expect(state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'compact')).toHaveLength(1);
+  });
+
+  it('performCompaction: logs a line when the compaction starts', async () => {
+    const ctx = createMockCtx();
+    const loggedAgent = new ControllerAgent(ctx, state as ControllerAgentState, mockModel, {}, skills);
+    appendLargeUsers(4, 'u-log-start');
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+
+    const run = loggedAgent.performCompaction();
+    expect(ctx.logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        compactions: 0,
+        limit: MAX_COMPACTIONS_PER_RUN,
+        contextWindowTokens: 256 * 1024,
+        estimatedTokens: expect.any(Number),
+      }),
+      'Compaction started',
+    );
+    await run;
   });
 
   it('performCompaction: after one run ends, the next call starts a new one', async () => {
@@ -774,6 +796,178 @@ describe('ControllerAgent', () => {
     vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
     const done = await agent.performCompaction();
     expect(done.outcome).toBe('summarized');
+  });
+
+  // --- compaction-queue-mid-turn: requestCompaction is the user's entry (context ring, /compact) ---
+
+  const noticeLines = (): unknown[] =>
+    state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'notice');
+
+  it('requestCompaction while idle runs right away, like performCompaction', async () => {
+    appendLargeUsers(4, 'u-request-idle');
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+
+    const result = await agent.requestCompaction();
+
+    expect(result.outcome).toBe('summarized');
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(noticeLines()).toHaveLength(0);
+  });
+
+  it('requestCompaction during a turn only flags it: no summarizer, not compacting, the promise waits for the gate', async () => {
+    appendLargeUsers(4, 'u-request-mid-turn');
+    // turn-run.ts sets this around _run(); a real turn needs a streamed step.
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    let settled = false;
+    const request = agent.requestCompaction().then((r) => { settled = true; return r; });
+    await Promise.resolve();
+
+    expect(generateText).not.toHaveBeenCalled();
+    expect(state.get('dynamicState.compacting')).toBe(false);
+    expect(agent.hasCompactionInFlight()).toBe(false);
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+    expect(agent.hasCompactionQueued()).toBe(true);
+    expect(settled).toBe(false);
+    // A second request in the same turn joins the queue — still nothing runs.
+    const second = agent.requestCompaction();
+    expect(generateText).not.toHaveBeenCalled();
+
+    // The turn ends; the loop's gate compacts once and settles both waiters with its outcome.
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = false;
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+    const outcome = await agent.performCompaction();
+    agent.settleQueuedCompaction(outcome);
+    await expect(request).resolves.toEqual(outcome);
+    await expect(second).resolves.toEqual(outcome);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(agent.hasCompactionQueued()).toBe(false);
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it('requestCompaction joins the compaction in flight instead of queueing another', async () => {
+    appendLargeUsers(4, 'u-request-join');
+    let release!: () => void;
+    vi.mocked(generateText).mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ text: 'the one summary' } as any);
+    }));
+
+    const running = agent.performCompaction();
+    const joined = agent.requestCompaction();
+    expect(joined).toBe(running);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+
+    release();
+    const [first, second] = await Promise.all([running, joined]);
+    expect(second).toBe(first);
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown drops a queued request: flag cleared, the waiter rejected, nothing runs', async () => {
+    const ctx = createMockCtx();
+    const shuttingDown = new ControllerAgent(ctx, state as ControllerAgentState, mockModel, {}, skills);
+    (shuttingDown as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const request = shuttingDown.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+
+    ctx.abortController.abort();
+
+    await expect(request).rejects.toThrow(/shutting down/);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it('a gate compaction that throws fails the waiters instead of leaving them to hang', async () => {
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const request = agent.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+
+    agent.failQueuedCompaction(new Error('summarizer down'));
+
+    await expect(request).rejects.toThrow('summarizer down');
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+  });
+
+  it('a requested compaction that finds nothing to do leaves a notice line — idle and queued alike', async () => {
+    // A fresh conversation fits the retained zone: nothing to summarize.
+    const idle = await agent.requestCompaction();
+    expect(idle.outcome).toBe('skipped');
+    expect(noticeLines()).toHaveLength(1);
+
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const queued = agent.requestCompaction();
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = false;
+    const outcome = await agent.performCompaction();
+    agent.settleQueuedCompaction(outcome);
+    expect((await queued).outcome).toBe('skipped');
+    expect(noticeLines()).toHaveLength(2);
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it('a requested compaction that fails on the idle path leaves an error line and still rejects', async () => {
+    vi.spyOn(agent, 'performCompaction').mockRejectedValue(new Error('disk full'));
+
+    await expect(agent.requestCompaction()).rejects.toThrow('disk full');
+
+    const errorLines = state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'error');
+    expect(errorLines).toHaveLength(1);
+    expect(String(errorLines[0].content)).toContain('disk full');
+  });
+
+  it('a failure the idle path reported is handed to the loop\'s catch once, so no second error line', async () => {
+    const err = new Error('disk full');
+    vi.spyOn(agent, 'performCompaction').mockRejectedValue(err);
+    await expect(agent.requestCompaction()).rejects.toThrow('disk full');
+
+    // The loop's gate joins the same run and sees the same throw: marked, once.
+    expect(agent.consumeReportedCompactionFailure(err)).toBe(true);
+    expect(agent.consumeReportedCompactionFailure(err)).toBe(false);
+    // Any other error is the loop's to report.
+    expect(agent.consumeReportedCompactionFailure(new Error('model down'))).toBe(false);
+    expect(agent.consumeReportedCompactionFailure('a string')).toBe(false);
+  });
+
+  it('run() holds the turn in flight from entry to exit — a request during it queues, after a normal end or a throw the next one runs right away', async () => {
+    const internal = agent as unknown as {
+      _run: (s: ControllerSignal[]) => Promise<{ text: string }>;
+      turnInFlight: boolean;
+    };
+    const signals: ControllerSignal[] = [
+      { id: 'sig-turn-in-flight', source: 'user', type: 'input', payload: { text: 'hello' }, timestamp: Date.now(), status: 'unread' },
+    ];
+    let release!: () => void;
+    internal._run = vi.fn().mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ text: 'done' });
+    }));
+
+    expect(internal.turnInFlight).toBe(false);
+    const turn = agent.run(signals);
+    expect(internal.turnInFlight).toBe(true);
+    expect(state.get('dynamicState.busy')).toBe(true);
+    const during = agent.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+    expect(agent.hasCompactionInFlight()).toBe(false);
+
+    release();
+    await expect(turn).resolves.toEqual({ text: 'done' });
+    expect(internal.turnInFlight).toBe(false);
+    expect(state.get('dynamicState.busy')).toBe(false);
+    agent.failQueuedCompaction(new Error('test: request dropped'));
+    await expect(during).rejects.toThrow('request dropped');
+
+    internal._run = vi.fn().mockRejectedValue(new Error('model down'));
+    const failing = agent.run(signals);
+    expect(internal.turnInFlight).toBe(true);
+    await expect(failing).rejects.toThrow('model down');
+    expect(internal.turnInFlight).toBe(false);
+    expect(state.get('dynamicState.busy')).toBe(false);
+
+    // Idle again on both exits: the next request runs right away (nothing to
+    // compact in this conversation, so it resolves `skipped`) instead of queueing.
+    const after = agent.requestCompaction();
+    expect(agent.hasCompactionInFlight()).toBe(true);
+    expect((await after).outcome).toBe('skipped');
+    expect(agent.hasCompactionQueued()).toBe(false);
   });
 
   it('should omit compactMeta.model when the resolved model carries no model name', async () => {
@@ -968,6 +1162,102 @@ describe('ControllerAgent', () => {
 
     expect(agent.needsCompaction()).toBe(false);
     expect(state.get('dynamicState.contextUsage').source).toBe('estimate');
+  });
+
+  // The 2a symptom: a turn that overlapped a compaction ends after the marker
+  // landed and would write the pre-compaction prompt size (25k here, 343k in
+  // the field) over the fresh estimate — and re-arm the compaction check.
+  it('should drop the usage of a step that began before the last compaction marker', async () => {
+    seed(state, [
+      usageEntry('a-overlap-old', 10),
+      {
+        type: EEntryType.System,
+        uuid: 'compact-overlap',
+        parentUuid: null,
+        sessionId: 's',
+        timestamp: new Date().toISOString(),
+        subtype: 'compact',
+        content: 'summary',
+        compactMeta: { summarizedTokenCount: 1 },
+      },
+    ]);
+    await agent.restore();
+    expect(state.get('dynamicState.contextUsage').source).toBe('estimate');
+    vi.mocked(streamText).mockImplementation(((opts: any) => {
+      opts.onStepFinish?.({
+        text: 'step text',
+        usage: { inputTokens: 25_000, outputTokens: 100 },
+        finishReason: 'stop',
+        // The step began a minute before the marker above was written.
+        response: { timestamp: new Date(Date.now() - 60_000) },
+      });
+      return {
+        fullStream: asParts((async function* () { yield 'final text'; })()),
+        text: Promise.resolve('final text'),
+        toolResults: Promise.resolve([]),
+        usage: Promise.resolve({ inputTokens: 25_000, outputTokens: 100 }),
+      };
+    }) as any);
+
+    const signals: ControllerSignal[] = [
+      { id: 'sig-ctx-overlap', source: 'user', type: 'input', payload: { text: 'hello overlap' }, timestamp: Date.now(), status: 'unread' },
+    ];
+    await agent.run(signals);
+
+    // The committed step sits behind the marker, carrying its stale usage...
+    const entries = state.readConversation() as Array<Record<string, any>>;
+    const step = entries[entries.length - 1];
+    expect(step.startedAt).toEqual(expect.any(String));
+    expect(step.message.usage.inputTokens).toBe(25_000);
+    // ...but neither the status bar nor the compaction check took it.
+    const usage = state.get('dynamicState.contextUsage');
+    expect(usage.source).toBe('estimate');
+    expect(usage.usedTokens).not.toBe(25_000);
+    expect(agent.needsCompaction()).toBe(false);
+    // ...nor does lastUsage carry it (same predicate, compaction-queue-mid-turn §6):
+    // the stale step is skipped on both routes — the newest-entry lookup and the
+    // handed-in step usage.
+    expect(usage.lastUsage).toBeUndefined();
+  });
+
+  it('should keep the usage of a step that began after the last compaction marker', async () => {
+    seed(state, [
+      {
+        type: EEntryType.System,
+        uuid: 'compact-after',
+        parentUuid: null,
+        sessionId: 's',
+        timestamp: new Date(Date.now() - 60_000),
+        subtype: 'compact',
+        content: 'summary',
+        compactMeta: { summarizedTokenCount: 1 },
+      },
+    ]);
+    await agent.restore();
+    vi.mocked(streamText).mockImplementation(((opts: any) => {
+      opts.onStepFinish?.({
+        text: 'step text',
+        usage: { inputTokens: 25_000, outputTokens: 100 },
+        finishReason: 'stop',
+        // The step began well after the marker.
+        response: { timestamp: new Date() },
+      });
+      return {
+        fullStream: asParts((async function* () { yield 'final text'; })()),
+        text: Promise.resolve('final text'),
+        toolResults: Promise.resolve([]),
+        usage: Promise.resolve({ inputTokens: 25_000, outputTokens: 100 }),
+      };
+    }) as any);
+
+    const signals: ControllerSignal[] = [
+      { id: 'sig-ctx-after', source: 'user', type: 'input', payload: { text: 'hello after' }, timestamp: Date.now(), status: 'unread' },
+    ];
+    await agent.run(signals);
+
+    const usage = state.get('dynamicState.contextUsage');
+    expect(usage.source).toBe('usage');
+    expect(usage.usedTokens).toBe(25_000);
   });
 
   it('should keep recent history and stop re-triggering after the truncation fallback', async () => {

@@ -13,10 +13,13 @@ export interface SystemRowProps {
   item: DisplayItem;
   className?: string;
   /**
-   * `pill`（默认）：居中胶囊条，给「上下文已压缩」这类短标记用的。
+   * `pill`（默认）：居中胶囊条，给「已压缩上下文」这类短标记用的。
    * `result`：worker 会话里的收尾条目（任务结果 / 出错）——它们的内容是整段结果摘要，
    * 塞进胶囊就成了一个居中的大药丸；改成左对齐的一块：一行小标题 + 正文。
    * 其余子类型（压缩标记、提问记录…）不受影响，仍是胶囊。
+   *
+   * 基础行样式（`wayang-system-row` 外层 + `Pill` 胶囊）也从这里导出，ephemeral 的
+   * `CompactionLifecycleRow` 复用，保证压缩三态视觉同一套。
    */
   variant?: 'pill' | 'result';
 }
@@ -27,8 +30,8 @@ const PILL_MAX_WIDTH = 'max-w-[60%]';
 /** 悬停浮层和触发器之间的距离。 */
 const HOVER_GAP = 8;
 
-/** 胶囊本体：单行，超出宽度显示省略号。尺寸约束在它外面那层。 */
-function Pill({ children, className, innerRef }: { children: ReactNode; className?: string; innerRef?: Ref<HTMLSpanElement> }) {
+/** 胶囊本体：单行，超出宽度显示省略号。尺寸约束在它外面那层。压缩生命周期行也用它（同一套基础样式 + 图标）。 */
+export function Pill({ children, className, innerRef }: { children: ReactNode; className?: string; innerRef?: Ref<HTMLSpanElement> }) {
   return (
     <span ref={innerRef} className={cn('block truncate rounded-full bg-muted px-3 py-1', className)}>
       {children}
@@ -62,17 +65,27 @@ function PlainPill({ item }: { item: DisplayItem }) {
 }
 
 /**
- * 压缩标记：一行标签。压缩写下的摘要不单独占行（它不是用户发的消息），悬停标记时浮出
- * 一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
+ * 压缩标记：一行带图标的标签，底色与普通系统行一致（维护者 12-22 指令：压缩三态不单独搞一套
+ * 样式，统一 system single 行基础样式 + 图标，compaction-queue-mid-turn §8.4）。它是压缩的完成态，
+ * 接管 ephemeral 的压缩生命周期行。压缩写下的摘要不单独占行（它不是用户发的消息），悬停标记时
+ * 浮出一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
  */
 function CompactMarker({ item }: { item: DisplayItem }) {
   const tokens = item.compactMeta?.summarizedTokenCount;
-  const label = tokens !== undefined ? `上下文已压缩 · ${formatTokens(tokens)} tokens` : '上下文已压缩';
+  const label = tokens !== undefined ? `已压缩上下文 · ${formatTokens(tokens)} tokens` : '已压缩上下文';
   const summary = item.compactSummary;
+  const pill = (
+    <Pill>
+      <span className="inline-flex items-center gap-2">
+        <FoldVerticalIcon className="size-3.5 shrink-0" />
+        {label}
+      </span>
+    </Pill>
+  );
   if (!summary) {
     return (
       <div className={cn('min-w-0', PILL_MAX_WIDTH)} data-testid="compact-marker">
-        <Pill>{label}</Pill>
+        {pill}
       </div>
     );
   }
@@ -80,7 +93,7 @@ function CompactMarker({ item }: { item: DisplayItem }) {
     <HoverCard openDelay={150} closeDelay={100}>
       <HoverCardTrigger asChild>
         <div className={cn('min-w-0 cursor-default', PILL_MAX_WIDTH)} data-testid="compact-marker">
-          <Pill>{label}</Pill>
+          {pill}
         </div>
       </HoverCardTrigger>
       <HoverCardContent
@@ -92,7 +105,7 @@ function CompactMarker({ item }: { item: DisplayItem }) {
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
           <FoldVerticalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="font-medium text-foreground">上下文已压缩</span>
+          <span className="font-medium text-foreground">已压缩上下文</span>
           {tokens !== undefined && (
             <span className="ml-auto text-muted-foreground">压缩了约 {formatTokens(tokens)} tokens</span>
           )}

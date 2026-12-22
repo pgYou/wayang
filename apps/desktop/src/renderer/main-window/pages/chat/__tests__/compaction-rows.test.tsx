@@ -90,7 +90,7 @@ describe('ChatArea: a compaction in the list', () => {
     expect(container.textContent).not.toContain('did A');
     // The marker's own text is a note for the model; the reader sees a label.
     expect(container.textContent).not.toContain('[Context compacted]');
-    expect(byTestId('compact-marker', container).textContent).toBe('上下文已压缩 · 40.4k tokens');
+    expect(byTestId('compact-marker', container).textContent).toBe('已压缩上下文 · 40.4k tokens');
   });
 
   it('the marker keeps its own row: the background before it and after it form separate groups', () => {
@@ -119,7 +119,7 @@ describe('ChatArea: a compaction in the list', () => {
     expect(Array.from(container.querySelectorAll('[data-turn-uuid]')).map((el) => el.getAttribute('data-turn-uuid'))).toEqual(['u-1', 'u-3']);
     // The page never shows the summary text as a message.
     expect(container.textContent).not.toContain('did A');
-    expect(byTestId('compact-marker', container).textContent).toBe('上下文已压缩 · 40.4k tokens');
+    expect(byTestId('compact-marker', container).textContent).toBe('已压缩上下文 · 40.4k tokens');
   });
 
   it('hovering the marker in the list opens the summary it carries', () => {
@@ -133,7 +133,7 @@ describe('ChatArea: a compaction in the list', () => {
       vi.advanceTimersByTime(400);
     });
     const panel = byTestId('compact-summary');
-    expect(panel.textContent).toContain('上下文已压缩');
+    expect(panel.textContent).toContain('已压缩上下文');
     expect(panel.textContent).toContain('did A');
     expect(panel.textContent).not.toContain('[Conversation Summary]');
   });

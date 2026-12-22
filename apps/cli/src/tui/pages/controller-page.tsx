@@ -59,6 +59,11 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
   const compacting = useWayangState<boolean>(
     supervisor.controllerAgent, 'dynamicState.compacting',
   );
+  // A /compact typed during a turn is queued server-side until the turn ends
+  // (compaction-queue-mid-turn); the overlay says so meanwhile.
+  const compactionQueued = useWayangState<boolean>(
+    supervisor.controllerAgent, 'dynamicState.compactionQueued',
+  );
 
   // Pending inquiry from controller
   const pendingInquiry = useWayangState<PendingInquiry | null>(
@@ -132,7 +137,13 @@ export function ControllerPage({ onExit }: ControllerPageProps) {
     if (cmdResult.handled) {
       if (cmdResult.output === '__EXIT__') { onExit(); return; }
       if (cmdResult.action === 'compact') {
-        setOverlay(cmdResult.output ? { kind: 'text', content: cmdResult.output } : null);
+        // A turn in flight: the server only queues the request and runs it once
+        // the turn ends (compaction-queue-mid-turn) — say so; the RPC has no
+        // request timeout, so the promise below still waits for the real run.
+        const queuedBehindTurn = busy || compactionQueued;
+        setOverlay(queuedBehindTurn
+          ? { kind: 'text', content: '本轮结束后压缩', hint: '(esc to dismiss)' }
+          : cmdResult.output ? { kind: 'text', content: cmdResult.output } : null);
         supervisor.controllerAgent.performCompaction()
           .then((result) => setOverlay(
             // Nothing changed and no marker lands in the transcript — say so instead of

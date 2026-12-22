@@ -264,6 +264,24 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
+  it('performCompaction is fire-and-forget: it returns before the server has run the compaction, with no outcome', async () => {
+    // compaction-queue-mid-turn: a request queued behind a turn waits without
+    // bound; the renderer must not be held on it (the 200 s guard misreported
+    // a timeout). The outcome is surfaced by the server's state / list instead.
+    let release!: () => void;
+    const service = makeService();
+    service.registerIpc();
+    await service.start(validConfig);
+    servers[0].compactionGate = new Promise<void>((resolve) => { release = resolve; });
+
+    const result = await invoke(IPC.performCompaction, []);
+    expect(result).toEqual({ ok: true, data: undefined });
+    expect(servers[0].compactionRequests).toBe(1);
+
+    release();
+    await service.stop();
+  });
+
   it('getInitialState returns the full snapshot (10 slices + current status) in an ok envelope', async () => {
     const service = makeService();
     await service.start(validConfig);

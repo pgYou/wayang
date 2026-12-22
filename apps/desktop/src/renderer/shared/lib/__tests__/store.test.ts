@@ -143,6 +143,20 @@ describe('WayangStore boot sequence', () => {
     expect(store.getSlice(SLICE.compacting)).toBe(false);
   });
 
+  it('the compactionQueued slice follows the controller the same way (compaction-queue-mid-turn)', async () => {
+    const bridge = new FakeBridge();
+    bridge.snapshot = readySnapshot({ [SLICE.compactionQueued]: false });
+    const store = new WayangStore(bridge);
+    await store.boot();
+    expect(store.getSlice(SLICE.compactionQueued)).toBe(false);
+    expect(SLICE.compactionQueued).toBe('controllerAgent:dynamicState.compactionQueued');
+    // Queued while a turn runs, then cleared once the gate's compaction is done.
+    bridge.pushState(update('controllerAgent', 'dynamicState.compactionQueued', true));
+    expect(store.getSlice(SLICE.compactionQueued)).toBe(true);
+    bridge.pushState(update('controllerAgent', 'dynamicState.compactionQueued', false));
+    expect(store.getSlice(SLICE.compactionQueued)).toBe(false);
+  });
+
   it('a failed pull is retried until it succeeds', async () => {
     const bridge = new FakeBridge();
     bridge.snapshot = readySnapshot({ [SLICE.busy]: true });
