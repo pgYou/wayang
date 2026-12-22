@@ -183,16 +183,25 @@ describe('e2e: turn index across server restarts', () => {
     // --- Compact after resume: SKIPPED by design. The session has only two
     // turns, so the whole conversation fits the retained verbatim zone
     // (context-manager keepStartIdx === 0 → skip): no marker, no summary
-    // user entry, no summarizer call, nothing appended or truncated. ---
+    // user entry, no summarizer call, nothing truncated. The one row that
+    // does land is the `notice` system entry the server writes for a requested
+    // compaction that had nothing to do (desktop-v1.1.1 compaction-queue). ---
     const convBeforeCompact = s2.state.conversation.length;
     const skipped = await s2.client.request<{ outcome: string }>(METHOD.PERFORM_COMPACTION);
     // The skip is reported back: nothing changed and no row lands in the list,
     // so a client acting for the user has to say so itself.
     expect(skipped.outcome).toBe('skipped');
 
-    // Entry count is exactly unchanged — a real compaction would have
-    // appended marker + summary (and a fallback truncation would shrink it).
-    expect(s2.state.conversation).toHaveLength(convBeforeCompact);
+    // Exactly one entry appended — the notice row and nothing else. A real
+    // compaction would have appended marker + summary (and a fallback
+    // truncation would have shrunk it). The row reaches us via the
+    // conversation subscription, which may trail the RPC response.
+    await s2.waitFor('skipped-compaction notice row', (snapshot) => snapshot.conversation.length === convBeforeCompact + 1);
+    expect(s2.state.conversation).toHaveLength(convBeforeCompact + 1);
+    const notice = s2.state.conversation[s2.state.conversation.length - 1] as { type: string; subtype?: string; content?: string };
+    expect(notice.type).toBe('system');
+    expect(notice.subtype).toBe('notice');
+    expect(notice.content).toContain('上下文还不需要压缩');
     const convJson = JSON.stringify(s2.state.conversation);
     expect(convJson).not.toContain('[Context compacted]'); // no marker entry
     expect(convJson).not.toContain('[Conversation Summary]'); // no summary user entry
