@@ -6,6 +6,7 @@ import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { LINE_BUTTON_CLASS, LineChevron } from '../rows/line-parts';
 import { scrollParent } from '../rows/paired-event-line';
 import { REVEAL_ITEM_EVENT, signalGroupDuration, summarizeSignalGroup } from '../signal-groups';
+import { useNow } from '../workers/use-now';
 import './signal-group.scss';
 
 /**
@@ -25,6 +26,7 @@ export function SignalGroup({
   items,
   open,
   onOpenChange,
+  live = false,
   children,
 }: {
   /** 组 id（组内第一行的 id）：展开状态由 ChatArea 按它记。 */
@@ -33,13 +35,22 @@ export function SignalGroup({
   items: DisplayItem[];
   open: boolean;
   onOpenChange: (id: string, open: boolean) => void;
+  /**
+   * 这一组还在进行中（ChatArea 只给时间线尾部的组）：「历时」从首行走到现在，每 500ms 一拍
+   * （与思考框同节拍）；false 时定格在「末行 − 首行」，不挂定时器。tick 只重渲染组头自己，
+   * children 是同一个 ReactNode，行不跟着重渲染。
+   */
+  live?: boolean;
   children: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
   const summary = useMemo(() => summarizeSignalGroup(items), [items]);
-  const duration = useMemo(() => signalGroupDuration(items), [items]);
+  const now = useNow(live, 500);
+  // live：首行 → now（绝对时间现算，后台/休眠节流后恢复即准）；停表回到 末−首。
+  // 不足 1 秒、时间戳不全不显示——两条口径都在 signalGroupDuration 里。
+  const duration = useMemo(() => signalGroupDuration(items, live ? now : undefined), [items, live, now]);
 
   // 组里的行被要求「看见」（跳转锚点）时展开——事件从那一行冒泡上来。
   useEffect(() => {
@@ -83,6 +94,7 @@ export function SignalGroup({
       className="wayang-signal-group flex flex-col"
       data-testid="signal-group"
       data-state={open ? 'open' : 'closed'}
+      data-live={live ? 'true' : 'false'}
     >
       <div ref={sentinelRef} aria-hidden className="h-0" />
       {/* 吸顶偏移为 0：滚动容器的 padding-top（24px）已经把组头顶在 header 下沿那 24px 渐隐
