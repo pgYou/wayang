@@ -40,6 +40,8 @@ export class LoopbackServer {
   shutdownRequests = 0;
   /** Manual compaction requests (issue 128), as received. */
   compactionRequests = 0;
+  /** When set, perform_compaction answers only once this resolves (a compaction that is still running / queued). */
+  compactionGate: Promise<void> | null = null;
   private readonly serverListeners = new Set<(event: { data: unknown }) => void>();
   private readonly childListeners = new Set<(message: unknown) => void>();
   private readonly exitListeners: Array<(code: number | null) => void> = [];
@@ -116,9 +118,10 @@ export class LoopbackServer {
       this.listLocates.push({ list: params.list, ...(params.id !== undefined && { id: String(params.id) }), ...(params.turnId !== undefined && { turnId: String(params.turnId) }) });
       return { cursor: null, found: true };
     });
-    this.rpc.register(METHOD.PERFORM_COMPACTION, () => {
+    this.rpc.register(METHOD.PERFORM_COMPACTION, async () => {
       this.compactionRequests += 1;
-      return {};
+      if (this.compactionGate) await this.compactionGate;
+      return { outcome: 'summarized' };
     });
     this.rpc.register(METHOD.SHUTDOWN, () => {
       this.shutdownRequests += 1;

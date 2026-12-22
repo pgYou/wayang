@@ -26,6 +26,8 @@ export enum ESystemSubtype {
   Inquiry = 'inquiry',
   /** Controller turn aborted by the user (ESC) mid-stream — not a failure. */
   Interrupted = 'interrupted',
+  /** Informational notice to the user (e.g. a requested compaction had nothing to do) — display only, not a failure. */
+  Notice = 'notice',
 }
 
 /** SignalEntry event kind — worker notifications delivered to Controller. */

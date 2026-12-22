@@ -14,7 +14,11 @@ function createMocks() {
     })()),
     needsCompaction: vi.fn().mockReturnValue(false),
     hasCompactionInFlight: vi.fn().mockReturnValue(false),
+    hasCompactionQueued: vi.fn().mockReturnValue(false),
+    settleQueuedCompaction: vi.fn(),
+    failQueuedCompaction: vi.fn(),
     reportError: vi.fn(),
+    consumeReportedCompactionFailure: vi.fn().mockReturnValue(false),
   };
   const heartbeat: HeartbeatProvider = {
     getRunningCount: vi.fn().mockReturnValue(0),
@@ -177,6 +181,155 @@ describe('ControllerLoop', () => {
 
     expect(performCompaction).not.toHaveBeenCalled();
     expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Compaction in flight, waiting for it before processing signals');
+  });
+
+  // --- compaction-queue-mid-turn: a request queued during a turn runs at the gate, before any signal ---
+
+  it('a request queued during a turn compacts before anything is dequeued, and its waiters get that run\'s outcome', async () => {
+    const outcome = { outcome: 'summarized' };
+    const order: string[] = [];
+    const performCompaction = vi.fn().mockImplementation(async () => { order.push('compact'); return outcome; });
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionQueued.mockReturnValue(true);
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      order.push('dequeue');
+      mocks.ctx.abortController.abort();
+      return [];
+    });
+
+    await createLoop(mocks).start();
+
+    // Compaction first, dequeue after — a message sent during the turn is processed on the compacted context.
+    expect(order).toEqual(['compact', 'dequeue']);
+    expect(mocks.controllerAgent.settleQueuedCompaction).toHaveBeenCalledWith(outcome);
+    expect(mocks.controllerAgent.failQueuedCompaction).not.toHaveBeenCalled();
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Compaction queued during the last turn, running it now');
+    expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Context full, triggering compaction');
+  });
+
+  it('one compaction satisfies the automatic and the queued manual case alike', async () => {
+    const outcome = { outcome: 'summarized' };
+    const performCompaction = vi.fn().mockResolvedValue(outcome);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionQueued.mockReturnValue(true);
+    mocks.controllerAgent.needsCompaction.mockReturnValue(true);
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return [];
+    });
+
+    await createLoop(mocks).start();
+
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.controllerAgent.settleQueuedCompaction).toHaveBeenCalledTimes(1);
+    // The automatic case keeps its regular log line (the first iteration is the cold start).
+    expect(mocks.ctx.logger.info).toHaveBeenCalledWith('Cold-start: inherited context exceeds budget, compacting');
+    expect(mocks.ctx.logger.info).not.toHaveBeenCalledWith('Compaction queued during the last turn, running it now');
+  });
+
+  it('does not go back to sleep while a request is queued after a turn: the next gate runs it right away', async () => {
+    const performCompaction = vi.fn().mockResolvedValue({ outcome: 'summarized' });
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    const signals = [{ id: '1', source: 'user', type: 'input', payload: { text: 'hello' } }];
+    let dequeues = 0;
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      dequeues += 1;
+      return dequeues === 1 ? signals : [];
+    });
+    // Not queued at the first gate; queued during the turn (true after run() and at the next
+    // gate); cleared once the gate's compaction settled it.
+    mocks.controllerAgent.hasCompactionQueued
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false);
+    mocks.signalQueue.waitForSignal.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return Promise.resolve();
+    });
+
+    await createLoop(mocks).start();
+
+    expect(mocks.controllerAgent.run).toHaveBeenCalledWith(signals);
+    // No wait between the turn and the compaction: the one wait comes after it.
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.signalQueue.waitForSignal).toHaveBeenCalledTimes(1);
+  });
+
+  it('when the gate compaction throws, the queued waiters are failed and the error still reaches the loop catch', async () => {
+    const err = new Error('summarizer down');
+    const performCompaction = vi.fn().mockRejectedValue(err);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionQueued.mockReturnValue(true);
+    // Nothing is dequeued on this path (the gate throws first): stop the loop
+    // from the loop's own catch, the way a shutdown would.
+    mocks.controllerAgent.reportError.mockImplementation(() => mocks.ctx.abortController.abort());
+
+    await createLoop(mocks).start();
+
+    expect(mocks.controllerAgent.failQueuedCompaction).toHaveBeenCalledWith(err);
+    expect(mocks.controllerAgent.settleQueuedCompaction).not.toHaveBeenCalled();
+    expect(mocks.controllerAgent.reportError).toHaveBeenCalledTimes(1);
+    expect(mocks.signalQueue.dequeueUnread).not.toHaveBeenCalled();
+  });
+
+  it('a turn that throws does not drop the request queued during it: the next gate compacts and settles the waiters', async () => {
+    const outcome = { outcome: 'summarized' };
+    const order: string[] = [];
+    const performCompaction = vi.fn().mockImplementation(async () => { order.push('compact'); return outcome; });
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    const signals = [{ id: '1', source: 'user', type: 'input', payload: { text: 'hello' } }];
+    let dequeues = 0;
+    mocks.signalQueue.dequeueUnread.mockImplementation(() => {
+      dequeues += 1;
+      return dequeues === 1 ? signals : [];
+    });
+    // Queued while the turn ran (the user hit /compact), and still queued when
+    // the loop comes back from the catch; cleared once the gate settled it.
+    let queued = false;
+    mocks.controllerAgent.hasCompactionQueued.mockImplementation(() => queued);
+    mocks.controllerAgent.run.mockImplementation(async () => {
+      queued = true;
+      order.push('turn failed');
+      throw new Error('model down');
+    });
+    mocks.controllerAgent.reportError.mockImplementation(() => { order.push('reportError'); });
+    mocks.controllerAgent.settleQueuedCompaction.mockImplementation(() => { queued = false; });
+    mocks.signalQueue.waitForSignal.mockImplementation(() => {
+      mocks.ctx.abortController.abort();
+      return Promise.resolve();
+    });
+
+    await createLoop(mocks).start();
+
+    expect(order).toEqual(['turn failed', 'reportError', 'compact']);
+    // The failed turn is reported once, not retried; its queued request still ran.
+    expect(mocks.controllerAgent.run).toHaveBeenCalledTimes(1);
+    expect(mocks.controllerAgent.reportError).toHaveBeenCalledTimes(1);
+    expect(mocks.controllerAgent.reportError).toHaveBeenCalledWith('model down');
+    expect(performCompaction).toHaveBeenCalledTimes(1);
+    expect(mocks.controllerAgent.settleQueuedCompaction).toHaveBeenCalledWith(outcome);
+    expect(mocks.controllerAgent.failQueuedCompaction).not.toHaveBeenCalled();
+    // Compacted before anything else was dequeued; then to sleep.
+    expect(dequeues).toBe(2);
+    expect(mocks.signalQueue.waitForSignal).toHaveBeenCalledTimes(1);
+  });
+
+  it('a compaction the user requested while idle writes one error line: the gate joining it does not report again', async () => {
+    const err = new Error('summarizer down');
+    const performCompaction = vi.fn().mockRejectedValue(err);
+    (mocks.controllerAgent as typeof mocks.controllerAgent & { performCompaction: typeof performCompaction }).performCompaction = performCompaction;
+    mocks.controllerAgent.hasCompactionInFlight.mockReturnValue(true);
+    // requestCompaction() already wrote the line for this failure.
+    mocks.controllerAgent.consumeReportedCompactionFailure.mockReturnValue(true);
+    // Stop the loop from its own catch, the way a shutdown would.
+    mocks.ctx.logger.error.mockImplementation(() => mocks.ctx.abortController.abort());
+
+    await createLoop(mocks).start();
+
+    expect(mocks.controllerAgent.consumeReportedCompactionFailure).toHaveBeenCalledWith(err);
+    expect(mocks.controllerAgent.reportError).not.toHaveBeenCalled();
+    expect(mocks.ctx.logger.error).toHaveBeenCalledTimes(1);
   });
 
   it('should emit controller:loop-start and controller:loop-end hooks', async () => {

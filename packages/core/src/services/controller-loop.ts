@@ -87,12 +87,19 @@ export class ControllerLoop {
         // CLI's /compact) is awaited unconditionally — the threshold is not
         // the point: a turn started against the pre-compaction context would
         // write that stale prompt size over the fresh estimate when it ends.
+        // So is a request queued during the last turn: the user asked for a
+        // compaction while the controller was busy, and it runs here, before
+        // any signal is dequeued — one run satisfies the automatic and the
+        // manual case alike.
         const coldStart = firstIteration;
         firstIteration = false;
         const inFlight = controllerAgent.hasCompactionInFlight();
         const needsCompaction = controllerAgent.needsCompaction();
-        if (inFlight || needsCompaction) {
-          if (inFlight && !needsCompaction) {
+        const queued = controllerAgent.hasCompactionQueued();
+        if (inFlight || needsCompaction || queued) {
+          if (queued && !needsCompaction) {
+            ctx.logger.info('Compaction queued during the last turn, running it now');
+          } else if (inFlight && !needsCompaction) {
             ctx.logger.info('Compaction in flight, waiting for it before processing signals');
           } else {
             ctx.logger.info(
@@ -102,7 +109,15 @@ export class ControllerLoop {
             );
           }
           // Re-entrant: joins the run in flight instead of starting another.
-          await controllerAgent.performCompaction();
+          try {
+            const result = await controllerAgent.performCompaction();
+            // Only now, with the compaction done, is the queued request
+            // satisfied — its waiters get this run's outcome.
+            controllerAgent.settleQueuedCompaction(result);
+          } catch (err) {
+            controllerAgent.failQueuedCompaction(err instanceof Error ? err : new Error(String(err)));
+            throw err;
+          }
         }
 
         const signals = signalQueue.dequeueUnread();
@@ -124,6 +139,12 @@ export class ControllerLoop {
 
         hooks.emit('controller:loop-end', { lastWakeAt: this.lastWakeAt });
 
+        // A compaction queued during the turn just ended does not wait for
+        // the next signal: loop straight back to the gate and run it. No race
+        // with a request landing after this check — a request is only queued
+        // while a turn is in flight, and the turn ended above.
+        if (controllerAgent.hasCompactionQueued()) continue;
+
         await signalQueue.waitForSignal();
       } catch (err) {
         if (ctx.abortController.signal.aborted) break;
@@ -136,8 +157,10 @@ export class ControllerLoop {
           'Controller loop error',
         );
 
-        // Surface the error in the UI as a system entry in conversation
-        controllerAgent.reportError(friendly);
+        // Surface the error in the UI as a system entry in conversation —
+        // unless a compaction the user requested while idle already did (the
+        // gate joined that run): one error line per failed compaction.
+        if (!controllerAgent.consumeReportedCompactionFailure(err)) controllerAgent.reportError(friendly);
 
         await new Promise((r) => setTimeout(r, 1000));
       }

@@ -432,7 +432,14 @@ export class SessionService {
     });
     typedHandle(IPC.getAppInfo, router, () => this.deps.appInfo);
     typedHandle(IPC.listSkills, router, () => this.listSkills());
-    typedHandle(IPC.performCompaction, router, () => this.requireSupervisor().controllerAgent.performCompaction());
+    // 发出即返回（compaction-queue-mid-turn）：一轮进行中的请求要排到本轮结束后才跑，等待没有
+    // 上界，renderer 不等它。成败不靠返回值：成功 = 列表里的压缩行，skipped / 失败 = core 写的
+    // 系统提示行 / 错误行；这里的 reject 只剩「请求没送到 server」一种，记日志。
+    typedHandle(IPC.performCompaction, router, () => {
+      void this.requireSupervisor().controllerAgent.performCompaction().catch((err: unknown) => {
+        this.log.error('perform_compaction request failed', { detail: err instanceof Error ? err.message : String(err) });
+      });
+    });
   }
 
   private unregisterIpc(): void {

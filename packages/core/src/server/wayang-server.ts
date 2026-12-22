@@ -305,9 +305,11 @@ export async function runWayangServer(
   });
 
   rpc.register(METHOD.PERFORM_COMPACTION, async () => {
-    const result = await supervisor.controllerAgent.performCompaction();
-    // The outcome travels to the caller: on `skipped` nothing changed and no
-    // marker lands in the list, so a UI acting for the user has to say so.
+    // On the user's behalf: runs right away when idle, or after the turn in
+    // flight ends (queued) — this call resolves either way once it ran, so
+    // a client that waits (the CLI's /compact) still gets the outcome. On
+    // `skipped` nothing changed and no marker lands in the list.
+    const result = await supervisor.controllerAgent.requestCompaction();
     return { outcome: result.outcome };
   });
 

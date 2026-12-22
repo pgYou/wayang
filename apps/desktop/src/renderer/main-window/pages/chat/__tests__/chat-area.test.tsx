@@ -6,7 +6,8 @@ import type { ControllerSignal, ConversationEntry, UserEntry } from '@wayang-ai/
 import { EEntryType, ESignalSubtype, type AssistantEntry, type SignalEntry, type SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
-import { ChatArea, useAtBottom } from '@/renderer/main-window/pages/chat/chat-area';
+import { ChatArea } from '@/renderer/main-window/pages/chat/chat-area';
+import { useAtBottom } from '@/renderer/main-window/pages/chat/use-at-bottom';
 
 /** A conversation slice value as the server sends it: a tail page (issue 124). */
 const page = (entries: unknown[]): unknown => ({ entries, pending: null, before: null, after: null, found: true });

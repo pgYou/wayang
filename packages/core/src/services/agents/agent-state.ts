@@ -46,6 +46,12 @@ export interface AgentDynamicState {
    */
   currentTurn: TurnEnvelope | null;
   compacting?: boolean;
+  /**
+   * A compaction the user asked for while a turn was running (the context
+   * ring's button, /compact): it runs at the loop's gate once the turn ends.
+   * Ephemeral, never persisted. Not `compacting` — nothing runs until then.
+   */
+  compactionQueued?: boolean;
   contextUsage: ContextUsage | null;
 }
 
