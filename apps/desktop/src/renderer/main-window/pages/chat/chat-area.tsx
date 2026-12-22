@@ -13,6 +13,8 @@ import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
 import { useBackgroundFill } from './use-background-fill';
 import { registerScrollToBottom, setAtBottomState } from './use-at-bottom';
 import { useLiveGroupId } from './use-live-group-id';
+import { useCompactionLifecycle } from './use-compaction-lifecycle';
+import { CompactionLifecycleRow } from './parts/compaction-lifecycle-row';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
@@ -130,6 +132,9 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
   // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
   const liveGroupId = useLiveGroupId(blocks, busy);
+  // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
+  // 标记行落位即退场。有它的时候不再画进行中圆点——同一件事不画两遍。
+  const compaction = useCompactionLifecycle(conversation.entries);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
     setOpenGroups((prev) => {
@@ -207,7 +212,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const liveHasOutput = lastLive.some(
     (section) => section.kind === 'content' || section.kind === 'tool_call' || section.kind === 'tool_result',
   );
-  const showBusy = (busy || compacting) && !liveHasOutput;
+  const showBusy = (busy || compacting) && !liveHasOutput && !compaction;
 
   const isEmpty =
     conversationItems.length === 0 &&
@@ -278,6 +283,8 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
               )}
               {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
                   只跳动圆点，不带文案。 */}
+              {/* 压缩生命周期行：等待压缩 / 压缩中，紧跟流式行——标记行落位也在这个位置，由它接管。 */}
+              {compaction && <CompactionLifecycleRow lifecycle={compaction} />}
               {showBusy && (
                 <div data-testid="busy-indicator">
                   <LoadingDots />

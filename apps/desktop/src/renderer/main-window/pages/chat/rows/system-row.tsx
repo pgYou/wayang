@@ -13,7 +13,7 @@ export interface SystemRowProps {
   item: DisplayItem;
   className?: string;
   /**
-   * `pill`（默认）：居中胶囊条，给「上下文已压缩」这类短标记用的。
+   * `pill`（默认）：居中胶囊条，给「已压缩上下文」这类短标记用的。
    * `result`：worker 会话里的收尾条目（任务结果 / 出错）——它们的内容是整段结果摘要，
    * 塞进胶囊就成了一个居中的大药丸；改成左对齐的一块：一行小标题 + 正文。
    * 其余子类型（压缩标记、提问记录…）不受影响，仍是胶囊。
@@ -62,17 +62,26 @@ function PlainPill({ item }: { item: DisplayItem }) {
 }
 
 /**
- * 压缩标记：一行标签。压缩写下的摘要不单独占行（它不是用户发的消息），悬停标记时浮出
- * 一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
+ * 压缩标记：一行带图标的标签，比普通系统行醒目一点（它是压缩的完成态，接管 ephemeral 的
+ * 压缩生命周期行，compaction-queue-mid-turn §8）。压缩写下的摘要不单独占行（它不是用户发的
+ * 消息），悬停标记时浮出一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
  */
 function CompactMarker({ item }: { item: DisplayItem }) {
   const tokens = item.compactMeta?.summarizedTokenCount;
-  const label = tokens !== undefined ? `上下文已压缩 · ${formatTokens(tokens)} tokens` : '上下文已压缩';
+  const label = tokens !== undefined ? `已压缩上下文 · ${formatTokens(tokens)} tokens` : '已压缩上下文';
   const summary = item.compactSummary;
+  const pill = (
+    <Pill className="bg-primary/10 font-medium text-foreground">
+      <span className="inline-flex items-center gap-2">
+        <FoldVerticalIcon className="size-3.5 shrink-0" />
+        {label}
+      </span>
+    </Pill>
+  );
   if (!summary) {
     return (
       <div className={cn('min-w-0', PILL_MAX_WIDTH)} data-testid="compact-marker">
-        <Pill>{label}</Pill>
+        {pill}
       </div>
     );
   }
@@ -80,7 +89,7 @@ function CompactMarker({ item }: { item: DisplayItem }) {
     <HoverCard openDelay={150} closeDelay={100}>
       <HoverCardTrigger asChild>
         <div className={cn('min-w-0 cursor-default', PILL_MAX_WIDTH)} data-testid="compact-marker">
-          <Pill>{label}</Pill>
+          {pill}
         </div>
       </HoverCardTrigger>
       <HoverCardContent
@@ -92,7 +101,7 @@ function CompactMarker({ item }: { item: DisplayItem }) {
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs">
           <FoldVerticalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="font-medium text-foreground">上下文已压缩</span>
+          <span className="font-medium text-foreground">已压缩上下文</span>
           {tokens !== undefined && (
             <span className="ml-auto text-muted-foreground">压缩了约 {formatTokens(tokens)} tokens</span>
           )}

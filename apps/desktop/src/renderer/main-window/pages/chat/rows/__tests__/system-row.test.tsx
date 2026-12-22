@@ -114,10 +114,16 @@ describe('SystemRow (centred pill)', () => {
       }),
     );
     const marker = byTestId('compact-marker', container);
-    expect(marker.textContent).toBe('上下文已压缩 · 40.4k tokens');
+    expect(marker.textContent).toBe('已压缩上下文 · 40.4k tokens');
     expect(container.textContent).not.toContain('[Context compacted]');
     expect(container.textContent).not.toContain('did A');
-    expect(pill().className).toContain('truncate');
+    const markerPill = marker.querySelector('.rounded-full') as HTMLElement;
+    expect(markerPill.className).toContain('truncate');
+    // The finished state is the louder one (compaction-queue-mid-turn §8): an icon leads the title,
+    // and the pill is tinted rather than the plain system grey.
+    expect(markerPill.querySelector('svg')).not.toBeNull();
+    expect(markerPill.className).toContain('bg-primary/10');
+    expect(markerPill.className).not.toContain('bg-muted');
   });
 
   it('hovering the marker opens the summary in a panel of its own that scrolls inside', () => {
@@ -139,7 +145,7 @@ describe('SystemRow (centred pill)', () => {
     });
     const panel = byTestId('compact-summary');
     expect(container.contains(panel)).toBe(false);
-    expect(panel.textContent).toContain('上下文已压缩');
+    expect(panel.textContent).toContain('已压缩上下文');
     expect(panel.textContent).toContain('40.4k');
     expect(panel.textContent).toContain('did A');
     expect(panel.textContent).toContain('saw B');
@@ -156,7 +162,7 @@ describe('SystemRow (centred pill)', () => {
   it('a marker whose summary is not loaded is a plain label with nothing to open', () => {
     render(item({ subtype: ESystemSubtype.Compact, content: '[Context compacted] …', compactMeta: {} }));
     const marker = byTestId('compact-marker', container);
-    expect(marker.textContent).toBe('上下文已压缩');
+    expect(marker.textContent).toBe('已压缩上下文');
     expect(marker.hasAttribute('data-state')).toBe(false);
   });
 

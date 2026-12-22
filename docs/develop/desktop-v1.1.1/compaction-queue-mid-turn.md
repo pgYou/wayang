@@ -112,3 +112,37 @@ fd1a059 的修复靠 `predatesLastCompaction`（`packages/core/src/services/conv
 - `use-conversation-stream.ts:13` 注释「2000 = 首屏 + 9 批」→「1000 = 首屏 200 + 4×200」。
 - 「中间过程」历时：CHANGELOG 第 2 条与 PR 正文第 2 条的「结束定格」改为实际口径——停表后回到「末行−首行」，数字可能小幅回跳（`elapsed-timer-realtime.md` §3.5；代码与测试不改）。
 - `chat-area.tsx`：`useTasks()` 改布尔订阅 `useTasksInFlight()`；`liveGroupId` 抽成 `use-live-group-id.ts`；`useAtBottom` 模块级状态抽成 `use-at-bottom.ts`（为逼近 ≤300 行的纯移动）。
+
+## 8. 生命周期临时行（ephemeral 层）
+
+对话列表尾部多一行只在压缩进行期间存在的信号行：等待压缩 → 压缩中（走表）→ 标记行落位即退场。
+它不进 `conversation`，不落盘；完成态仍由持久层的 compact 标记行承载。
+
+### 8.1 状态映射（`use-compaction-lifecycle.ts`）
+
+| `compactionQueued` | `compacting` | 尾部标记行 | 行 | 说明 |
+|---|---|---|---|---|
+| true | false | — | 「等待压缩 · 本轮结束后执行」 | 一轮进行中点了压缩 / `/compact`（§2.1） |
+| true / false | true | 未落位 | 「压缩中…」· 历时（500ms 一拍） | 自动或手动压缩真正在跑；`compacting` 优先于 `queued`（一次压缩两满足，§2.2） |
+| * | true | 已落位 | **无** | 标记行接管——同一拍退场，不与标记行并存 |
+| true | false | 已落位 | **无** | 排队标记在压缩结束之后才清（`settleQueuedCompaction`），这一拍不回「等待压缩」（`Track.ran`） |
+| false | false | — | 无 | 空闲；切会话 / 重启切片归零也落在这里 |
+| false | true→false | 无标记 | 无 | skipped（server 写 Notice 行）/ 失败（Error 行）路径已有，不另造行 |
+
+走表起点是本地记的「`compacting` 翻 true 那一刻」（server 不报开始时间；冷启动压缩已在进行中时列表挂载即为起点）。行有显示时进行中圆点（`busy-indicator`）不画——同一件事不画两遍。
+
+### 8.2 为什么放 ephemeral 层
+
+- 行的内容全由切片派生，没有可持久化的实体：排队、压缩中都是过程态，写进 `conversation` 就得再写「删掉」的语义（core/protocol 不碰）。
+- 挂载位置与流式行、待处理段同一层（`chat-area.tsx` blocks 之外）：`buildSignalGroups` 只作用于已提交会话，ephemeral 行永远不会被折进「中间过程」组。
+- 派生方式沿用 `use-live-group-id.ts`（切片 → 布尔），只多一份「上一拍」的记忆（起点、基线、`ran`），用 React 渲染期派生 state 的写法，当次提交即生效。
+
+### 8.3 标记行接管：衔接时序
+
+实测（core，只读核对）：`runCompaction` 里 `compactContext` 先 `appendEntries([marker])`（`context-manager.ts`），`finally` 才置 `dynamicState.compacting=false`（`agent-base.ts`）；两条 `STATE_EVENT` 由 server 同步顺序发出（`wayang-server.ts` SUBSCRIBE 回调），store 逐条同步应用。因此渲染侧会先看到「标记已在、`compacting` 仍为 true」的一拍——行必须在这一拍就退场，否则与标记行同帧并存。测试 `compaction-lifecycle.test.tsx` 按此顺序锁定：标记落位的那次提交里行已不在；`compacting` 翻 false、`queued` 仍 true 的一拍不回「等待压缩」。
+
+反向顺序（`compacting` 先翻 false、标记后到）未在 core 观察到；若出现，行先退场、标记后到，中间空一拍、不会并存（测试同样覆盖）。skipped / 截断回退（`truncateHistoryHalf`）不写标记，行在 `compacting` 翻 false 时直接退场。
+
+### 8.4 标记行强化（`system-row.tsx` `CompactMarker`）
+
+完成态视觉上更醒目：图标（`FoldVerticalIcon`）+ 标题「已压缩上下文 · N tokens」，胶囊底色 `bg-primary/10`、字色 foreground（普通系统行仍是 `bg-muted`）；悬停面板表头同步改「已压缩上下文」。既有断言（`system-row.test.tsx`、`compaction-rows.test.tsx`）按新文案校准。

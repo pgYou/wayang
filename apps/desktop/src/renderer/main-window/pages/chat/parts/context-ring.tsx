@@ -77,7 +77,7 @@ const RING_LINE_WIDTH = 2;
  *   可点 / 排队中（一轮进行中点下去——server 只记标记，本轮结束后才压缩；按钮禁用、文案
  *   「本轮结束后压缩」，由 dynamicState.compactionQueued 推来）/ 压缩中（server 真正在压缩，
  *   不论是循环自己触发的还是这个按钮触发的；「压缩中…」，issue 101）。IPC 发出即返回、不等结果：
- *   成功 = 列表里多出的那一行「上下文已压缩」，skipped / 失败 = server 写的系统提示行 / 错误行；
+ *   成功 = 列表里多出的那一行「已压缩上下文」，skipped / 失败 = server 写的系统提示行 / 错误行；
  *   这里只剩「请求没送到 server」一种失败才弹提示。
  */
 export function ContextRing({
