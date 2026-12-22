@@ -85,6 +85,21 @@ describe('SecurityGuard — navigation lock', () => {
     expect(electronState.openExternal).toHaveBeenCalledWith('https://github.com/pgYou/wayang');
   });
 
+  it('target="_blank" with an upper-case scheme still opens: URL parsing normalises the protocol', () => {
+    const { windowOpenHandler } = installed();
+    expect(windowOpenHandler('HTTPS://EVIL.COM/x')).toEqual({ action: 'deny' });
+    expect(electronState.openExternal).toHaveBeenCalledTimes(1);
+    expect(electronState.openExternal).toHaveBeenCalledWith('https://evil.com/x');
+  });
+
+  it('target="_blank" hands the OS the normalised href, never the raw string (leading whitespace / newline)', () => {
+    const { windowOpenHandler } = installed();
+    expect(windowOpenHandler('  https://evil.com\n')).toEqual({ action: 'deny' });
+    expect(electronState.openExternal).toHaveBeenCalledTimes(1);
+    expect(electronState.openExternal).toHaveBeenCalledWith('https://evil.com/');
+    expect(electronState.openExternal).toHaveBeenCalledWith(expect.not.stringContaining('\n'));
+  });
+
   it('target="_blank" with a non-http(s) URL is dropped: no browser, no window, no throw', () => {
     const { windowOpenHandler } = installed();
     for (const url of [

@@ -29,6 +29,8 @@
 
 用解析而不是正则：原 `/^https?:\/\//` 会漏掉 `HTTPS://…`（大写 scheme），`new URL` 会把 protocol 归一到小写；同时 `javascript:` 这类永远到不了 `openExternal`。与 controller 读门同思路——先定边界再放行。
 
+门通过后送出的是解析后的 `parsed.href` 而不是原始串：保证「校验的对象 == 送出的对象」，`"  https://evil.com\n"` 这类带前导空白 / 换行的输入到不了 OS（审查次要 ①）。
+
 ### ② 汇流：`openOutsideApp(url)`
 
 ```ts
@@ -50,7 +52,7 @@ contents.setWindowOpenHandler(({ url }) => {
 });
 ```
 
-`deny` 不变（issue 期望 3：不影响应用内其他交互；弹窗依旧一个不开），只是 deny 之前把 http(s) 的交给系统浏览器。应用保持前台（`openExternal` 不抢焦点）。
+`deny` 不变（issue 期望 3：不影响应用内其他交互；弹窗依旧一个不开），只是 deny 之前把 http(s) 的交给系统浏览器。焦点：`shell.openExternal` 在 macOS 的 `activate` 选项默认为 `true`（Electron `shell.md`），实现没有传 `{ activate: false }`，所以点链接后系统浏览器会切到前台、应用退到后台——Windows / Linux 的默认浏览器同样会抢焦点。这是预期行为（用户点链接就是想看链接），不额外改。
 
 ### 不做的事
 

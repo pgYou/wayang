@@ -26,12 +26,14 @@ function isInternalUrl(url: string): boolean {
  * The URL to hand to the system browser, or null when it must not leave the
  * app. Only http(s) survives — parsed, not regex-matched, so `javascript:`,
  * `file:`, custom schemes and malformed URLs all fall through before they
- * reach `shell.openExternal` (which would happily run them).
+ * reach `shell.openExternal` (which would happily run them). Returns the parsed
+ * `href`, not the input, so the string handed to the OS is exactly the one that
+ * was validated (no leading whitespace / embedded newlines pass through).
  */
 function externalBrowserUrl(url: string): string | null {
   try {
-    const { protocol } = new URL(url);
-    return protocol === 'http:' || protocol === 'https:' ? url : null;
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
   } catch {
     return null;
   }
