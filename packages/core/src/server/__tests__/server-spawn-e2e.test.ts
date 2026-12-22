@@ -13,21 +13,47 @@
  *
  * Requires `npm run build` (dist/cli.js). If dist is missing the suite skips
  * rather than failing, so `vitest run` stays usable on a fresh checkout.
+ * CLI_PATH is resolved from this file's location (not cwd), so the suite runs
+ * identically from the repo root and from `packages/core` (turbo's cwd).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
 import type { TransportErrorEvent } from '@wayang-ai/protocol/rpc/transport';
+import type { ListChange } from '@wayang-ai/protocol';
 import { startFakeProvider, isControllerRequest, type FakeProvider } from '@/__tests__/fake-openai-provider';
 
-const CLI_PATH = join(process.cwd(), 'apps', 'cli', 'dist', 'cli.js');
+// packages/core/src/server/__tests__ → repo root
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(HERE, '..', '..', '..', '..', '..');
+const CLI_PATH = join(REPO_ROOT, 'apps', 'cli', 'dist', 'cli.js');
 const HAS_BUILD = existsSync(CLI_PATH);
+
+/**
+ * process.env minus the host-specific variables that must not leak into the
+ * child: Wayang / Anthropic / OpenAI settings (they would override the
+ * fixture config) and proxies (the fake provider is on 127.0.0.1). Everything
+ * else (PATH, HOME, TMPDIR, LANG, NODE_*) is passed through untouched.
+ */
+const HOST_ENV_PREFIXES = ['WAYANG_', 'ANTHROPIC_', 'OPENAI_'];
+const HOST_ENV_PROXY = /^(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY)$/i;
+
+function childEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (HOST_ENV_PREFIXES.some((prefix) => key.startsWith(prefix)) || HOST_ENV_PROXY.test(key)) continue;
+    env[key] = value;
+  }
+  return env;
+}
 
 let provider: FakeProvider;
 let root: string;
@@ -85,7 +111,7 @@ async function spawnServer(extraArgs: string[] = []): Promise<SpawnedServer> {
       '--log-level', 'silent',
       ...extraArgs,
     ],
-    { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } },
+    { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv() },
   );
 
   let stderrText = '';
@@ -145,18 +171,19 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
     expect(status.pending).toBe(0);
 
     // --- submit_input drives the controller; reply arrives via notification ---
-    const conversationSeen: unknown[] = [];
+    // STATE_EVENT.data is a ListChange delta ({appended}/{pending}/{committed});
+    // the controller's reply lands as a committed assistant entry.
+    const changes: ListChange[] = [];
     srv.client.on(NOTIFY.STATE_EVENT, (params) => {
-      if (params.target === 'controllerAgent') conversationSeen.push(params.data);
+      if (params.target === 'controllerAgent') changes.push(params.data as ListChange);
     });
     await srv.client.request(METHOD.SUBSCRIBE, { target: 'controllerAgent', path: 'conversation' });
     await srv.client.request(METHOD.SUBMIT_INPUT, { text: 'hello over a real pipe' });
 
-    await waitFor(() => {
-      const conversation = conversationSeen.at(-1) as unknown[] | undefined;
-      return Array.isArray(conversation)
-        && conversation.some((e) => JSON.stringify(e).includes('ok.'));
-    }, 'controller reply reaches the client over stdio');
+    await waitFor(
+      () => changes.some((change) => change.committed?.type === 'assistant' && change.committed.message.content === 'ok.'),
+      'controller reply reaches the client over stdio',
+    );
 
     // --- shutdown: the child must exit 0 by itself ---
     await srv.client.request(METHOD.SHUTDOWN);
@@ -191,7 +218,7 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
         '--log-level', 'silent',
         '--session', 'resume:does-not-exist',
       ],
-      { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } },
+      { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv() },
     );
 
     let stderrText = '';
