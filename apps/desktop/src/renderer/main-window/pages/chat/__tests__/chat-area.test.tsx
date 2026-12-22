@@ -882,3 +882,90 @@ describe('ChatArea scroll lock', () => {
     expect(scroller.scrollTop).toBe(bottom());
   });
 });
+
+/**
+ * 走表的组（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）：只有时间线尾部的组在
+ * controller busy 或任务在途（running/pending）时 live；正文回复一 commit 它就不再是尾组，停表。
+ */
+describe('ChatArea live group', () => {
+  let root: Root;
+  let container: HTMLElement;
+  const stamp = '2026-01-01T00:00:00.000Z';
+  const base = { parentUuid: null, sessionId: 's-1', timestamp: stamp };
+  const proseEntry = (n: number): AssistantEntry =>
+    ({ ...base, type: EEntryType.Assistant, uuid: `a-${n}`, message: { role: 'assistant', content: '两件事都做完了。' } }) as AssistantEntry;
+  const signalEntry = (n: number): SignalEntry =>
+    ({
+      ...base,
+      type: EEntryType.Signal,
+      uuid: `s-${n}`,
+      subtype: ESignalSubtype.WorkerStarted,
+      workerId: 'w1',
+      workerType: 'puppet',
+      emoji: '🧸',
+      taskId: 't1',
+      taskTitle: '清理日志库',
+      content: '',
+    }) as SignalEntry;
+  const GROUP = [signalEntry(2), signalEntry(3)];
+  const setTasks = (running: unknown[], pending: unknown[]): void => {
+    wayangStore.applyState({ target: 'engine', path: 'tasks.running', data: running });
+    wayangStore.applyState({ target: 'engine', path: 'tasks.pending', data: pending });
+  };
+  const liveStates = (): (string | null)[] => allByTestId('signal-group', container).map((group) => group.getAttribute('data-live'));
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    setConversation([]);
+    setTasks([], []);
+  });
+
+  it('busy: the trailing group ticks; once a prose reply lands after it, the group is no longer live', () => {
+    act(() => {
+      root.render(<ChatArea busy />);
+    });
+    act(() => {
+      setConversation([userEntry(1), ...GROUP]);
+    });
+    expect(liveStates()).toEqual(['true']);
+
+    act(() => {
+      setConversation([userEntry(1), ...GROUP, proseEntry(4)]);
+    });
+    expect(liveStates()).toEqual(['false']);
+  });
+
+  it('not busy but tasks in flight: the trailing group still ticks — and stops once nothing is running or pending', () => {
+    act(() => {
+      root.render(<ChatArea busy={false} />);
+    });
+    act(() => {
+      setConversation([userEntry(1), ...GROUP]);
+    });
+    expect(liveStates()).toEqual(['false']);
+
+    act(() => {
+      setTasks([{ taskId: 't1' }], []);
+    });
+    expect(liveStates()).toEqual(['true']);
+    act(() => {
+      setTasks([], [{ taskId: 't2' }]);
+    });
+    expect(liveStates()).toEqual(['true']);
+    act(() => {
+      setTasks([], []);
+    });
+    expect(liveStates()).toEqual(['false']);
+  });
+});

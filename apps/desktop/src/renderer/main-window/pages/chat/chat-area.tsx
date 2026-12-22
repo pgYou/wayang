@@ -5,6 +5,7 @@ import {
   buildUnreadSignalItems,
   useConnectionStatus,
   useSliceValue,
+  useTasks,
 } from '@/renderer/shared/lib/store';
 import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { Button } from '@/renderer/shared/components/ui/button';
@@ -97,6 +98,9 @@ export function ChatArea({ busy }: ChatAreaProps) {
   useAutoLoadEarlier(earlierRef, scrollRef, hasEarlier && !loadingEarlier, loadEarlierAnchored);
   const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
   const sessionId = useConnectionStatus().sessionId;
+  // 时间线上仍有在途工作的另一半：worker 执行/排队期间 controller 并不 busy（controller-loop
+  // 每批信号唤醒一次就回 waitForSignal），只看 busy 会让「历时」在任务跑的时候冻住。
+  const { pending: tasksPending, running: tasksRunning } = useTasks();
 
   // controller 时间线的会话锚点（issue #130）：根 = controllerWorkspace，home = 锚点里的
   // home（桌面端 controllerWorkspace 恰好就是 home，但 `~` 的展开仍按 home 走，不借根）。
@@ -146,6 +150,15 @@ export function ChatArea({ busy }: ChatAreaProps) {
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
   const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  // 走表的组（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）：只有时间线尾部的组
+  // 可能含最新轮次的已提交行（user 行是锚点，流式行与未读信号不在 blocks 里），且 controller
+  // 还在生成（busy）或它派出的任务还在跑/排队时才 live；最终正文、新 user 行一 commit 就
+  // 不再是尾组，自然停表。
+  const liveGroupId = useMemo(() => {
+    const tail = blocks[blocks.length - 1];
+    if (tail?.kind !== 'group') return undefined;
+    return busy || tasksRunning.length > 0 || tasksPending.length > 0 ? tail.id : undefined;
+  }, [blocks, busy, tasksRunning, tasksPending]);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
     setOpenGroups((prev) => {
@@ -277,6 +290,7 @@ export function ChatArea({ busy }: ChatAreaProps) {
                   pairs={pairs}
                   followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
                   pinnedAssistantId={lastAssistantId}
+                  live={block.kind === 'group' && block.id === liveGroupId}
                 />
               ))}
               {streamingItems.map((item, i, arr) =>

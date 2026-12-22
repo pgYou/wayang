@@ -290,3 +290,84 @@ describe('SignalGroup — stuck header', () => {
     expect(shadowed()).toBe(false);
   });
 });
+
+/**
+ * live 组的「历时」走表（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.2–3.3）：
+ * live 时按「首行 → now」现算、每 500ms 一拍；live 翻 false 定格回「末 − 首」；
+ * 1 秒门槛与时间戳校验在 live 下照旧。
+ */
+describe('SignalGroup live duration', () => {
+  const T0 = 1_700_000_000_000;
+  const at = (id: string, timestamp: number): DisplayItem => signal(id, ESignalSubtype.WorkerProgress, timestamp);
+  const LIVE_ITEMS = [at('s1', T0), at('s2', T0 + 2_000)];
+  let root: Root;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers();
+    // 挂载时刻 = 首行之后 3.5s：一拍后整 4 秒。
+    vi.setSystemTime(T0 + 3_500);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  const render = (items: DisplayItem[], live: boolean): void => {
+    act(() => {
+      root.render(
+        <SignalGroup id={items[0]?.id ?? 's1'} items={items} open={false} onOpenChange={vi.fn()} live={live}>
+          <div data-testid="row-body">组内的一行</div>
+        </SignalGroup>,
+      );
+    });
+  };
+  const duration = (): string => byTestId('signal-group-toggle', container).textContent ?? '';
+
+  it('live: ticks every 500ms from the first row to now; live off freezes it back on last − first and clears the timer', () => {
+    render(LIVE_ITEMS, true);
+    expect(duration()).toContain('历时 3 秒');
+    // 假时钟是整拍：3.5s → 4.0s → 4.5s → 5.0s，文案按整秒向下取整，所以每两拍翻一个数。
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(duration()).toContain('历时 4 秒');
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(duration()).toContain('历时 4 秒');
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(duration()).toContain('历时 5 秒');
+
+    // 停表：回到 末−首；之后时间再走也不变（interval 已清）。
+    render(LIVE_ITEMS, false);
+    expect(duration()).toContain('历时 2 秒');
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(duration()).toContain('历时 2 秒');
+  });
+
+  it('live keeps the gates: under a second since the first row, or a bad timestamp, shows nothing', () => {
+    render([at('s1', T0 + 3_000), at('s2', T0 + 3_200)], true);
+    expect(duration()).not.toContain('历时');
+    // 过 1 秒才出现。
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(duration()).toContain('历时 1 秒');
+
+    render([{ ...at('s1', Number.NaN) }, at('s2', T0 + 2_000)], true);
+    expect(duration()).not.toContain('历时');
+  });
+});

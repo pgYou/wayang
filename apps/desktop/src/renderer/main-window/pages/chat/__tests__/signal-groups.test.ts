@@ -159,4 +159,17 @@ describe('signal groups — duration', () => {
     expect(signalGroupDuration([{ ...at(1_000), timestamp: Number.NaN }, at(5_000)])).toBeUndefined();
     expect(signalGroupDuration([])).toBeUndefined();
   });
+
+  it('with `until` (the live group) spans the first row to that instant instead of the last row; the gates stay', () => {
+    const at = (timestamp: number): DisplayItem => signal(ESignalSubtype.WorkerProgress, { timestamp });
+    // Live: the last row no longer caps the span.
+    expect(signalGroupDuration([at(1_000), at(5_000)], 39_000)).toBe('38 秒');
+    expect(signalGroupDuration([at(1_000)], 2_000)).toBe('1 秒');
+    // Under a second since the first row, or a bad timestamp: still nothing.
+    expect(signalGroupDuration([at(1_000), at(5_000)], 1_999)).toBeUndefined();
+    expect(signalGroupDuration([{ ...at(1_000), timestamp: Number.NaN }, at(5_000)], 39_000)).toBeUndefined();
+    expect(signalGroupDuration([], 39_000)).toBeUndefined();
+    // Without `until` the old reading is unchanged.
+    expect(signalGroupDuration([at(1_000), at(5_000)])).toBe('4 秒');
+  });
 });
