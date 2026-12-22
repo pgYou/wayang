@@ -11,6 +11,7 @@ import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/r
 import { Button } from '@/renderer/shared/components/ui/button';
 import { useConversationStream } from './use-conversation-stream';
 import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
+import { useBackgroundFill } from './use-background-fill';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
@@ -102,11 +103,21 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const loadEarlierAnchored = usePrependAnchor(scrollRef, conversation.entries[0]?.uuid, loadEarlier);
   const earlierRef = useRef<HTMLDivElement>(null);
   useAutoLoadEarlier(earlierRef, scrollRef, hasEarlier && !loadingEarlier, loadEarlierAnchored);
-  const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
+  // 默认窗口 = 首屏 200 + 后台分批补到 1000（CONVERSATION_FILL_TARGET）。后台批也走带锚的那条，
+  // 视口不动；前台触顶加载优先，用户上滚不取消（use-background-fill）。
   const sessionId = useConnectionStatus().sessionId;
   // 时间线上仍有在途工作的另一半：worker 执行/排队期间 controller 并不 busy（controller-loop
   // 每批信号唤醒一次就回 waitForSignal），只看 busy 会让「历时」在任务跑的时候冻住。
   const { pending: tasksPending, running: tasksRunning } = useTasks();
+  useBackgroundFill({
+    sessionId,
+    hasEarlier,
+    loadingEarlier,
+    loadedCount: conversation.entries.length,
+    cursor: conversation.before,
+    fill: loadEarlierAnchored,
+  });
+  const signals = useSliceValue<ControllerSignal[]>(SLICE.signals);
 
   // controller 时间线的会话锚点（issue #130）：根 = controllerWorkspace，home = 锚点里的
   // home（桌面端 controllerWorkspace 恰好就是 home，但 `~` 的展开仍按 home 走，不借根）。

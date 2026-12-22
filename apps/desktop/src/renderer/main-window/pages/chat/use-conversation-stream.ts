@@ -7,6 +7,19 @@ import { useConnectionStatus, useSliceValue, wayangStore } from '@/renderer/shar
 /** How many entries a page carries (issue 124): the opening tail and each page fetched by scrolling up. */
 export const CONVERSATION_PAGE_LIMIT = 200;
 
+/**
+ * 会话打开后的默认窗口（v1.1.1）：首屏仍是尾部一页 200，之后由 useBackgroundFill 在后台分批补到
+ * 这么多条。每批就是 CONVERSATION_PAGE_LIMIT，复用同一个「加载更早」。想调窗口大小只改这一个数
+ * （2000 = 首屏 + 9 批，见 docs/develop/desktop-v1.1.1/conversation-window-fill.md §3.1）。
+ */
+export const CONVERSATION_FILL_TARGET = 1000;
+/** 尾部页落地后等多久取第一批：让首帧和吸底先出。 */
+export const CONVERSATION_FILL_FIRST_DELAY_MS = 300;
+/** 两批之间的间隔：上一批落地 + 一次完整重渲染之后再取下一批。 */
+export const CONVERSATION_FILL_INTERVAL_MS = 200;
+/** 硬上限（防死循环）：正常 4 批；1 MB 页截断让某批不足 200 时会多取几次，到这里封顶。 */
+export const CONVERSATION_FILL_MAX_BATCHES = 8;
+
 /** A `list_read` target: the controller's conversation, or one worker's. */
 type ListRef = 'controller' | { worker: string };
 
