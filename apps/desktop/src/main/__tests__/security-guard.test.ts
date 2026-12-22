@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
- * SecurityGuard 的导航锁。renderer 里点一个外链（如设置页「关于」的仓库地址）
- * 走的就是这条路：will-navigate 拦下、交给系统浏览器；window.open 则一律被拒——
- * 所以应用里的链接不能用 target="_blank"。
+ * SecurityGuard 的导航锁。renderer 里点一个外链有两条路，都只放行 http(s)
+ * 到系统浏览器、其余一律拦下：
+ *   - 普通 `<a href>`（如设置页「关于」的仓库地址）→ will-navigate；
+ *   - `target="_blank"`（对话页 markdown 链接，XMarkdown `openLinksInNewTab`
+ *     的产物）→ setWindowOpenHandler，不开新窗口。
  */
 
 const electronState = vi.hoisted(() => ({
@@ -19,10 +21,12 @@ import { SecurityGuard } from '../security-guard';
 
 type Handler = (event: unknown, ...args: unknown[]) => void;
 
+type WindowOpenHandler = (details: { url: string }) => unknown;
+
 /** BrowserWindow 替身：记下往它 webContents 上装了哪些处理器。 */
-function makeWindow(): { window: never; handlers: Map<string, Handler>; windowOpenHandler: () => unknown } {
+function makeWindow(): { window: never; handlers: Map<string, Handler>; windowOpenHandler: (url: string) => unknown } {
   const handlers = new Map<string, Handler>();
-  let windowOpenHandler: (() => unknown) | null = null;
+  let windowOpenHandler: WindowOpenHandler | null = null;
   const contents = {
     id: 7,
     isDestroyed: () => false,
@@ -30,7 +34,7 @@ function makeWindow(): { window: never; handlers: Map<string, Handler>; windowOp
     on: (event: string, handler: Handler) => {
       handlers.set(event, handler);
     },
-    setWindowOpenHandler: (handler: () => unknown) => {
+    setWindowOpenHandler: (handler: WindowOpenHandler) => {
       windowOpenHandler = handler;
     },
     session: {
@@ -39,7 +43,7 @@ function makeWindow(): { window: never; handlers: Map<string, Handler>; windowOp
       },
     },
   };
-  return { window: { webContents: contents } as never, handlers, windowOpenHandler: () => windowOpenHandler!() };
+  return { window: { webContents: contents } as never, handlers, windowOpenHandler: (url: string) => windowOpenHandler!({ url }) };
 }
 
 const installed = (): ReturnType<typeof makeWindow> => {
@@ -74,7 +78,43 @@ describe('SecurityGuard — navigation lock', () => {
     expect(electronState.openExternal).not.toHaveBeenCalled();
   });
 
-  it('window.open is always denied — which is why links in the renderer must not use target="_blank"', () => {
-    expect(installed().windowOpenHandler()).toEqual({ action: 'deny' });
+  it('a target="_blank" link (markdown output) opens in the system browser and never spawns a window', () => {
+    const { windowOpenHandler } = installed();
+    expect(windowOpenHandler('https://github.com/pgYou/wayang')).toEqual({ action: 'deny' });
+    expect(electronState.openExternal).toHaveBeenCalledTimes(1);
+    expect(electronState.openExternal).toHaveBeenCalledWith('https://github.com/pgYou/wayang');
+  });
+
+  it('target="_blank" with a non-http(s) URL is dropped: no browser, no window, no throw', () => {
+    const { windowOpenHandler } = installed();
+    for (const url of [
+      'javascript:alert(1)',
+      'JAVASCRIPT:alert(1)',
+      'file:///etc/passwd',
+      'wayang://open',
+      'about:blank',
+      'data:text/html,<script>alert(1)</script>',
+      'not a url',
+      '',
+    ]) {
+      expect(windowOpenHandler(url)).toEqual({ action: 'deny' });
+    }
+    expect(electronState.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('target="_blank" to the app\'s own origin is denied without opening a browser', () => {
+    const { windowOpenHandler } = installed();
+    expect(windowOpenHandler('http://localhost:5173/settings')).toEqual({ action: 'deny' });
+    expect(electronState.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('will-navigate applies the same protocol gate before reaching the browser (file:// is the app origin, allowed)', () => {
+    const { handlers } = installed();
+    for (const url of ['javascript:alert(1)', 'data:text/html,x', 'not a url']) {
+      const event = { preventDefault: vi.fn() };
+      expect(() => handlers.get('will-navigate')!(event, url)).not.toThrow();
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    }
+    expect(electronState.openExternal).not.toHaveBeenCalled();
   });
 });

@@ -7,8 +7,10 @@
  *     never hand-rolls them;
  *   - navigation is locked down (will-navigate blocks everything except the
  *     app's own origin; external http(s) links go to the system browser);
- *   - window.open is denied and every permission request is denied by
- *     default (权限清零);
+ *   - window.open / target="_blank" never creates a window: http(s) URLs go
+ *     to the system browser, everything else is dropped (markdown links are
+ *     rendered with target="_blank", so this is the path they take);
+ *   - every permission request is denied by default (权限清零);
  *   - `isTrustedSender` feeds the typed IPC router's sender validation
  *     (senderFrame.url check against the trusted window's contents).
  */
@@ -18,6 +20,28 @@ import { shell, type BrowserWindow, type WebContents, type WebPreferences } from
 /** Dev server origin pattern (electron-vite default) vs packaged file:// origin. */
 function isInternalUrl(url: string): boolean {
   return url.startsWith('file://') || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(url);
+}
+
+/**
+ * The URL to hand to the system browser, or null when it must not leave the
+ * app. Only http(s) survives — parsed, not regex-matched, so `javascript:`,
+ * `file:`, custom schemes and malformed URLs all fall through before they
+ * reach `shell.openExternal` (which would happily run them).
+ */
+function externalBrowserUrl(url: string): string | null {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Hand a non-internal URL to the system browser; never let it navigate the app. */
+function openOutsideApp(url: string): void {
+  if (isInternalUrl(url)) return;
+  const external = externalBrowserUrl(url);
+  if (external) void shell.openExternal(external);
 }
 
 export class SecurityGuard {
@@ -43,14 +67,17 @@ export class SecurityGuard {
     contents.on('will-navigate', (event, url) => {
       if (!isInternalUrl(url)) {
         event.preventDefault();
-        if (/^https?:\/\//.test(url)) {
-          void shell.openExternal(url);
-        }
+        openOutsideApp(url);
       }
     });
 
-    // No popups from the app shell.
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // target="_blank" links (markdown output via XMarkdown `openLinksInNewTab`)
+    // never fire will-navigate — they arrive here. Still no popups: the URL
+    // goes to the system browser when it is http(s), otherwise it is dropped.
+    contents.setWindowOpenHandler(({ url }) => {
+      openOutsideApp(url);
+      return { action: 'deny' };
+    });
 
     // Default-deny every permission request (权限清零) — with one carve-out:
     // `clipboard-sanitized-write` is Electron's sanctioned write-only clipboard
