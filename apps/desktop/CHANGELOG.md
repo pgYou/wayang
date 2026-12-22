@@ -4,7 +4,18 @@
 
 ## v1.1.1 (2026-12-22)
 
-1.1.1 尚未规划。本段为版本准备占位：待维护者按 AGENTS.md「版本规划」把本版需求以 draft 形式写入本段（按问题修复 / 体验优化 / 功能迭代分组，issue 项带 (#N)），收口时按实际交付校准。
+1.1.1 规划段（draft）：以下三项为维护者直接下达的规划需求，均处于「计划中」，未建 GitHub issue；细节见各自方案文档，收口时按实际交付校准本段。
+
+### 桌面端
+
+#### 问题修复
+
+- **上下文压缩 UX 与状态同步修复**：压缩中的对话列表给出「压缩中」标识、期间新消息阻塞 / 排队，压缩完成后 Context% 与压缩行实时更新；IPC 守卫超时上调，`runCompaction` 补入口日志（状态：计划中；方案：[docs/develop/desktop-v1.1.1/compaction-ux-and-state.md](../../docs/develop/desktop-v1.1.1/compaction-ux-and-state.md)；无 issue）
+
+#### 体验优化
+
+- **「中间过程」分组历时实时计时**：折叠「中间过程」分组的「历时」在轮次进行中实时走表、结束定格（状态：计划中；方案：[docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md](../../docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md)；无 issue）
+- **会话窗口分批扩容**：主对话窗口默认加载 200→1000 条，首屏仍是尾部 200 条、随后后台每批 200 条错峰补齐（状态：计划中；方案：[docs/develop/desktop-v1.1.1/conversation-window-fill.md](../../docs/develop/desktop-v1.1.1/conversation-window-fill.md)；无 issue）
 
 ## v1.1.0 (2026-12-20)
 
