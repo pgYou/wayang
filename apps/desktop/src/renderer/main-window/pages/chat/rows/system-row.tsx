@@ -17,6 +17,9 @@ export interface SystemRowProps {
    * `result`：worker 会话里的收尾条目（任务结果 / 出错）——它们的内容是整段结果摘要，
    * 塞进胶囊就成了一个居中的大药丸；改成左对齐的一块：一行小标题 + 正文。
    * 其余子类型（压缩标记、提问记录…）不受影响，仍是胶囊。
+   *
+   * 基础行样式（`wayang-system-row` 外层 + `Pill` 胶囊）也从这里导出，ephemeral 的
+   * `CompactionLifecycleRow` 复用，保证压缩三态视觉同一套。
    */
   variant?: 'pill' | 'result';
 }
@@ -27,8 +30,8 @@ const PILL_MAX_WIDTH = 'max-w-[60%]';
 /** 悬停浮层和触发器之间的距离。 */
 const HOVER_GAP = 8;
 
-/** 胶囊本体：单行，超出宽度显示省略号。尺寸约束在它外面那层。 */
-function Pill({ children, className, innerRef }: { children: ReactNode; className?: string; innerRef?: Ref<HTMLSpanElement> }) {
+/** 胶囊本体：单行，超出宽度显示省略号。尺寸约束在它外面那层。压缩生命周期行也用它（同一套基础样式 + 图标）。 */
+export function Pill({ children, className, innerRef }: { children: ReactNode; className?: string; innerRef?: Ref<HTMLSpanElement> }) {
   return (
     <span ref={innerRef} className={cn('block truncate rounded-full bg-muted px-3 py-1', className)}>
       {children}
@@ -62,16 +65,17 @@ function PlainPill({ item }: { item: DisplayItem }) {
 }
 
 /**
- * 压缩标记：一行带图标的标签，比普通系统行醒目一点（它是压缩的完成态，接管 ephemeral 的
- * 压缩生命周期行，compaction-queue-mid-turn §8）。压缩写下的摘要不单独占行（它不是用户发的
- * 消息），悬停标记时浮出一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
+ * 压缩标记：一行带图标的标签，底色与普通系统行一致（维护者 12-22 指令：压缩三态不单独搞一套
+ * 样式，统一 system single 行基础样式 + 图标，compaction-queue-mid-turn §8.4）。它是压缩的完成态，
+ * 接管 ephemeral 的压缩生命周期行。压缩写下的摘要不单独占行（它不是用户发的消息），悬停标记时
+ * 浮出一块带样式的面板看：标题 + 摘要正文，正文过长在面板里滚动。
  */
 function CompactMarker({ item }: { item: DisplayItem }) {
   const tokens = item.compactMeta?.summarizedTokenCount;
   const label = tokens !== undefined ? `已压缩上下文 · ${formatTokens(tokens)} tokens` : '已压缩上下文';
   const summary = item.compactSummary;
   const pill = (
-    <Pill className="bg-primary/10 font-medium text-foreground">
+    <Pill>
       <span className="inline-flex items-center gap-2">
         <FoldVerticalIcon className="size-3.5 shrink-0" />
         {label}

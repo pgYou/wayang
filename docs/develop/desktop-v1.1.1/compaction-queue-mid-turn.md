@@ -143,6 +143,6 @@ fd1a059 的修复靠 `predatesLastCompaction`（`packages/core/src/services/conv
 
 反向顺序（`compacting` 先翻 false、标记后到）未在 core 观察到；若出现，行先退场、标记后到，中间空一拍、不会并存（测试同样覆盖）。skipped / 截断回退（`truncateHistoryHalf`）不写标记，行在 `compacting` 翻 false 时直接退场。
 
-### 8.4 标记行强化（`system-row.tsx` `CompactMarker`）
+### 8.4 标记行样式（`system-row.tsx` `CompactMarker`）
 
-完成态视觉上更醒目：图标（`FoldVerticalIcon`）+ 标题「已压缩上下文 · N tokens」，胶囊底色 `bg-primary/10`、字色 foreground（普通系统行仍是 `bg-muted`）；悬停面板表头同步改「已压缩上下文」。既有断言（`system-row.test.tsx`、`compaction-rows.test.tsx`）按新文案校准。
+完成态带图标（`FoldVerticalIcon`）+ 标题「已压缩上下文 · N tokens」；悬停面板表头同步改「已压缩上下文」。样式归一：压缩三态（等待压缩 / 压缩中 / 已压缩上下文）不单独搞一套，统一用 system single 行的基础样式（`wayang-system-row` 外层 + `Pill` 胶囊，`bg-muted`）+ 一个图标——`CompactMarker` 撤掉此前的 `bg-primary/10` / foreground 胶囊强化，`CompactionLifecycleRow` 改为复用同一套 class（维护者 12-22 指令）。既有断言（`system-row.test.tsx`、`compaction-rows.test.tsx`、`compaction-lifecycle.test.tsx`）按文案与基础样式校准。

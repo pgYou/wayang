@@ -119,11 +119,13 @@ describe('SystemRow (centred pill)', () => {
     expect(container.textContent).not.toContain('did A');
     const markerPill = marker.querySelector('.rounded-full') as HTMLElement;
     expect(markerPill.className).toContain('truncate');
-    // The finished state is the louder one (compaction-queue-mid-turn §8): an icon leads the title,
-    // and the pill is tinted rather than the plain system grey.
+    // Style is the plain system row's (maintainer 12-22: compaction's three states share the system
+    // single-row base style + an icon, compaction-queue-mid-turn §8.4): an icon leads the title,
+    // and the pill keeps the plain system grey — no tinted/foreground emphasis.
     expect(markerPill.querySelector('svg')).not.toBeNull();
-    expect(markerPill.className).toContain('bg-primary/10');
-    expect(markerPill.className).not.toContain('bg-muted');
+    expect(markerPill.className).toContain('bg-muted');
+    expect(markerPill.className).not.toContain('bg-primary/10');
+    expect(markerPill.className).not.toContain('font-medium');
   });
 
   it('hovering the marker opens the summary in a panel of its own that scrolls inside', () => {
