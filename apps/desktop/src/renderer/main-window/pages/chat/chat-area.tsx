@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
   buildUnreadSignalItems,
   useConnectionStatus,
   useSliceValue,
-  useTasks,
 } from '@/renderer/shared/lib/store';
 import { entriesToDisplayItems, entryToDisplayItem, type DisplayItem } from '@/renderer/shared/lib/display';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { useConversationStream } from './use-conversation-stream';
 import { usePrependAnchor, useAutoLoadEarlier } from './use-prepend-anchor';
 import { useBackgroundFill } from './use-background-fill';
+import { registerScrollToBottom, setAtBottomState } from './use-at-bottom';
+import { useLiveGroupId } from './use-live-group-id';
 import { buildTurnDirectory, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
 import { useWorkspaceAnchors } from '@/renderer/shared/lib/use-workspace-anchors';
 import { WayangMark } from '@/renderer/shared/components/shared/wayang-mark';
@@ -35,43 +36,6 @@ interface ChatAreaProps {
    * activity dots, otherwise the tail is silent for the whole compaction.
    */
   compacting?: boolean;
-}
-
-/**
- * 滚动位置状态（页面级共享）：atBottom（距底 <64px）与 scrollToBottom。
- * ChatArea 消费内部滚动容器；chat-page 把「非底部时回底」接线给
- * Composer 悬浮卡内锚定的回底按钮。
- */
-const atBottomListeners = new Set<() => void>();
-let atBottomState = true;
-let scrollBottomAction: (() => void) | null = null;
-
-function setAtBottomState(next: boolean): void {
-  if (atBottomState === next) return;
-  atBottomState = next;
-  for (const listener of atBottomListeners) listener();
-}
-
-function subscribeAtBottom(listener: () => void): () => void {
-  atBottomListeners.add(listener);
-  return () => {
-    atBottomListeners.delete(listener);
-  };
-}
-
-/**
- * 订阅 atBottom 状态并取得 scrollToBottom（未挂载 ChatArea 前为 no-op）。
- * 走 useSyncExternalStore，不用 useState + useEffect 订阅：ChatArea 是消费者的子组件，它的挂载
- * effect 先于消费者的订阅跑，吸底压底后同步重算的 atBottom 可能在没人订阅时就翻转了——useState 在
- * 渲染时取的值停在旧状态上，之后同一个值不再通知，回底按钮就一直留着。useSyncExternalStore 在
- * 订阅时重读快照，不存在这段空窗。
- */
-export function useAtBottom(): { atBottom: boolean; scrollToBottom: () => void } {
-  const atBottom = useSyncExternalStore(subscribeAtBottom, () => atBottomState);
-  const scrollToBottom = useCallback((): void => {
-    scrollBottomAction?.();
-  }, []);
-  return { atBottom, scrollToBottom };
 }
 
 /**
@@ -106,9 +70,6 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // 默认窗口 = 首屏 200 + 后台分批补到 1000（CONVERSATION_FILL_TARGET）。后台批也走带锚的那条，
   // 视口不动；前台触顶加载优先，用户上滚不取消（use-background-fill）。
   const sessionId = useConnectionStatus().sessionId;
-  // 时间线上仍有在途工作的另一半：worker 执行/排队期间 controller 并不 busy（controller-loop
-  // 每批信号唤醒一次就回 waitForSignal），只看 busy 会让「历时」在任务跑的时候冻住。
-  const { pending: tasksPending, running: tasksRunning } = useTasks();
   useBackgroundFill({
     sessionId,
     hasEarlier,
@@ -167,15 +128,8 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
   const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
-  // 走表的组（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）：只有时间线尾部的组
-  // 可能含最新轮次的已提交行（user 行是锚点，流式行与未读信号不在 blocks 里），且 controller
-  // 还在生成（busy）或它派出的任务还在跑/排队时才 live；最终正文、新 user 行一 commit 就
-  // 不再是尾组，自然停表。
-  const liveGroupId = useMemo(() => {
-    const tail = blocks[blocks.length - 1];
-    if (tail?.kind !== 'group') return undefined;
-    return busy || tasksRunning.length > 0 || tasksPending.length > 0 ? tail.id : undefined;
-  }, [blocks, busy, tasksRunning, tasksPending]);
+  // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
+  const liveGroupId = useLiveGroupId(blocks, busy);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
     setOpenGroups((prev) => {
@@ -234,14 +188,14 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // scrollIntoView——锚点对齐语义受并行追加动画（streaming effect 的
   // 非平滑滚动）干扰时会让 smooth 滚动半途失去目标，压底恒定到最底。
   useEffect(() => {
-    scrollBottomAction = (): void => {
+    registerScrollToBottom((): void => {
       pinnedRef.current = true;
       setAtBottomState(true);
       const el = scrollRef.current;
       if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    };
+    });
     return () => {
-      scrollBottomAction = null;
+      registerScrollToBottom(null);
     };
   }, []);
 

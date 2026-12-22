@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { ArrowDownIcon, Settings2Icon } from 'lucide-react';
-import { useConnectionStatus, useBusy, useCompacting, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
+import { useConnectionStatus, useBusy, useCompacting, useCompactionQueued, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
 import { router } from '@/renderer/shared/lib/router';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { submitInput } from '@/renderer/shared/lib/session-lazy';
 import { AppHeader } from '@/renderer/shared/components/shared/app-header';
-import { ChatArea, useAtBottom } from './chat-area';
+import { ChatArea } from './chat-area';
+import { useAtBottom } from './use-at-bottom';
 import { Composer } from './parts/composer';
 import { AskPanel } from './parts/ask-panel';
 import { SessionMenu } from './parts/session-menu';
@@ -33,6 +34,7 @@ import './chat-page.scss';
 export function ChatPage() {
   const busy = useBusy();
   const compacting = useCompacting();
+  const compactionQueued = useCompactionQueued();
   const pendingInquiry = usePendingInquiry();
   const contextUsage = useContextUsage();
   const activeWorkers = useActiveWorkers();
@@ -84,6 +86,7 @@ export function ChatPage() {
                 <Composer
                   busy={busy}
                   compacting={compacting}
+                  compactionQueued={compactionQueued}
                   connection={connection}
                   activeWorkers={activeWorkers}
                   tasks={tasks}

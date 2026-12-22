@@ -798,6 +798,122 @@ describe('ControllerAgent', () => {
     expect(done.outcome).toBe('summarized');
   });
 
+  // --- compaction-queue-mid-turn: requestCompaction is the user's entry (context ring, /compact) ---
+
+  const noticeLines = (): unknown[] =>
+    state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'notice');
+
+  it('requestCompaction while idle runs right away, like performCompaction', async () => {
+    appendLargeUsers(4, 'u-request-idle');
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+
+    const result = await agent.requestCompaction();
+
+    expect(result.outcome).toBe('summarized');
+    expect(generateText).toHaveBeenCalledTimes(1);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(noticeLines()).toHaveLength(0);
+  });
+
+  it('requestCompaction during a turn only flags it: no summarizer, not compacting, the promise waits for the gate', async () => {
+    appendLargeUsers(4, 'u-request-mid-turn');
+    // turn-run.ts sets this around _run(); a real turn needs a streamed step.
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    let settled = false;
+    const request = agent.requestCompaction().then((r) => { settled = true; return r; });
+    await Promise.resolve();
+
+    expect(generateText).not.toHaveBeenCalled();
+    expect(state.get('dynamicState.compacting')).toBe(false);
+    expect(agent.hasCompactionInFlight()).toBe(false);
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+    expect(agent.hasCompactionQueued()).toBe(true);
+    expect(settled).toBe(false);
+    // A second request in the same turn joins the queue — still nothing runs.
+    const second = agent.requestCompaction();
+    expect(generateText).not.toHaveBeenCalled();
+
+    // The turn ends; the loop's gate compacts once and settles both waiters with its outcome.
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = false;
+    vi.mocked(generateText).mockResolvedValue({ text: 'a summary' } as any);
+    const outcome = await agent.performCompaction();
+    agent.settleQueuedCompaction(outcome);
+    await expect(request).resolves.toEqual(outcome);
+    await expect(second).resolves.toEqual(outcome);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(agent.hasCompactionQueued()).toBe(false);
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it('requestCompaction joins the compaction in flight instead of queueing another', async () => {
+    appendLargeUsers(4, 'u-request-join');
+    let release!: () => void;
+    vi.mocked(generateText).mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ text: 'the one summary' } as any);
+    }));
+
+    const running = agent.performCompaction();
+    const joined = agent.requestCompaction();
+    expect(joined).toBe(running);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+
+    release();
+    const [first, second] = await Promise.all([running, joined]);
+    expect(second).toBe(first);
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown drops a queued request: flag cleared, the waiter rejected, nothing runs', async () => {
+    const ctx = createMockCtx();
+    const shuttingDown = new ControllerAgent(ctx, state as ControllerAgentState, mockModel, {}, skills);
+    (shuttingDown as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const request = shuttingDown.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+
+    ctx.abortController.abort();
+
+    await expect(request).rejects.toThrow(/shutting down/);
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it('a gate compaction that throws fails the waiters instead of leaving them to hang', async () => {
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const request = agent.requestCompaction();
+    expect(state.get('dynamicState.compactionQueued')).toBe(true);
+
+    agent.failQueuedCompaction(new Error('summarizer down'));
+
+    await expect(request).rejects.toThrow('summarizer down');
+    expect(state.get('dynamicState.compactionQueued')).toBe(false);
+  });
+
+  it('a requested compaction that finds nothing to do leaves a notice line — idle and queued alike', async () => {
+    // A fresh conversation fits the retained zone: nothing to summarize.
+    const idle = await agent.requestCompaction();
+    expect(idle.outcome).toBe('skipped');
+    expect(noticeLines()).toHaveLength(1);
+
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = true;
+    const queued = agent.requestCompaction();
+    (agent as unknown as { turnInFlight: boolean }).turnInFlight = false;
+    const outcome = await agent.performCompaction();
+    agent.settleQueuedCompaction(outcome);
+    expect((await queued).outcome).toBe('skipped');
+    expect(noticeLines()).toHaveLength(2);
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
+  it('a requested compaction that fails on the idle path leaves an error line and still rejects', async () => {
+    vi.spyOn(agent, 'performCompaction').mockRejectedValue(new Error('disk full'));
+
+    await expect(agent.requestCompaction()).rejects.toThrow('disk full');
+
+    const errorLines = state.readConversation().filter((e: any) => e?.type === 'system' && e?.subtype === 'error');
+    expect(errorLines).toHaveLength(1);
+    expect(String(errorLines[0].content)).toContain('disk full');
+  });
+
   it('should omit compactMeta.model when the resolved model carries no model name', async () => {
     const noNameModel = { ...mockModel, modelName: undefined } as any;
     const agentNoModel = new ControllerAgent(
@@ -1042,6 +1158,10 @@ describe('ControllerAgent', () => {
     expect(usage.source).toBe('estimate');
     expect(usage.usedTokens).not.toBe(25_000);
     expect(agent.needsCompaction()).toBe(false);
+    // ...nor does lastUsage carry it (same predicate, compaction-queue-mid-turn §6):
+    // the stale step is skipped on both routes — the newest-entry lookup and the
+    // handed-in step usage.
+    expect(usage.lastUsage).toBeUndefined();
   });
 
   it('should keep the usage of a step that began after the last compaction marker', async () => {

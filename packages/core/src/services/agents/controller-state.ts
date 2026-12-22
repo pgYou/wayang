@@ -34,6 +34,7 @@ export class ControllerAgentState extends AgentState<ControllerStateData> {
           busy: false,
           currentTurn: null,
           compacting: false,
+          compactionQueued: false,
           contextUsage: null,
         },
       },

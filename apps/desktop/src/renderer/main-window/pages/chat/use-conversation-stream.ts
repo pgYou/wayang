@@ -10,7 +10,7 @@ export const CONVERSATION_PAGE_LIMIT = 200;
 /**
  * 会话打开后的默认窗口（v1.1.1）：首屏仍是尾部一页 200，之后由 useBackgroundFill 在后台分批补到
  * 这么多条。每批就是 CONVERSATION_PAGE_LIMIT，复用同一个「加载更早」。想调窗口大小只改这一个数
- * （2000 = 首屏 + 9 批，见 docs/develop/desktop-v1.1.1/conversation-window-fill.md §3.1）。
+ * （1000 = 首屏 200 + 4×200，见 docs/develop/desktop-v1.1.1/conversation-window-fill.md §3.1）。
  */
 export const CONVERSATION_FILL_TARGET = 1000;
 /** 尾部页落地后等多久取第一批：让首帧和吸底先出。 */

@@ -37,9 +37,13 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // budgeting parameter, not a request parameter.
     this.refreshModel(this.ctx.controllerModel);
     this.state.set('dynamicState.busy', true);
+    // From here to the finally a requested compaction is queued, not run
+    // (requestCompaction) — the gate runs it after this turn.
+    this.turnInFlight = true;
     try {
       return await this._run(signals);
     } finally {
+      this.turnInFlight = false;
       this.state.set('dynamicState.busy', false);
     }
   }

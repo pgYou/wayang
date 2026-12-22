@@ -261,6 +261,22 @@ export function useCompacting(): boolean {
   return useSliceValue<boolean>(SLICE.compacting) ?? false;
 }
 
+/**
+ * True while a compaction the user asked for waits for the turn in flight to
+ * end (compaction-queue-mid-turn) — the context ring then says 本轮结束后压缩.
+ * Not `compacting`: nothing runs until the turn is over.
+ */
+export function useCompactionQueued(): boolean {
+  return useSliceValue<boolean>(SLICE.compactionQueued) ?? false;
+}
+
+/** Only whether any task is pending or running — the timeline's live-group check needs nothing else. */
+export function useTasksInFlight(): boolean {
+  const pending = useSliceValue<TaskDetail[]>(SLICE.tasksPending);
+  const running = useSliceValue<TaskDetail[]>(SLICE.tasksRunning);
+  return (pending?.length ?? 0) > 0 || (running?.length ?? 0) > 0;
+}
+
 export function usePendingInquiry(): PendingInquiry | null {
   const value: unknown = useSliceValue<unknown>(SLICE.pendingInquiry);
   return isPendingInquiry(value) ? value : null;
@@ -308,6 +324,9 @@ export const selectBusy = (s: SliceStore): boolean =>
 
 export const selectCompacting = (s: SliceStore): boolean =>
   (s[SLICE.compacting] as boolean | undefined) ?? false;
+
+export const selectCompactionQueued = (s: SliceStore): boolean =>
+  (s[SLICE.compactionQueued] as boolean | undefined) ?? false;
 
 /**
  * The pending ask_user_question call. Runtime state is persisted, so a session

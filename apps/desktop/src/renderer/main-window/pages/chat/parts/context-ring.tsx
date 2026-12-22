@@ -73,28 +73,27 @@ const RING_LINE_WIDTH = 2;
  *   不放解释性文案；
  * - usage 为 null（未就绪）时不可点、仅占位。
  * - 悬浮面板底部是「压缩上下文」（issue 128 2.7）：CLI 的 /compact 在桌面上由它承载。
- *   controller 忙碌时禁用——压缩会改写历史，不在一轮进行到一半时做。server 在压缩时
- *   （不论是循环自己触发的，还是这个按钮触发的）按钮同样禁用并显示「压缩中…」（issue
- *   101）。压缩完不弹提示：列表里多出的那一行「上下文已压缩」就是提示，两种触发一样；
- *   server 判定不需要压缩（`skipped`）时没有那一行，就弹一句说明；调用本身失败才弹失败提示。
+ *   三态（compaction-queue-mid-turn，docs/develop/desktop-v1.1.1/compaction-queue-mid-turn.md）：
+ *   可点 / 排队中（一轮进行中点下去——server 只记标记，本轮结束后才压缩；按钮禁用、文案
+ *   「本轮结束后压缩」，由 dynamicState.compactionQueued 推来）/ 压缩中（server 真正在压缩，
+ *   不论是循环自己触发的还是这个按钮触发的；「压缩中…」，issue 101）。IPC 发出即返回、不等结果：
+ *   成功 = 列表里多出的那一行「上下文已压缩」，skipped / 失败 = server 写的系统提示行 / 错误行；
+ *   这里只剩「请求没送到 server」一种失败才弹提示。
  */
 export function ContextRing({
   usage,
-  busy = false,
   compacting = false,
+  compactionQueued = false,
   className,
 }: {
   usage: ContextUsage | null;
-  /** controller 正在处理一轮：这时不能压缩。 */
-  busy?: boolean;
   /** server 正在压缩上下文——循环自己触发的，或这个按钮触发的。 */
   compacting?: boolean;
+  /** 一轮进行中按了按钮：压缩排到本轮结束后，还没开始。 */
+  compactionQueued?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  // 这个按钮发出的那次调用还没返回：补上 server 的 compacting 到达之前的空档，
-  // 也挡住连点。
-  const [requesting, setRequesting] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const close = (): void => setOpen(false);
 
@@ -165,22 +164,13 @@ export function ContextRing({
       ? `上下文 ${percent}%（${formatTokens(usage.usedTokens)} / ${formatTokens(usage.contextWindowTokens)} tokens）`
       : '上下文窗口就绪';
 
-  const compact = async (): Promise<void> => {
-    setRequesting(true);
-    try {
-      const { outcome } = await wayang.performCompaction();
-      // 做了就不弹：列表里多出的那一行「上下文已压缩」就是提示，和自动触发的一样。
-      // 被跳过时没有那一行——用户点了按钮却什么都没发生，得说一声。
-      if (outcome === 'skipped') {
-        toast('上下文还不需要压缩', { description: '最近的对话都还在保留区里，没有可压缩的内容。' });
-      }
-    } catch (error) {
+  // 发出即返回：之后的三态全由 server 的 compacting / compactionQueued 推过来（连点无害——
+  // server 端在途的并入、排队的只记一次标记）。这里只接「请求没送到 server」这一种失败。
+  const compact = (): void => {
+    wayang.performCompaction().catch((error: unknown) => {
       toast.error('压缩上下文失败', { description: error instanceof Error ? error.message : undefined });
-    } finally {
-      setRequesting(false);
-    }
+    });
   };
-  const compactingNow = compacting || requesting;
 
   const breakdownRows: Array<[string, number]> = usage?.breakdown
     ? [
@@ -252,10 +242,10 @@ export function ContextRing({
               size="xs"
               className="w-full"
               data-testid="context-compact"
-              disabled={busy || compactingNow}
-              onClick={() => void compact()}
+              disabled={compacting || compactionQueued}
+              onClick={compact}
             >
-              {compactingNow ? '压缩中…' : '压缩上下文'}
+              {compacting ? '压缩中…' : compactionQueued ? '本轮结束后压缩' : '压缩上下文'}
             </Button>
           </div>,
           document.body,

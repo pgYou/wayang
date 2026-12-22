@@ -13,7 +13,6 @@
 
 import type {
   ActiveWorkerInfo,
-  CompactionOutcome,
   ContextUsage,
   ControllerSignal,
   ConversationEntry,
@@ -57,6 +56,9 @@ export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
   // True while the controller compacts its context, whichever side asked for
   // it: the loop on its own, or the context ring's button (issue #101).
   ['controllerAgent', 'dynamicState.compacting'],
+  // True while a compaction the user asked for waits for the turn in flight
+  // to end (compaction-queue-mid-turn): the button says 本轮结束后压缩.
+  ['controllerAgent', 'dynamicState.compactionQueued'],
   ['controllerAgent', 'runtimeState.pendingInquiry'],
   ['controllerAgent', 'dynamicState.contextUsage'],
   ['signalQueue', 'signals'],
@@ -74,6 +76,7 @@ export const SLICE = {
   conversation: 'controllerAgent:conversation',
   busy: 'controllerAgent:dynamicState.busy',
   compacting: 'controllerAgent:dynamicState.compacting',
+  compactionQueued: 'controllerAgent:dynamicState.compactionQueued',
   pendingInquiry: 'controllerAgent:runtimeState.pendingInquiry',
   contextUsage: 'controllerAgent:dynamicState.contextUsage',
   signals: 'signalQueue:signals',
@@ -166,7 +169,12 @@ export const IPC = {
    * SkillRegistry 现算，不经过 server——懒新会话在首条消息之前还没有对应的 server。
    */
   listSkills: 'wayang:listSkills',
-  /** 压缩上下文（issue 128 2.7）：上下文圆环悬浮面板里的按钮，转给 core 的 perform_compaction。 */
+  /**
+   * 压缩上下文（issue 128 2.7）：上下文圆环悬浮面板里的按钮，转给 core 的 perform_compaction。
+   * 发出即返回（compaction-queue-mid-turn）：请求可能排到本轮结束后才跑，等待没有上界，
+   * renderer 不等结果——成败由状态（compactionQueued / compacting）和列表里的压缩行 /
+   * 系统提示行说明。
+   */
   performCompaction: 'wayang:performCompaction',
 } as const;
 
@@ -351,7 +359,8 @@ export interface IpcInvokeContract {
   [IPC.windowControl]: { args: [action: WindowControlAction]; result: void };
   [IPC.getAppInfo]: { args: []; result: AppInfo };
   [IPC.listSkills]: { args: []; result: ListSkillsResult };
-  [IPC.performCompaction]: { args: []; result: { outcome: CompactionOutcome } };
+  /** 发出即返回：不等压缩跑完（可能排到本轮结束后），结果不在此返回。 */
+  [IPC.performCompaction]: { args: []; result: void };
 }
 
 /** Snapshot payload of `wayang:getInitialState` (§2.7). */
@@ -517,9 +526,8 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 15_000;
  */
 export const INVOKE_TIMEOUT_OVERRIDES_MS: Partial<Record<InvokeChannel, number>> = {
   [IPC.newSession]: 60_000,
-  // 压缩最坏要跑 SUMMARIZER_TIMEOUT_MS × (1 + COMPACT_MAX_RETRIES) = 3 × 60 s（两次超时后
-  // 第三次才成功），再加落盘和状态刷新的开销；原来的 120 s 会在 server 仍在压缩时报超时。
-  [IPC.performCompaction]: 200_000,
+  // performCompaction 不在此列：它发出即返回（排到本轮结束后的压缩等待无上界，守卫只会误报），
+  // 走默认守卫。
   [IPC.switchSession]: 60_000,
   // A save may boot the server (30s ready timeout) before resolving.
   [IPC.saveConfig]: 60_000,

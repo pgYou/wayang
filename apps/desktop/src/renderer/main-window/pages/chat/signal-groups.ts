@@ -29,9 +29,9 @@ export type TimelineBlock =
 /** 不进组的行：自己占位，并把前后切成不同的组。 */
 export function isGroupAnchor(item: DisplayItem): boolean {
   if (item.role === 'user') return true;
-  // 错误要留在明面上；压缩标记也是——它是压缩留下的唯一一行（摘要在悬停它的浮层里）。
-  // 其余系统行是背景。
-  if (item.role === 'system') return item.subtype === 'error' || item.compactMeta !== undefined;
+  // 错误和提示（如「上下文还不需要压缩」，compaction-queue-mid-turn）要留在明面上；压缩标记也是——
+  // 它是压缩留下的唯一一行（摘要在悬停它的浮层里）。其余系统行是背景。
+  if (item.role === 'system') return item.subtype === 'error' || item.subtype === 'notice' || item.compactMeta !== undefined;
   if (item.role === 'assistant') {
     const sections = item.sections ?? [];
     if (sections.some((s) => s.kind === 'content')) return true;
