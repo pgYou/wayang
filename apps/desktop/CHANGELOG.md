@@ -13,6 +13,10 @@
 - **发送消息不再闪现「待处理」占位行**：server 扇出层对同一事件循环内、同一订阅的快照类 `STATE_EVENT`（signals / busy / compactionQueued 等）做 last-write-wins 合并，`setImmediate` 统一 flush；会话列表 delta 只延后不合并、严格保序。空闲发送时 unread 中间态在发出前即被 read 覆盖，「待处理→转正」闪现消除；忙碌 / 压缩期间排队语义不变。desktop / CLI 渲染端零改动，此为 core 行为、随桌面包内联生效（方案：[docs/develop/desktop-v1.2.0/state-event-coalescing.md](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)；#158）
 - **会话里的 Markdown 表格不再截断**：assistant 正文（含 ask 面板）的表格长单元格改为换行完整显示，表格宽度仍封顶在正文列、装不下时横向滚动；短单元格外观不变。宿主提示词同步把「小表格」列进允许的基础 Markdown 语法（方案：[docs/develop/desktop-v1.2.0/markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md)；#143）
 
+#### 体验优化
+
+- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息、assistant 正文（含问答面板的问题文案、上下文压缩摘要）统一改为 medium（500），长段落更易读；代码块、行内代码、表格单元格、时间戳与工具行保持原字重，标题层级不变（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）
+
 #### 功能迭代
 
 - **server 启动分阶段，skill 列表改走 RPC**：server 启动改成 `initiated → configLoaded → sessionStarted` 三阶段，每个 RPC 方法按「最低可用阶段」登记：配置热更与新加的 `list_skills` 在会话起来之前就能调，会话方法在阶段未到时返回结构化错误（`-32003`）而不是让进程不应答；就绪通知带 `stage`，一次启动发两次（`configLoaded`、`sessionStarted`），桌面与 CLI 的 client 都等到 `sessionStarted` 才接会话。会话起不来（会话不存在、被其他进程锁住）时先发一帧结构化失败再退出，退出码与 stderr 不变。桌面主进程不再直接 import core 的 `SkillRegistry` / `resolveSkillDirs`，composer 的 skill 候选面板改走 `list_skills`，切换 / 自愈期间的行为不变。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)；#145）
