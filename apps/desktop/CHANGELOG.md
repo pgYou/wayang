@@ -15,7 +15,7 @@
 
 #### 体验优化
 
-- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息、assistant 正文（含问答面板的问题文案、上下文压缩摘要）统一改为 medium（500），长段落更易读；代码块、行内代码、表格单元格、时间戳与工具行保持原字重，标题层级不变（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）
+- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息、assistant 正文（含问答面板的问题文案、上下文压缩摘要）统一改为 medium（500），长段落更易读；markdown 标题 h1–h3 由 500 加重至 700 保持层级；代码块、行内代码、表格单元格、时间戳与工具行保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）
 
 #### 功能迭代
 
