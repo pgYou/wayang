@@ -186,6 +186,8 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
 
   /* --- worker binding + settings --- */
   let workerRefOnServer = prev.worker?.model;
+  /** The binding rewrite did NOT cross the wire this round (cleared or pending). */
+  let workerBindingDeferred = false;
   const workerPatch: Record<string, unknown> = {};
   if (!sameJson(prev.worker?.model, next.worker?.model)) {
     const ref = next.worker?.model;
@@ -193,8 +195,10 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
       // The patch whitelist rejects a bare undefined — a cleared binding only
       // takes effect on the next boot.
       restartRequired.push('worker.model 被清空（需重启生效）');
+      workerBindingDeferred = true;
     } else if (pendingAdds.has(modelRefKey(ref) ?? '')) {
       restartRequired.push(`worker.model → ${modelRefKey(ref)}（该模型需重启才登记，绑定一并重启生效）`);
+      workerBindingDeferred = true;
     } else {
       workerPatch.model = ref;
       workerRefOnServer = ref;
@@ -203,9 +207,12 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   if (!sameJson(prev.worker?.maxConcurrency, next.worker?.maxConcurrency)) workerPatch.maxConcurrency = next.worker?.maxConcurrency;
   if (!sameJson(prev.worker?.toolChoice, next.worker?.toolChoice)) workerPatch.toolChoice = next.worker?.toolChoice;
   // #153: puppet 的思考强度并入 update_worker_settings 的 patch；清空 → 需重启。
+  // 绑定被推迟到重启时，强度同样一起推迟（与 controller 侧同形）：热更到仍绑着
+  // 旧模型的 server 上，按新型号选的档位可能 400。
   if (!sameJson(prev.worker?.reasoningEffort, next.worker?.reasoningEffort)) {
     const effort = next.worker?.reasoningEffort;
     if (effort === undefined) restartRequired.push('worker.reasoningEffort 被清空（热更通道只能改不能删，需重启生效）');
+    else if (workerBindingDeferred) restartRequired.push(`worker.reasoningEffort → ${effort}（绑定需重启生效，强度一并重启生效）`);
     else workerPatch.reasoningEffort = effort;
   }
   if (Object.keys(workerPatch).length > 0) {
