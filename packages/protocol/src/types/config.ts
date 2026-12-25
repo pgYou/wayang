@@ -2,6 +2,7 @@
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
 import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
+import { REASONING_EFFORTS, isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -319,11 +320,22 @@ export interface WayangConfig {
      * so it takes effect on the next start. Blank counts as unset.
      */
     prompt?: string;
+    /**
+     * Reasoning effort for the controller's model calls (issue #153): sent as
+     * `reasoning_effort` to OpenAI-compatible endpoints. Role-level, not a
+     * property of the model entry — controller and worker may pick their own
+     * even when bound to the same entry. Unset = not sent. Validated against
+     * the closed enum only; whether the endpoint accepts the value is the
+     * endpoint's call (desktop picks from the built-in model table).
+     */
+    reasoningEffort?: ReasoningEffort;
   };
   worker: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
     maxConcurrency: number;
+    /** Reasoning effort for puppet workers — same contract as `controller.reasoningEffort`. */
+    reasoningEffort?: ReasoningEffort;
     /** Extra instructions for every puppet worker (issue #120) — same contract as `controller.prompt`. */
     prompt?: string;
     /**
@@ -631,6 +643,11 @@ export function validateConfig(config: WayangConfig): string | null {
   ] as const) {
     const promptProblem = promptTextProblem(section.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
     if (promptProblem) return promptProblem;
+    // Role-level reasoning effort (#153): a closed enum, checked on load and
+    // on every hot-update candidate. `null` is a value too — it fails the guard.
+    if (section.reasoningEffort !== undefined && !isReasoningEffort(section.reasoningEffort)) {
+      return `${at}.reasoningEffort must be one of ${REASONING_EFFORTS.join(', ')} (got ${JSON.stringify(section.reasoningEffort)})`;
+    }
   }
   return null;
 }

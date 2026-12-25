@@ -105,7 +105,7 @@ export const METHOD = {
   REMOVE_PROVIDER: 'remove_provider',
   /** removeModel(name) — rejected with a reference list when still bound. */
   REMOVE_MODEL: 'remove_model',
-  /** updateControllerModel(model) — rebinds the controller binding (next turn). */
+  /** updateControllerModel({model?, reasoningEffort?}) — rebinds the controller binding and/or sets its role-level reasoning effort (#153); next turn. */
   UPDATE_CONTROLLER_MODEL: 'update_controller_model',
   /** updateWorkerSettings(patch) — default worker binding + settings (next spawn). */
   UPDATE_WORKER_SETTINGS: 'update_worker_settings',

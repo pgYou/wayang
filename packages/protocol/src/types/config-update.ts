@@ -12,6 +12,7 @@
 
 import { RpcError, RPC_ERROR } from '../rpc/protocol';
 import type { ModelRef, ToolChoice, WayangConfig } from './config';
+import { isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
 
 // --- Request payloads (field whitelists, design 4.1 table) ---
 
@@ -53,11 +54,23 @@ export interface ModelDefinition {
   maxOutputTokens?: number;
 }
 
-/** `updateWorkerSettings(patch)` — `{model?, maxConcurrency?, toolChoice?}`. */
+/** `updateWorkerSettings(patch)` — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}`. */
 export interface WorkerSettingsPatch {
   model?: ModelRef;
   maxConcurrency?: number;
   toolChoice?: ToolChoice;
+  /** Puppet reasoning effort (#153) — same closed enum as `controller.reasoningEffort`. */
+  reasoningEffort?: ReasoningEffort;
+}
+
+/**
+ * `updateControllerModel(params)` — `{model?, reasoningEffort?}`, at least
+ * one of them. Also the hot-update channel for the controller's reasoning
+ * effort (#153): a patch-only request (no `model`) leaves the binding as is.
+ */
+export interface ControllerModelUpdate {
+  model?: ModelRef;
+  reasoningEffort?: ReasoningEffort;
 }
 
 /** The typed request for one of the eight hot-update methods. */
@@ -68,7 +81,7 @@ export type ConfigUpdateRequest =
   | { method: 'add_model'; name: string; def: ModelDefinition }
   | { method: 'remove_provider'; name: string }
   | { method: 'remove_model'; name: string }
-  | { method: 'update_controller_model'; model: ModelRef }
+  | ({ method: 'update_controller_model' } & ControllerModelUpdate)
   | { method: 'update_worker_settings'; patch: WorkerSettingsPatch };
 
 // --- Responses ---
@@ -258,9 +271,17 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
     case 'remove_model':
       return { method, name: requireString(params, method, 'name') };
     case 'update_controller_model': {
-      const model = params.model;
-      if (!isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
-      return { method, model: model as ModelRef };
+      // #153: `model` and `reasoningEffort` are both optional, at least one
+      // must be present. A present-but-undefined key counts as "not set".
+      const { model, reasoningEffort } = params;
+      if (model === undefined && reasoningEffort === undefined) {
+        invalid(`${method}: at least one of "model" or "reasoningEffort" is required`);
+      }
+      if (model !== undefined && !isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
+      if (reasoningEffort !== undefined && !isReasoningEffort(reasoningEffort)) {
+        invalid(`${method}: "reasoningEffort" has an invalid value (got ${JSON.stringify(reasoningEffort)})`);
+      }
+      return { method, ...(model !== undefined && { model: model as ModelRef }), ...(reasoningEffort !== undefined && { reasoningEffort }) };
     }
     case 'update_worker_settings': {
       const raw = requireObject(params, method, 'patch');
@@ -268,6 +289,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         model: isModelRef,
         maxConcurrency: isPositiveInteger,
         toolChoice: isToolChoice,
+        reasoningEffort: isReasoningEffort,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, patch: patch as unknown as WorkerSettingsPatch };
