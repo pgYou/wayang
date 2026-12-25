@@ -15,6 +15,10 @@ import { Menu, type MenuItem, type MenuItemConstructorOptions } from 'electron';
 
 const BLOCKED_ROLES: ReadonlySet<string> = new Set(['reload', 'forcereload']);
 
+/**
+ * Applies only to Electron's default menu — if the app installs its own
+ * application menu via `setApplicationMenu` before ready, this does not apply.
+ */
 function toTemplate(items: readonly MenuItem[]): MenuItemConstructorOptions[] {
   return items
     // MenuItem.role is lower-cased by Electron (e.g. "forcereload").
