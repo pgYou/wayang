@@ -29,6 +29,7 @@ import {
   type ConfigUpdateRejection,
   type ConfigUpdateRequest,
   type ConfigUpdateResult,
+  type ControllerModelUpdate,
   type ModelDefinition,
   type ModelPatch,
   type ProviderDefinition,
@@ -111,7 +112,7 @@ export function removeModelBlockers(config: WayangConfig, key: string): ConfigUp
 /** Fields a provider patch may set — the design 4.1 whitelist. */
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
 const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens'] as const;
-const WORKER_SETTINGS_KEYS = ['model', 'maxConcurrency', 'toolChoice'] as const;
+const WORKER_SETTINGS_KEYS = ['model', 'maxConcurrency', 'toolChoice', 'reasoningEffort'] as const;
 
 /** Copy only whitelisted keys from a patch into a target record. */
 function applyWhitelist<K extends string>(target: Record<string, unknown>, patch: Record<string, unknown>, keys: readonly K[]): void {
@@ -260,22 +261,30 @@ export class ConfigUpdateService {
     );
   }
 
-  /** updateControllerModel(model) — rebinds the controller binding; effective next turn. */
-  updateControllerModel(model: WayangConfig['controller']['model']): ConfigUpdateResult {
+  /**
+   * updateControllerModel({model?, reasoningEffort?}) — rebinds the controller
+   * binding and/or sets its role-level reasoning effort (#153, D5: the
+   * existing method is extended rather than a ninth one added; at least one
+   * field is present — the parser enforces it). Effective next turn.
+   */
+  updateControllerModel(update: ControllerModelUpdate): ConfigUpdateResult {
     return this.apply(
       'updateControllerModel',
       (candidate) => {
-        candidate.controller.model = model;
+        if (update.model !== undefined) candidate.controller.model = update.model;
+        if (update.reasoningEffort !== undefined) candidate.controller.reasoningEffort = update.reasoningEffort;
       },
       () => {
-        this.config.controller.model = model;
+        if (update.model !== undefined) this.config.controller.model = update.model;
+        if (update.reasoningEffort !== undefined) this.config.controller.reasoningEffort = update.reasoningEffort;
       },
       // The controller binding itself — it switches at the NEXT turn boundary.
-      () => [{ kind: 'controller', via: refSpelling(model), effective: 'next-turn' }],
+      // `via` spells the binding as it stands after the update.
+      () => [{ kind: 'controller', via: refSpelling(this.config.controller.model), effective: 'next-turn' }],
     );
   }
 
-  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?}`; effective next spawn. */
+  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}`; effective next spawn. */
   updateWorkerSettings(patch: WorkerSettingsPatch): ConfigUpdateResult {
     return this.apply(
       'updateWorkerSettings',
@@ -303,7 +312,7 @@ export function applyConfigUpdate(service: ConfigUpdateService, request: ConfigU
     case 'add_model': return service.addModel(request.name, request.def);
     case 'remove_provider': return service.removeProvider(request.name);
     case 'remove_model': return service.removeModel(request.name);
-    case 'update_controller_model': return service.updateControllerModel(request.model);
+    case 'update_controller_model': return service.updateControllerModel(request);
     case 'update_worker_settings': return service.updateWorkerSettings(request.patch);
   }
 }
