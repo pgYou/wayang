@@ -10,7 +10,7 @@
   3. **档位由内置型号表拦截**（维护者拍板）：按模型 ID 查表，表里没有的型号在桌面端不可选，接受这个程度的不兼容。
   4. v1 §2.4「未知键透传」有误：透传读的是 provider name（本仓库是 `wayang`），不是 `openaiCompatible`。本方案不依赖透传，该条已删；`reasoningEffort → reasoning_effort` 改为用假 fetch 截获真实请求体核实（§2.4）。
   5. 枚举从四值扩到七值全集，依据三家官方文档（§2.5）；v1 的 D3「是否含 minimal」不再成立。
-  6. controller 的热更通道定为**新增第九个方法** `update_controller_settings`（维护者意见），不扩展 `update_controller_model`。
+  6. controller 的热更通道定为**扩展现有 `update_controller_model`**（`{model?, reasoningEffort?}` 至少一项），不新增第九个方法（D5 定稿，随实现落地；v2 稿曾写「新增第九个方法」，已回填）。
 
 ---
 
@@ -127,19 +127,16 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 | --- | --- | --- |
 | `config.ts:626-634` 的分段循环 | 两段的 `reasoningEffort` 不在全集 → `controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got "ultra")` | 加载与热更 candidate 校验都拦 |
 | `config-update.ts:201` 附近 | 新增 `isReasoningEffort` 谓词 | — |
-| `config-update.ts:260-274` 旁 | 新增 `update_controller_settings` 解析分支：`patch` 只认 `reasoningEffort` | 非法值或空 patch → `INVALID_PARAMS`，沿用 190 / 272 的报错格式 |
+| `config-update.ts:260-264` `update_controller_model` | `model` 改为可选，新增可选 `reasoningEffort`，两者至少一项 | 非法值或两者皆缺 → `INVALID_PARAMS`，沿用 272 的报错格式 |
 | `config-update.ts:265-274` `update_worker_settings` | 白名单加 `reasoningEffort` | 非法值 → `INVALID_PARAMS`，沿用 190 的报错格式 |
 
 ### 3.4 热更通道
 
 - puppet：`WorkerSettingsPatch` 与 `update_worker_settings` 白名单、core `WORKER_SETTINGS_KEYS` 各加 `reasoningEffort`。
-- controller（D5）：**新增第九个方法 `update_controller_settings(patch)`**，`ControllerSettingsPatch { reasoningEffort? }`，与 `update_worker_settings` 同形。`update_controller_model` 不动，仍只管绑定。core 新增 `CONTROLLER_SETTINGS_KEYS` 与 `updateControllerSettings(patch)`，`affected` 为 `controller / next-turn`。
-  - 为什么新增而不是给旧方法加参数：方法名与职责对得上，`patch` 以后还能装 controller 的其他热更字段。代价是把 §2.1 的检查清单过一遍：
-    - protocol：`UPDATE_METHODS`、`ConfigUpdateRequest`、`ControllerSettingsPatch`、解析分支；`rpc/protocol.ts` 的 `METHOD` 表
-    - core：`config-update.ts` 的服务方法与 `applyConfigUpdate` 分支；`server/wayang-server.ts:424-432` 的路由表
-    - desktop：`ConfigUpdateOp['method']` 联合类型与计划；测试桩 `main/__tests__/helpers/loopback-server.ts:132` 要登记新方法
-    - 测试与文档：protocol 的编译期锁改成九个（`config-update.test.ts:17-36` 及三个用例名）；`monorepo-design.md` 4.1 表加一行，`desktop-app-design.md` 两处「8 个」
-- desktop `planConfigUpdates`：controller 的强度单独一个 `update_controller_settings` op，排在绑定 op 之后；worker 的强度并入现有 `workerPatch`。
+- controller（D5，已确认）：**扩展现有 `update_controller_model`**，参数从 `{model}` 变为 `ControllerModelUpdate { model?, reasoningEffort? }`（至少一项）。不新增第九个方法；core 的 `updateControllerModel(update)` 同步扩展，`affected` 为 `controller / next-turn`。
+  - 为什么扩展而不是新增：方法数保持 8，§2.1 的检查清单（编译期锁、`METHOD` 表、路由表、desktop 联合类型、测试桩）都不用动；强度只改 role 级字段、绑定不变。代价是方法名里的「model」不再覆盖全部职责，靠参数名与注释说明。
+  - 改动面：protocol `ControllerModelUpdate` 类型与 `update_controller_model` 解析分支（`model` 可选 + `isReasoningEffort` 校验）；core `updateControllerModel` 写 `candidate.controller.reasoningEffort`；其余清单项不动。
+- desktop `planConfigUpdates`：controller 的强度走同一个 `update_controller_model` 方法的 `reasoningEffort` 参数，单独一个 op，排在绑定 op 之后；worker 的强度并入现有 `workerPatch`。绑定被推迟到重启时（清空 / 新型号未过线），强度变更一并进 `restartRequired`——档位是按新绑定选的，热更到仍绑旧模型的 server 上可能 400。
 - 清空沿用现有契约：热更只能改不能清，清空 → `restartRequired`。
 
 ### 3.5 调用链透传（逐处）
@@ -176,7 +173,7 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 
 - CLI 零代码改动；`config.json` 手写 role 级字段即生效（随 CLI 下次发版），不受型号表限制。
 - `docs/guides/configuration.md`：字段表加两行、报错表加一行，说明型号表只影响桌面端下拉。
-- `docs/develop/monorepo-design.md`：4.1 表加一行 `updateControllerSettings(patch)` → `{reasoningEffort?}`；`desktop-app-design.md` 两处「8 个细粒度 update 方法」改成 9。
+- `docs/develop/monorepo-design.md`：4.1 表的 `updateControllerModel` 行改为 `{model?, reasoningEffort?}`；方法数仍为 8，`desktop-app-design.md` 不动。
 - CHANGELOG 只写 `apps/desktop/CHANGELOG.md`；CLI 下次发版再记。
 
 ---
@@ -202,7 +199,7 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 | D2 | 粒度 | role 级（维护者拍板） |
 | D3 | 档位取值 | 七值全集；桌面端按内置型号表拦截（维护者拍板） |
 | D4 | 回放是否记录 | 记录 |
-| D5 | controller 的热更通道 | 新增第九个方法 `update_controller_settings`（维护者意见） |
+| D5 | controller 的热更通道 | 扩展 `update_controller_model`（`{model?, reasoningEffort?}` 至少一项），不新增第九个方法。**已确认，随实现落地** |
 
 ## 6. 测试计划
 
@@ -210,18 +207,18 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 
 **protocol**
 - `packages/core/src/__tests__/config-models.test.ts`（现有 `validateConfig` 用例）：两段枚举内通过；`"ultra"`、`7`、`null` → 报错文案含 `must be one of`。
-- `types/__tests__/config-update.test.ts`：编译期锁与三个用例改成九个方法；`update_controller_settings` 带 `reasoningEffort` 通过，空 patch 与 `"off"` → `INVALID_PARAMS`。`update_worker_settings` 带 `reasoningEffort` 通过。
+- `types/__tests__/config-update.test.ts`：编译期锁保持八个方法；`update_controller_model` 单带 `reasoningEffort` 或与绑定同带都通过，`{}`（两者皆缺）与 `"off"` → `INVALID_PARAMS`。`update_worker_settings` 带 `reasoningEffort` 通过。
 - 新 `types/__tests__/reasoning-effort.test.ts`：精确匹配、大小写与空白、日期后缀、未命中返回 `undefined`；表里每个档位都在全集内。
 
 **core**
 - `services/config/__tests__/model-resolution.test.ts`：`withReasoningEffort` 叠加与不叠加。
-- `services/config/__tests__/config-update.test.ts`：`updateControllerSettings` 写入强度且绑定不变；`updateWorkerSettings` 写入强度；candidate 非法值被拦且 live config 未写坏。`server/__tests__/config-update-rpc.test.ts` 补新方法的 RPC 用例。
+- `services/config/__tests__/config-update.test.ts`：`updateControllerModel({reasoningEffort})` 写入强度且绑定不变；`updateWorkerSettings` 写入强度；candidate 非法值被拦且 live config 未写坏。`server/__tests__/config-update-rpc.test.ts` 补新方法的 RPC 用例。
 - `services/agents/__tests__/base-agent.test.ts`（对齐 104-115 两例）：声明时 `streamText` 收到 `providerOptions`；未声明时为 `undefined`。
 - **新用例（假 fetch）**：`createOpenAICompatible({ fetch })` 截获真实请求体，断言 `reasoning_effort` 等于配置值。mock `streamText` 抓不到键名写错这类问题，这条才钉得住线上行为。
 - `controller-agent` / `worker-agent`：extras → `entry.model.reasoningEffort`。两个现有测试文件已超 800 行（1793 / 841），新用例另起文件。
 
 **desktop**
-- `shared/__tests__/config-update-plan.test.ts`：controller 改档 → `update_controller_settings`；worker 改档 → `update_worker_settings`；清空 → `restartRequired`。
+- `shared/__tests__/config-update-plan.test.ts`：controller 改档 → `update_controller_model {reasoningEffort}`；worker 改档 → `update_worker_settings`；清空 → `restartRequired`；绑定推迟到重启（清空 / 新型号未过线）+ 强度变化 → 两者都进 `restartRequired`，不发强度 op。
 - 新 `reasoning-effort-row.test.tsx`：已登记 / 未登记 / 未绑定 / 档位不在表内 四种状态；选择后提交到 `controller.reasoningEffort` 或 `worker.reasoningEffort`。
 - 手验：GLM-5.4 改档后下一轮请求带参数、`reasoning_content` 正常流式；onboard 出现下拉。
 
@@ -231,10 +228,10 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 
 | 包 | 文件 | 改动 | 量级 |
 | --- | --- | --- | --- |
-| protocol | 新 `types/reasoning-effort.ts`；`types/config.ts`、`types/config-update.ts`、`types/conversation.ts`、`types/index.ts`、`rpc/protocol.ts` | 类型 + 枚举校验 + 新方法 + 一处 wire 白名单 + 型号表 + 回放类型 | S |
-| core | `infra/system-context.ts`、`config/model-resolution.ts`、`config/config-update.ts`、`server/wayang-server.ts`、`agents/base-agent.ts`、`controller-agent/turn-run.ts`、`worker-agent.ts`、`utils/build-assistant-entry.ts` | role 叠加 + 一处 providerOptions + 新方法与路由 | S |
+| protocol | 新 `types/reasoning-effort.ts`；`types/config.ts`、`types/config-update.ts`、`types/conversation.ts`、`types/index.ts`、`rpc/protocol.ts` | 类型 + 枚举校验 + `update_controller_model` 参数扩展（`model` 可选、加 `reasoningEffort`）+ 一处 wire 白名单 + 型号表 + 回放类型；方法数不变 | S |
+| core | `infra/system-context.ts`、`config/model-resolution.ts`、`config/config-update.ts`、`agents/base-agent.ts`、`controller-agent/turn-run.ts`、`worker-agent.ts`、`utils/build-assistant-entry.ts` | role 叠加 + 一处 providerOptions + `updateControllerModel` 扩展；`server/wayang-server.ts` 路由表不动 | S |
 | desktop | 新 `settings/reasoning-effort-row.tsx`、`settings/agent-group.tsx`、`shared/lib/config-draft.ts`、`shared/config-update-plan.ts` | 两个下拉 + 草稿函数 + 计划 | S–M |
-| 文档 | `docs/guides/configuration.md`、`docs/develop/monorepo-design.md`、`docs/develop/desktop-app-design.md` | 字段表、报错表、4.1 方法表加一行 | XS |
+| 文档 | `docs/guides/configuration.md`、`docs/develop/monorepo-design.md` | 字段表、报错表、4.1 方法表改 `updateControllerModel` 一行 | XS |
 | 测试 | §6 | 新增约 15 个用例 | M |
 | CHANGELOG | `apps/desktop/CHANGELOG.md` v1.2.0 › 桌面端 › 功能迭代 | 1 条（已按 v2 改写） | XS |
 
@@ -254,4 +251,4 @@ worker: { /* … */ reasoningEffort?: ReasoningEffort };
 
 ## CHANGELOG 条目（`apps/desktop/CHANGELOG.md` › v1.2.0 › 桌面端 › 功能迭代）
 
-- **模型配置支持思考强度（controller / puppet）**：`controller.reasoningEffort` / `worker.reasoningEffort` 新增思考强度（`none / minimal / low / medium / high / xhigh / max`，留空不发送），设置页 Controller / Puppet 两张卡各有「思考强度」下拉、互相独立；可选档位由内置型号表按模型 ID 给出，未登记的型号不可选。保存走配置热更（controller 新增 `update_controller_settings` 方法，puppet 走现有 `update_worker_settings`），controller 下一轮、puppet 下次派发生效，清空仍按现有「需重启」提示。core 按各 role 的配置向 OpenAI 兼容端点发 `reasoning_effort`；Anthropic 兼容端点会忽略该参数，本版不支持。回放条目记录当步使用的档位。CLI 的 `config.json` 同一 schema、不受型号表限制，不随本版发版。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：`docs/develop/desktop-v1.2.0/reasoning-effort-config.md`；#153）
+- **模型配置支持思考强度（controller / puppet）**：`controller.reasoningEffort` / `worker.reasoningEffort` 新增思考强度（`none / minimal / low / medium / high / xhigh / max`，留空不发送），设置页 Controller / Puppet 两张卡各有「思考强度」下拉、互相独立；可选档位由内置型号表按模型 ID 给出，未登记的型号不可选。保存走配置热更（controller 走现有 `update_controller_model` 的 `reasoningEffort` 参数，puppet 走现有 `update_worker_settings`），controller 下一轮、puppet 下次派发生效，清空仍按现有「需重启」提示。core 按各 role 的配置向 OpenAI 兼容端点发 `reasoning_effort`；Anthropic 兼容端点会忽略该参数，本版不支持。回放条目记录当步使用的档位。CLI 的 `config.json` 同一 schema、不受型号表限制，不随本版发版。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：`docs/develop/desktop-v1.2.0/reasoning-effort-config.md`；#153）
