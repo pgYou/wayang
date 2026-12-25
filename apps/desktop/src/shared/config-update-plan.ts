@@ -155,26 +155,32 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   // What the SERVER's bindings will be after the ops sent below (unchanged when
   // the rewrite is deferred) — the removal checks at the end read these.
   let controllerRefOnServer = prev.controller?.model;
+  /** The binding rewrite did NOT cross the wire this round (cleared or pending). */
+  let controllerBindingDeferred = false;
   if (!sameJson(prev.controller?.model, next.controller?.model)) {
     const ref = next.controller?.model;
     if (ref === undefined) {
       // update_controller_model requires a model — a cleared binding only
       // takes effect on the next boot.
       restartRequired.push('controller.model 被清空（需重启生效）');
+      controllerBindingDeferred = true;
     } else if (pendingAdds.has(modelRefKey(ref) ?? '')) {
       // The server does not have that entry yet — it would reject the binding.
       restartRequired.push(`controller.model → ${modelRefKey(ref)}（该模型需重启才登记，绑定一并重启生效）`);
+      controllerBindingDeferred = true;
     } else {
       bindingOps.push({ method: 'update_controller_model', params: { model: ref } });
       controllerRefOnServer = ref;
     }
   }
   // #153: controller 的思考强度走同一个方法的 `reasoningEffort` 参数（D5：扩展
-  // update_controller_model，不加第九个方法），排在绑定 op 之后；role 级字段与绑定
-  // 无关，绑定被推迟到重启也不影响它热更。清空 → 需重启（热更只能改不能清）。
+  // update_controller_model，不加第九个方法），排在绑定 op 之后。清空 → 需重启
+  // （热更只能改不能清）。绑定本身被推迟到重启时，强度也一起推迟：档位是按
+  // `next` 绑定的型号选的，热更到仍绑着旧模型的 server 上，新档位打到旧型号可能 400。
   if (!sameJson(prev.controller?.reasoningEffort, next.controller?.reasoningEffort)) {
     const effort = next.controller?.reasoningEffort;
     if (effort === undefined) restartRequired.push('controller.reasoningEffort 被清空（热更通道只能改不能删，需重启生效）');
+    else if (controllerBindingDeferred) restartRequired.push(`controller.reasoningEffort → ${effort}（绑定需重启生效，强度一并重启生效）`);
     else bindingOps.push({ method: 'update_controller_model', params: { reasoningEffort: effort } });
   }
 

@@ -315,6 +315,28 @@ describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
     expectParses(next);
   });
 
+  it('a binding deferred to the restart takes the effort change with it — both restart-required, no hot op', () => {
+    // The effort was picked for the NEW model; sent hot, it would land on the
+    // server's still-bound old model (a tier the old model may reject with 400).
+    const next = withEfforts({ model: 'bare', reasoningEffort: 'high' }, {});
+    next.models = { ...prev.models, bare: { provider: 'main', name: 'bare-x' } };
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/controller\.model → bare/);
+    expect(notes).toMatch(/controller\.reasoningEffort → high/);
+    expect(notes).toMatch(/一并重启生效/);
+  });
+
+  it('a cleared binding defers the effort change the same way', () => {
+    const next = withEfforts({ model: undefined, reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/controller\.model 被清空/);
+    expect(notes).toMatch(/controller\.reasoningEffort → high（绑定需重启生效/);
+  });
+
   it('a worker effort change rides the update_worker_settings patch next to the other settings', () => {
     const next = withEfforts({}, { model: 'fast', maxConcurrency: 5, reasoningEffort: 'max' });
     const plan = planConfigUpdates(prev, next);
