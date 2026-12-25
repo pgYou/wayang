@@ -4,7 +4,7 @@
 
 ## v1.2.0 (未发布)
 
-1.2.0 规划三项，scope 已定：修复发送消息时「待处理→转正」占位行闪现（#158，core 扇出合并）；server 启动分阶段、skill 列表改走 RPC（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
+1.2.0 规划九项，scope 已定：修复发送消息时「待处理→转正」占位行闪现（#158，core 扇出合并）；server 启动分阶段、skill 列表改走 RPC（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
 ### 桌面端
 
@@ -16,12 +16,16 @@
 #### 体验优化
 
 - **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息、assistant 正文（含问答面板的问题文案、上下文压缩摘要）统一改为 medium（500），长段落更易读；markdown 标题 h1–h3 由 500 加重至 700 保持层级；代码块、行内代码、表格单元格、时间戳与工具行保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）
+- **设置页「最大并发」明示为全局上限**：该项一直写在 Puppet 卡与「编辑 Puppet 默认参数」弹窗里，但它实际是所有 worker 类型（含第三方 worker）共用的并发槽位数，idle worker 也占坑；此前的弹窗描述「puppet worker 的并发数」是错的。现在 Puppet 卡该行、弹窗描述与表单字段说明都标明「所有 worker 共用」，第三方 Worker 列表标题下也加了一句指引；保存仍走 `update_worker_settings` 热更，运行中的 worker 不受影响、下次派发按新值生效。仅文案改动，配置键与行为不变（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）
+- **composer 输入区留白放宽**：controller 输入框的输入区内边距由 12/8px 放宽到 16/12px，多行与引用块不再贴边；占位、状态行与操作行位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）
 
 #### 功能迭代
 
 - **server 启动分阶段，skill 列表改走 RPC**：server 启动改成 `initiated → configLoaded → sessionStarted` 三阶段，每个 RPC 方法按「最低可用阶段」登记：配置热更与新加的 `list_skills` 在会话起来之前就能调，会话方法在阶段未到时返回结构化错误（`-32003`）而不是让进程不应答；就绪通知带 `stage`，一次启动发两次（`configLoaded`、`sessionStarted`），桌面与 CLI 的 client 都等到 `sessionStarted` 才接会话。会话起不来（会话不存在、被其他进程锁住）时先发一帧结构化失败再退出，退出码与 stderr 不变。桌面主进程不再直接 import core 的 `SkillRegistry` / `resolveSkillDirs`，composer 的 skill 候选面板改走 `list_skills`，切换 / 自愈期间的行为不变。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)；#145）
 - **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）
 - **模型配置支持思考强度（controller / puppet）**：`models` 条目新增 `reasoningEffort`（`minimal / low / medium / high`，留空不发送），设置页的模型弹窗、模型小卡与 Controller / Puppet 两张卡的「思考强度」下拉都能选；保存走现有配置热更，controller 下一轮、puppet 下次派发生效，清空仍按现有「需重启」提示。core 按条目解析结果向 OpenAI 兼容端点发 `reasoning_effort`（Anthropic 兼容层据此换算 thinking 预算），不支持的模型留空即可、不会被拒；回放条目记录当步使用的档位。CLI 的 `config.json` 同一 schema、写即生效，不随本版发版。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）
+- **composer 支持全屏编辑，退出不丢稿**：输入框新增「全屏编辑」按钮，卡片放大为居中大面板；全屏态 **Enter 换行、⌘/Ctrl+Enter 发送**、Esc 或「收起」退出，退出时内容原样回到页内输入框（含 `/` 引用块、多行与撤销前的光标位置），不存在「未保存丢失」——草稿只有 UI store 一份，两个编辑态共用；忙碌 / 压缩排队期间发送语义与页内一致，全屏态 Esc 只收起、不中止 controller（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）
+- **release 包显式屏蔽开发者快捷键**：release 包由应用自身显式移除 Reload（⌘R / ⇧⌘R）、Toggle Developer Tools（⌥⌘I）等开发者快捷键与对应菜单项，并在主进程拦截 F5 / F12 等按键，不再依赖 Electron 的默认菜单行为；复制粘贴、缩放、全屏等常规快捷键不受影响，开发模式行为不变（方案：[docs/develop/desktop-v1.2.0/release-shortcut-blocking.md](../../docs/develop/desktop-v1.2.0/release-shortcut-blocking.md)；#164）
 
 ## v1.1.1 (2026-12-22)
 
