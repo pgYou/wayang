@@ -2,8 +2,6 @@
 
 - 分支线：`release/desktop/1.2.0`；只读调研，未改代码。
 - **修订说明**：v1 两处前提被维护者澄清纠正——① 「放大弹框」是**已有功能**，不是新增；② Enter 定稿为**所有回车=换行、不加默认发送快捷键**。本版据实定位后重写「弹框」与「Enter」两章；「内边距」章原样保留。
-- **顺序约束（维护者已定，保留）**：#161 实施排在 **#146（对话页虚拟列表）之后**。#146 改 `pages/chat` 同目录（chat-area / chat-page 与 `--composer-height` 契约，composer.tsx:16-18），**避免并行**。注意：§2.2 弹框章在 `components/settings`，与 #146 无关，可先做。
-- 本方案不涉及 #146 虚拟化本身。
 
 ---
 
@@ -15,13 +13,7 @@
 | 2 | 全屏态编辑未保存，退出后内容消失；应保留到页内输入框 | 放大弹框 = **`settings/prompt-field.tsx`（PromptField）**，页内与弹框已绑同一份草稿；**关闭时回滚到打开时快照**（prompt-field.tsx:83-87）= 丢稿根因 | **修语义**：关闭=纯关闭，S |
 | 3 | 编辑时被 trim，底部无法回车 | PromptField 弹框是原生 `<textarea>`，Enter **本来就是换行**；「trim」实为**保存后**配置层去首尾空白再回写草稿（agent-group.tsx:202-208）。chat composer 页内 Lexical 编辑器 **Enter=发送**（key-handling.ts:26-32） | chat composer Enter 改为换行，S~M（**行为变更**） |
 
-### ⚠️ 定位结论与维护者描述的差异（需维护者确认，不阻塞本方案）
-
-维护者说「composer 右上角有个放大按钮，点击弹出弹框编辑」。穷尽搜索后的结论：
-
-- **放大按钮 + 弹框确实存在**：`components/settings/prompt-field.tsx:112-121`（`IconButton` + `Maximize2Icon`，`label="放大编辑"`，`absolute top-1 right-1`——右上角）与 `:127-148`（`FormDialog` 内 60vh `Textarea`）。它是 **设置页「提示词」控件**（issue #120），Controller / Puppet 卡（agent-group.tsx:216-226）与第三方 worker 表单（worker-form.tsx:7）三处共用。文案是「放大编辑」而非「全屏」，v1 搜 `fullscreen|全屏` 自然零命中。
-- **chat composer（`pages/chat/parts/composer.tsx` + `shared/components/ui/sender.tsx`）没有放大按钮**：图标（ArrowsAlt/Fullscreen/Expand/ZoomIn/Shrink/Maximize 等）零命中；`放大|展开|全屏|收起` 在 `pages/chat` 与 `shared/components/ui` 零命中；composer.tsx 导入表（:1-11）不含 PromptField / Dialog；`git log --all -S 放大编辑` 只命中设置页两提交（ff99bb4c、6ba789d5）；`release/desktop/1.1.0` 的 chat 目录同样没有。项目的 Sender 是自研组件（shared/components/ui/sender.tsx），不是 `@ant-design/x` Sender，无内置展开可查。
-- **因此 §2.2（弹框）与 §2.3（Enter）落在两个不同组件上**：弹框语义修正在 **设置页 PromptField**；「所有回车=换行、发送只走按钮」的定稿针对 **chat composer**（PromptField 弹框里 Enter 已是换行，只需钉测试）。两章互不依赖、可独立实施。若维护者实际指的是别处的放大按钮，请给截图或路径，§2.2 作废重定位。
+放大弹框定位：`settings/prompt-field.tsx` 的 PromptField（维护者已确认）。
 
 ---
 
@@ -93,7 +85,7 @@
 - 字节数 / 8KB 校验（`:69-70`、`:136`）——弹框内超限仍就近提示、保存禁用。
 - 保存后配置层去首尾空白 + agent-group.tsx:206-208 的草稿对齐（§1.3）。
 
-**影响面**：仅 `prompt-field.tsx` + `form-dialog.tsx` 一个可选 prop。settings 目录与 #146 无关，**可先于 #146 合入**。
+**影响面**：仅 `prompt-field.tsx` + `form-dialog.tsx` 一个可选 prop。
 
 ### 2.3 Enter 定稿：所有回车=换行（chat composer，S~M，行为变更）
 
@@ -188,7 +180,7 @@
 | `shared/components/ui/sender.tsx` | :92 内边距 | 1 行 |
 | 测试 | §4 | +60 |
 
-**顺序**：① §2.2 弹框语义（settings，**不必等 #146**）→ ② 内边距（独立可先合）→ ③ **等 #146 合入后**再做 §2.3 Enter（同目录、避免并行）→ ④ 测试随各步走。
+**顺序**：① §2.2 弹框语义（settings）→ ② 内边距 → ③ §2.3 Enter → ④ 测试随各步走。
 
 ---
 
