@@ -153,8 +153,8 @@ protocol ◀── shared ◀── core ◀──┬── cli（apps）
 | `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?}` |
 | `removeProvider(name)` | — |
 | `removeModel(name)` | — |
-| `updateControllerModel(model)` | — |
-| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?}` |
+| `updateControllerModel({model?, reasoningEffort?})` | `{model?, reasoningEffort?}`（至少一项；`reasoningEffort` 为 role 级思考强度，#153） |
+| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}` |
 
 第三方 agent 定义（workers 节点）不纳入 alpha 热更范围，记为后续扩展。
 
