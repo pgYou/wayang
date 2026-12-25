@@ -169,6 +169,14 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
       controllerRefOnServer = ref;
     }
   }
+  // #153: controller 的思考强度走同一个方法的 `reasoningEffort` 参数（D5：扩展
+  // update_controller_model，不加第九个方法），排在绑定 op 之后；role 级字段与绑定
+  // 无关，绑定被推迟到重启也不影响它热更。清空 → 需重启（热更只能改不能清）。
+  if (!sameJson(prev.controller?.reasoningEffort, next.controller?.reasoningEffort)) {
+    const effort = next.controller?.reasoningEffort;
+    if (effort === undefined) restartRequired.push('controller.reasoningEffort 被清空（热更通道只能改不能删，需重启生效）');
+    else bindingOps.push({ method: 'update_controller_model', params: { reasoningEffort: effort } });
+  }
 
   /* --- worker binding + settings --- */
   let workerRefOnServer = prev.worker?.model;
@@ -188,6 +196,12 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   }
   if (!sameJson(prev.worker?.maxConcurrency, next.worker?.maxConcurrency)) workerPatch.maxConcurrency = next.worker?.maxConcurrency;
   if (!sameJson(prev.worker?.toolChoice, next.worker?.toolChoice)) workerPatch.toolChoice = next.worker?.toolChoice;
+  // #153: puppet 的思考强度并入 update_worker_settings 的 patch；清空 → 需重启。
+  if (!sameJson(prev.worker?.reasoningEffort, next.worker?.reasoningEffort)) {
+    const effort = next.worker?.reasoningEffort;
+    if (effort === undefined) restartRequired.push('worker.reasoningEffort 被清空（热更通道只能改不能删，需重启生效）');
+    else workerPatch.reasoningEffort = effort;
+  }
   if (Object.keys(workerPatch).length > 0) {
     bindingOps.push({ method: 'update_worker_settings', params: { patch: workerPatch } });
   }

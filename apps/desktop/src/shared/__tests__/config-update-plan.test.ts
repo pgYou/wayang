@@ -286,3 +286,64 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     expect(planConfigUpdates(legacy, prev)).toEqual({ ops: [], restartRequired: [] });
   });
 });
+
+// #153: role-level reasoning effort rides the two existing binding methods
+// (D5: `update_controller_model` is extended with `reasoningEffort`, no ninth
+// method; the puppet's goes through the worker settings patch). As with every
+// hot-updated field, SETTING is a hot op and CLEARING is restart-required.
+describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
+  const withEfforts = (controller: WayangConfig['controller'], worker: Partial<WayangConfig['worker']>): WayangConfig => ({
+    ...prev,
+    controller: { ...prev.controller, ...controller },
+    worker: { ...prev.worker, ...worker },
+  });
+
+  it('a controller effort change maps to update_controller_model {reasoningEffort} — binding untouched', () => {
+    const plan = planConfigUpdates(prev, withEfforts({ model: 'fast', reasoningEffort: 'high' }, {}));
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: 'high' } }]);
+    expect(plan.restartRequired).toEqual([]);
+    expectParses(withEfforts({ model: 'fast', reasoningEffort: 'high' }, {}));
+  });
+
+  it('a binding change AND an effort change plan the binding first, then the effort', () => {
+    const next = withEfforts({ model: 'gone', reasoningEffort: 'low' }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { model: 'gone' } },
+      { method: 'update_controller_model', params: { reasoningEffort: 'low' } },
+    ]);
+    expectParses(next);
+  });
+
+  it('a worker effort change rides the update_worker_settings patch next to the other settings', () => {
+    const next = withEfforts({}, { model: 'fast', maxConcurrency: 5, reasoningEffort: 'max' });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 5, reasoningEffort: 'max' } } }]);
+    expectParses(next);
+  });
+
+  it('both roles at once, independently — same model, different efforts', () => {
+    const next = withEfforts({ model: 'fast', reasoningEffort: 'high' }, { ...prev.worker, reasoningEffort: 'low' });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { reasoningEffort: 'high' } },
+      { method: 'update_worker_settings', params: { patch: { reasoningEffort: 'low' } } },
+    ]);
+    expectParses(next);
+  });
+
+  it('clearing an effort is restart-required, not a hot op (the wire can only set)', () => {
+    const before = withEfforts({ reasoningEffort: 'high' }, { reasoningEffort: 'low' });
+    const plan = planConfigUpdates(before, prev);
+    expect(plan.ops).toEqual([]);
+    expect(plan.restartRequired.join(' ')).toMatch(/controller\.reasoningEffort 被清空/);
+    expect(plan.restartRequired.join(' ')).toMatch(/worker\.reasoningEffort 被清空/);
+  });
+
+  it('an unchanged effort plans nothing — an unrelated save does not ask for a restart', () => {
+    const before = withEfforts({ reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(before, { ...before, worker: { ...before.worker, maxConcurrency: 9 } });
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 9 } } }]);
+    expect(plan.restartRequired).toEqual([]);
+  });
+});

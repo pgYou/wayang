@@ -6,7 +6,7 @@
  */
 
 import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { LoggingConfig, ModelRef, PermissionConfig, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import type { LoggingConfig, ModelRef, PermissionConfig, ReasoningEffort, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /** The wizard's starting point: an empty-but-shaped draft. */
 export function emptyDraft(): WayangConfig {
@@ -91,6 +91,24 @@ export function setControllerModel(config: WayangConfig, model: ModelRef | undef
 
 export function setWorkerModel(config: WayangConfig, model: ModelRef | undefined): WayangConfig {
   return { ...config, worker: { ...config.worker, model } };
+}
+
+/**
+ * 设置某个 role 的思考强度（issue #153）：强度挂在 role 上（`controller.reasoningEffort`
+ * / `worker.reasoningEffort`），不是模型条目的属性——controller 与 puppet 绑同一个
+ * 模型时可以各选各的。`undefined` = 清空（不发送）。
+ */
+export function setReasoningEffort(config: WayangConfig, role: PromptAgent, effort: ReasoningEffort | undefined): WayangConfig {
+  if (role === 'puppet') {
+    const worker = { ...config.worker };
+    if (effort === undefined) delete worker.reasoningEffort;
+    else worker.reasoningEffort = effort;
+    return { ...config, worker };
+  }
+  const controller = { ...config.controller };
+  if (effort === undefined) delete controller.reasoningEffort;
+  else controller.reasoningEffort = effort;
+  return { ...config, controller };
 }
 
 /** 绑定位置的展示名：两个全局绑定是 controller / worker，其余是 workers.<id>。 */

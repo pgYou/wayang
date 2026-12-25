@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
 import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
-import { agentPrompt, setAgentPrompt, setControllerModel, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import { agentPrompt, setAgentPrompt, setControllerModel, setReasoningEffort, setWorkerModel } from '@/renderer/shared/lib/config-draft';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
@@ -20,6 +20,7 @@ import { FormDialog } from './form-dialog';
 import { RestartBadge, SaveCancelBar } from './field-controls';
 import { PromptField } from './prompt-field';
 import { promptBytesProblem } from './prompt-text';
+import { ReasoningEffortRow } from './reasoning-effort-row';
 import { FieldLabel, SectionTitle, SettingsRow, SettingsSection } from './settings-section';
 import { NewWorkerCard, WorkerCard } from './worker-card';
 import type { ConfigCommit } from './commit';
@@ -64,6 +65,15 @@ function ControllerSection({ config, commit, showPrompts, cardClassName }: { con
         config={config}
         value={config.controller?.model}
         onCommit={(model) => commit(setControllerModel(config, model))}
+      />
+      {/* 思考强度（#153）：紧跟模型行，与 Puppet 那行互相独立。 */}
+      <ReasoningEffortRow
+        label="思考强度"
+        config={config}
+        role="controller"
+        value={config.controller?.reasoningEffort}
+        onCommit={(effort) => commit(setReasoningEffort(config, 'controller', effort))}
+        testId="agent-reasoning-effort-controller"
       />
       {showPrompts && <PromptAppendRow config={config} commit={commit} role="controller" title="Controller" />}
     </SettingsSection>
@@ -114,6 +124,14 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
           config={config}
           value={config.worker?.model}
           onCommit={(model) => commit(setWorkerModel(config, model))}
+        />
+        <ReasoningEffortRow
+          label="思考强度"
+          config={config}
+          role="puppet"
+          value={worker?.reasoningEffort}
+          onCommit={(effort) => commit(setReasoningEffort(config, 'puppet', effort))}
+          testId="agent-reasoning-effort-puppet"
         />
         {/*
           默认参数三项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
