@@ -22,6 +22,7 @@ import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import type { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import type { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import { listSessions, getSession, sessionDisplayTitle, type SessionMeta } from '@wayang-ai/core/infra/session-helpers';
+import { applyConfigUpdate, ConfigUpdateService } from '@wayang-ai/core/services/config/config-update';
 import { SkillRegistry } from '@wayang-ai/core/services/skills/registry';
 import { resolveSkillDirs } from '@wayang-ai/core/services/skills/skill-dir';
 import {
@@ -118,7 +119,6 @@ export class SessionService {
       this.log.info('onboard mode: no server until the welcome page saves a config');
       return;
     }
-    this.config = config;
     this.createHost(this.hostOptions(), config);
     try {
       await this.host?.start();
@@ -197,15 +197,18 @@ export class SessionService {
 
   /** Build and attach a host (first boot, post-save boot, restart). */
   private createHost(options: HostSessionOptions, config: WayangConfig): ServerProcessHost {
+    // The host reuses this snapshot on session switches and crash recovery.
+    // Keep it separate from the saved envelope, which can include pending edits.
+    const running = structuredClone(config);
     const host = new ServerProcessHost({
       options,
-      config,
+      config: running,
       onStatus: (phase, detail, sessionId) => this.emitStatus({ phase, detail, sessionId }),
       sendState: (payload) => this.sendState(payload),
       log: this.deps.log,
     });
     this.host = host;
-    this.config = config;
+    this.config = running;
     return host;
   }
 
@@ -290,12 +293,16 @@ export class SessionService {
     // Hot path: plan the diff against the RUNNING config, pre-validate every
     // op with protocol's parser, then apply in order. The envelope is already
     // written — ops that fail reject with the server's structured error.
-    const plan = planConfigUpdates(prev ?? config, config);
+    if (!prev) throw new Error('running server has no config');
+    const plan = planConfigUpdates(prev, config);
+    const mirror = new ConfigUpdateService(prev);
     for (const op of plan.ops) {
-      parseConfigUpdateRequest(op.method, op.params); // throws on whitelist violations
+      const request = parseConfigUpdateRequest(op.method, op.params);
       await this.requireRpc().request<ConfigUpdateResult>(op.method, op.params);
+      // Mirror only acknowledged ops. A later effort change must still see
+      // the old model ID when a previous save deferred the new ID to restart.
+      applyConfigUpdate(mirror, request);
     }
-    this.config = config;
     if (plan.ops.length > 0 || plan.restartRequired.length > 0) {
       this.log.info('config hot-updated', { applied: plan.ops.map((op) => op.method), restartRequired: plan.restartRequired });
     }

@@ -56,7 +56,7 @@ wayang 启动时按下面的顺序找配置：
 | --- | --- | --- | --- | --- |
 | `providers` | 对象 | 是 | — | LLM 连接定义（baseURL / apiKey），键为自定义名字 |
 | `models` | 对象 | 否 | 无 | 命名模型条目，键为自定义模型名，供 `model` 引用 |
-| `controller` | 对象 | 是 | — | controller 绑定的模型（`model`） |
+| `controller` | 对象 | 是 | — | controller 绑定的模型（`model`）与思考强度（`reasoningEffort`） |
 | `worker` | 对象 | 是 | — | puppet worker 默认绑定的模型与并发设置 |
 | `workers` | 对象 | 否 | 无 | 各个 worker 的定义，键为 worker ID |
 | `tavilyApiKey` | 字符串 | 否 | — | 网页搜索工具的 Tavily key，未设置时该工具返回错误 |
@@ -66,9 +66,17 @@ wayang 启动时按下面的顺序找配置：
 | `permission` | 对象 | 否 | 默认策略 | 路径权限策略，见下 |
 | `logging` | 对象 | 否 | 默认策略 | 会话日志滚动策略 |
 
+`controller` 子字段：
+
+- `model`（模型引用）：controller 使用的模型，见下面的《models 与 model 引用》。
+- `reasoningEffort`（可选，`'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'`，默认不发送）：controller 调用 OpenAI 兼容端点时的思考强度（线上参数 `reasoning_effort`）。强度挂在 role 上而不是模型条目上——controller 与 worker 绑同一个模型时可以各选各的；留空即不发送，不支持的模型留空就好、不报错。Anthropic 兼容端点会忽略该参数（本版不支持扩展思考）。端点不认的档位由端点自己报错（如 400），不静默降级。
+
+桌面端选择「默认（不发送）」会移除已设置的档位，下一次请求由模型服务决定默认行为。选择 `none` 则会明确发送 `reasoning_effort: "none"`。设置和清空都无需重启，Controller 从下一轮生效，Puppet 从下次派发生效。若更改模型 ID 本身需要重启，为该型号选择的新档位会在重启后一起生效。
+
 `worker` 子字段：
 
 - `model`（模型引用）：puppet worker 默认使用的模型，见下面的《models 与 model 引用》。
+- `reasoningEffort`（可选，取值与语义同 `controller.reasoningEffort`）：puppet worker 的思考强度；与 controller 的设置互相独立。桌面端设置页的下拉只列出内置型号表里登记过的档位（目前 GLM-5.3 / 5.4 → low / high / max，[DeepSeek](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion) 的 `deepseek-flash`、`deepseek-v4-pro` 和旧名 `deepseek-v4-flash` → none / low / high / max）。未登记型号可清除已有值，手写 config.json 不受型号表限制。
 - `maxConcurrency`（必填，数字）：最多同时运行几个 worker。建议 1–10 之间；wayang 不校验这个值，请自己填 ≥1 的整数。
 - `toolChoice`（可选，`'auto' | 'required' | 'none'`，默认 `'auto'`）：worker 调用工具的模式。部分模型服务（DeepSeek/GLM）会拒绝 `required`；仅当端点支持时用 `required` 强制每步都调用工具以保证收尾。
 - `maxTurns`（可选，正整数，默认不限）：puppet worker 的 LLM 步数上限。未配置即不限制；非法值（非正整数、超过 1000000）视为不限并 warn 一次。达到上限仍未调用 done/fail 时按失败收尾。仅对 puppet 生效——claude-code 用 `workers.<id>.maxTurns`，ACP 类型不消费该键。
@@ -325,6 +333,7 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 | `providers.<name>.baseURL is required` | 该 provider 缺 base URL，填上 `baseURL` |
 | `providers.<name>.apiKey is required (set WAYANG_LLM_API_KEY or configure in config file)` | key 缺失，填进文件或设环境变量 |
 | `models.<key>.contextWindowTokens must be a positive integer (got ...)` | 该字段须为正整数 |
+| `controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got ...)`（`worker.reasoningEffort` 同） | 思考强度只能是七个值之一；不想设就删掉这个字段（留空不等于写 `null`） |
 | `permission.sensitiveMode must be 'ask' or 'deny' (got ...)` | 改为 `ask` 或 `deny` |
 
 另外两处不会报错但要留意：`maxConcurrency` 填 0 或负数不会被拦截，请自行填 ≥1 的整数；`maxTurns`/`cliPath` 写在 ACP 类 worker 上无效，会各提示一次 no effect。

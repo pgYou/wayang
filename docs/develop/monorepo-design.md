@@ -153,8 +153,10 @@ protocol ◀── shared ◀── core ◀──┬── cli（apps）
 | `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?}` |
 | `removeProvider(name)` | — |
 | `removeModel(name)` | — |
-| `updateControllerModel(model)` | — |
-| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?}` |
+| `updateControllerModel({model?, reasoningEffort?})` | `{model?, reasoningEffort?}`（至少一项；`reasoningEffort` 为 role 级思考强度，#153） |
+| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}` |
+
+Controller 和 Puppet 的模型绑定与强度共用 `RoleModelPatch`。同一角色改绑和改档合成一次请求。两条 RPC 中省略 `reasoningEffort` 保留原值，显式传 `null` 删除该字段，传 `"none"` 则向模型发送该档位。落盘配置禁止 `null`。
 
 第三方 agent 定义（workers 节点）不纳入 alpha 热更范围，记为后续扩展。
 

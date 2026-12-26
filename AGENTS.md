@@ -35,7 +35,9 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 ### 版本规划
 
-- 版本规划先以 draft 形式写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
+- 版本范围从 issue 列表出发：规划开始时先通读当前 open issue 列表（`gh issue list`），结合上一版收口情况与遗留事项，向维护者给出建议纳入本版的范围清单（可包含未建 issue 的工作项，以条目形式列出）并说明取舍理由。范围未经维护者确认，不进入方案撰写。
+- 方案按 issue 撰写（方案文档放 `docs/develop/<产品>-vX.Y.Z/`，桌面即 `docs/develop/desktop-vX.Y.Z/`，每个 issue 一份），完成后交维护者 review。方案未经维护者确认，不得开始编码实施。
+- 范围与方案确认后，以 draft 形式把规划写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
 - 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
 - 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 - CHANGELOG 版本段落内的条目按「问题修复 / 体验优化 / 功能迭代」三类分小节组织，顺序固定为问题修复 → 体验优化 → 功能迭代，桌面与 CLI 同规则：修复错误行为的归「问题修复」，不改行为的显示 / 交互 / 手感改进归「体验优化」，新增能力归「功能迭代」；边界模糊的条目按主语义归类。
@@ -99,6 +101,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 - 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂 `feat/xxx` 或 `docs/xxx`。
 - 需求完成后回到检出该 release 线的工作区合流：`git merge --no-ff feat/xxx && git push`；issue 关联由版本规划时开好的那一个 release → main PR 承担，不需要为合流额外开 PR。
 - 合流后清理：`git worktree remove ../wayang-xxx` 并删除已合入的功能分支，保持 `git worktree list` 只有主仓与在进行中的需求。
+- **feat worktree 与任务 workspace（权限坑）**：实施类任务若使用 feat worktree（`git worktree add` 建在主仓旁的兄弟目录），派工时 add_task 的 `workspace` 应直接指向该 worktree（先建目录再派），或显式传 `allowedDirs: [worktree路径]`。原因：任务的默认 workspace 是主仓，worktree 是其兄弟目录，`task-workspace` 规则的严格包含判断不命中，worker 的每次文件编辑都会逐个升级到权限询问。`add_task` 的 workspace/allowedDirs 与用户配置的 `permission.autoAllowRoots` 是彼此独立的入参，不会互相合并；要让 `~/src/wayang` 下目录静默放行，全局做法是在设置里配置 `permission.autoAllowRoots`。已派发任务的 scope 固定，改派工参数需重新 add_task。
 
 ### 临时文件与中间产物
 

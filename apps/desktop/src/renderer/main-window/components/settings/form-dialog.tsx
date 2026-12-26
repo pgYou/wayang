@@ -16,6 +16,8 @@ export interface FormDialogProps {
   title: string;
   description?: ReactNode;
   submitLabel: string;
+  /** 左边那个按钮的文字。默认「取消」；关闭不丢弃改动的使用方（如提示词放大编辑）传「关闭」。 */
+  cancelLabel?: string;
   onSubmit: () => void;
   /** 主按钮不可点的条件（没改动、不合法）。 */
   submitDisabled?: boolean;
@@ -35,6 +37,7 @@ export function FormDialog({
   title,
   description,
   submitLabel,
+  cancelLabel = '取消',
   onSubmit,
   submitDisabled = false,
   problem,
@@ -66,7 +69,7 @@ export function FormDialog({
           {problem && <p className="text-xs text-destructive">{problem}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" data-testid="dialog-cancel" onClick={onClose} disabled={saving}>
-              取消
+              {cancelLabel}
             </Button>
             <Button type="submit" data-testid="dialog-submit" disabled={submitDisabled || saving}>
               {saving && <LoaderIcon className="animate-spin" />}

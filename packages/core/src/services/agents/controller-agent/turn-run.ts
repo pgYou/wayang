@@ -129,6 +129,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
           firstTokenAt: meta?.firstTokenAt,
           temperature: this.resolvedModel.temperature,
           maxOutputTokens: this.resolvedModel.maxOutputTokens,
+          reasoningEffort: this.resolvedModel.reasoningEffort,
           recordedToolCalls: (toolCallId) => this.recorder.lookup(toolCallId),
         });
         syncStepTimestamps(entry);

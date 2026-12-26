@@ -20,7 +20,7 @@
  */
 
 import { modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { ModelConfig, WayangConfig } from '@wayang-ai/protocol';
+import type { ModelConfig, RoleModelPatch, WayangConfig, WorkerSettingsPatch } from '@wayang-ai/protocol';
 
 /**
  * One hot-update op. `method`/`params` mirror the RPC wire shape core's
@@ -83,7 +83,7 @@ function patchOf<T extends object>(
 
 /**
  * Diff two configs into the op plan. `prev` is what the RUNNING server holds
- * (the last envelope), `next` the freshly validated candidate.
+ * (including acknowledged hot updates), `next` the freshly validated candidate.
  *
  * Op order: adds (providers → models) → updates (providers → models) →
  * binding rewrites → removals (models BEFORE providers, so a plan that
@@ -93,9 +93,10 @@ function patchOf<T extends object>(
  * The server validates every op against ITS OWN config (prev + the ops sent so
  * far), and the envelope is already written by the time the ops go out — so an
  * op the server would reject must never be sent: it belongs in `restartRequired`.
- * Two things make the server's view differ from `next`:
+ * The server's view can differ from `next`:
  * - a new model without `contextWindowTokens` cannot cross (add_model's wire
  *   schema requires it) → the server never gets that entry this round;
+ * - editing an existing model's ID changes it on disk only;
  * - third-party `workers` rows are restart-only → on the server they keep
  *   pointing wherever `prev` pointed.
  * A binding to an entry the server does not have, or a removal of something the
@@ -128,15 +129,15 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   /* --- models: adds (wire-required fields only), updates, removals --- */
   const prevModels = prev.models ?? {};
   const nextModels = next.models ?? {};
-  /** New entries the running server will NOT get this round. */
-  const pendingAdds = new Set<string>();
+  // Entries whose intended model ID is unavailable until the next boot.
+  const pendingModels = new Set<string>();
   for (const [key, def] of Object.entries(nextModels)) {
     if (prevModels[key]) continue;
     // add_model's wire schema REQUIRES contextWindowTokens; an entry without
     // it cannot cross the hot path — restart territory, never invented values.
     if (def.contextWindowTokens === undefined) {
       restartRequired.push(`models.${key}（未声明上下文窗口，新增模型的通道要求必带，需重启生效）`);
-      pendingAdds.add(key);
+      pendingModels.add(key);
       continue;
     }
     addModelOps.push({ method: 'add_model', params: { name: key, def } });
@@ -145,49 +146,45 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
     const before = prevModels[key];
     if (!before) continue;
     if (!sameJson(before.name, def.name)) {
+      pendingModels.add(key);
       restartRequired.push(`models.${key}.name（模型名不在 update_model 白名单，需重启生效）`);
     }
     const patch = patchOf(before, def, MODEL_PATCH_KEYS, `models.${key}`, restartRequired);
     if (Object.keys(patch).length > 0) updateModelOps.push({ method: 'update_model', params: { name: key, patch } });
   }
 
-  /* --- controller binding --- */
-  // What the SERVER's bindings will be after the ops sent below (unchanged when
-  // the rewrite is deferred) — the removal checks at the end read these.
-  let controllerRefOnServer = prev.controller?.model;
-  if (!sameJson(prev.controller?.model, next.controller?.model)) {
-    const ref = next.controller?.model;
-    if (ref === undefined) {
-      // update_controller_model requires a model — a cleared binding only
-      // takes effect on the next boot.
-      restartRequired.push('controller.model 被清空（需重启生效）');
-    } else if (pendingAdds.has(modelRefKey(ref) ?? '')) {
-      // The server does not have that entry yet — it would reject the binding.
-      restartRequired.push(`controller.model → ${modelRefKey(ref)}（该模型需重启才登记，绑定一并重启生效）`);
-    } else {
-      bindingOps.push({ method: 'update_controller_model', params: { model: ref } });
-      controllerRefOnServer = ref;
+  // One request per role, so a turn cannot see a new binding with the old
+  // effort. A reset is safe even when the target model is awaiting restart.
+  function rolePatch(role: 'controller' | 'worker'): RoleModelPatch {
+    const patch: RoleModelPatch = {};
+    const ref = next[role]?.model;
+    const deferred = ref === undefined || (typeof ref === 'string' && pendingModels.has(ref));
+    if (!sameJson(prev[role]?.model, ref)) {
+      if (ref === undefined) restartRequired.push(`${role}.model 被清空（需重启生效）`);
+      else if (deferred) restartRequired.push(`${role}.model → ${ref}（该模型需重启才可用，绑定一并重启生效）`);
+      else patch.model = ref;
     }
+    const effort = next[role]?.reasoningEffort;
+    if (prev[role]?.reasoningEffort !== effort) {
+      if (effort !== undefined && deferred) {
+        restartRequired.push(`${role}.reasoningEffort → ${effort}（绑定需重启生效，强度一并重启生效）`);
+      } else {
+        patch.reasoningEffort = effort ?? null;
+      }
+    }
+    return patch;
   }
 
-  /* --- worker binding + settings --- */
-  let workerRefOnServer = prev.worker?.model;
-  const workerPatch: Record<string, unknown> = {};
-  if (!sameJson(prev.worker?.model, next.worker?.model)) {
-    const ref = next.worker?.model;
-    if (ref === undefined) {
-      // The patch whitelist rejects a bare undefined — a cleared binding only
-      // takes effect on the next boot.
-      restartRequired.push('worker.model 被清空（需重启生效）');
-    } else if (pendingAdds.has(modelRefKey(ref) ?? '')) {
-      restartRequired.push(`worker.model → ${modelRefKey(ref)}（该模型需重启才登记，绑定一并重启生效）`);
-    } else {
-      workerPatch.model = ref;
-      workerRefOnServer = ref;
-    }
+  const controllerPatch = rolePatch('controller');
+  const workerPatch: WorkerSettingsPatch = {
+    ...rolePatch('worker'),
+    ...patchOf(prev.worker, next.worker, ['maxConcurrency', 'toolChoice'], 'worker', restartRequired),
+  };
+  const controllerRefOnServer = controllerPatch.model ?? prev.controller?.model;
+  const workerRefOnServer = workerPatch.model ?? prev.worker?.model;
+  if (Object.keys(controllerPatch).length > 0) {
+    bindingOps.push({ method: 'update_controller_model', params: { ...controllerPatch } });
   }
-  if (!sameJson(prev.worker?.maxConcurrency, next.worker?.maxConcurrency)) workerPatch.maxConcurrency = next.worker?.maxConcurrency;
-  if (!sameJson(prev.worker?.toolChoice, next.worker?.toolChoice)) workerPatch.toolChoice = next.worker?.toolChoice;
   if (Object.keys(workerPatch).length > 0) {
     bindingOps.push({ method: 'update_worker_settings', params: { patch: workerPatch } });
   }

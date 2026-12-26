@@ -20,6 +20,7 @@ export type {
   ProviderDefinition,
   ModelDefinition,
   WorkerSettingsPatch,
+  RoleModelPatch,
   ConfigUpdateRequest,
   ConfigUpdateMethod,
   ConfigUpdateAffected,
@@ -29,6 +30,10 @@ export type {
   BindingSite,
 } from './config-update';
 export { parseConfigUpdateRequest, isConfigUpdateMethod, bindingSites, modelRefProvider, modelRefKey } from './config-update';
+
+// --- Reasoning effort (#153): role-level `reasoningEffort` enum + the desktop picker's model table ---
+export type { ReasoningEffort } from './reasoning-effort';
+export { REASONING_EFFORTS, isReasoningEffort, REASONING_EFFORT_MODELS, reasoningEffortsFor } from './reasoning-effort';
 
 export type {
   ConversationEntry,

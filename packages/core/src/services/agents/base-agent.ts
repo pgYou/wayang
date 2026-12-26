@@ -286,6 +286,12 @@ export abstract class BaseAgent {
         // pre-#88 configs behave exactly as before.
         ...(this.resolvedModel.temperature !== undefined && { temperature: this.resolvedModel.temperature }),
         ...(this.resolvedModel.maxOutputTokens !== undefined && { maxOutputTokens: this.resolvedModel.maxOutputTokens }),
+        // issue #153: role-level reasoning effort → OpenAI-compatible
+        // `reasoning_effort`. Only sent when the role sets it; Anthropic
+        // compatible endpoints ignore the parameter (not supported this version).
+        ...(this.resolvedModel.reasoningEffort !== undefined && {
+          providerOptions: { openaiCompatible: { reasoningEffort: this.resolvedModel.reasoningEffort } },
+        }),
         onStepFinish: onStep,
         onError: ({ error }) => {
           lastStreamError = error;

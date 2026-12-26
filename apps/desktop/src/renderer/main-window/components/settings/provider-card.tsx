@@ -4,6 +4,7 @@ import type { ProviderConfig, WayangConfig } from '@wayang-ai/protocol';
 import {
   modelRefSites,
   modelRemovalProblem,
+  planModelChange,
   providerRemovalProblem,
   removeModel,
   removeProvider,
@@ -112,21 +113,26 @@ export function ProviderCard({
       requireWindow: originalKey === null,
     });
 
+  const modelChange = (() => {
+    if (!modelEditor || !modelDirty || modelProblem(modelEditor)) return null;
+    const { originalKey, value } = modelEditor;
+    const key = value.key.trim();
+    // 改条目名 = 重命名：同步改写绑定。
+    const renamed = originalKey !== null && originalKey !== key;
+    const base = renamed ? renameModel(config, originalKey, key) : config;
+    let next = upsertModel(base, key, modelFromForm({ ...value, provider: providerKey }));
+    // 还没绑定的位置先用这个模型补上（第一次添加模型时 controller / worker
+    // 都指向它，之后可以再改）；已经绑好的不动。设置页上绑定始终在，这里
+    // 等于不生效——主要是给 onboard 向导用的。
+    if (next.controller?.model === undefined) next = setControllerModel(next, key);
+    if (next.worker?.model === undefined) next = setWorkerModel(next, key);
+    return planModelChange(config, next);
+  })();
+
   const saveModel = (): void => {
-    if (!modelEditor || !modelDirty || modelProblem(modelEditor)) return;
+    if (!modelChange) return;
     saveAction.run(async () => {
-      const { originalKey, value } = modelEditor;
-      const key = value.key.trim();
-      // 改条目名 = 重命名：同步改写绑定。
-      const renamed = originalKey !== null && originalKey !== key;
-      const base = renamed ? renameModel(config, originalKey, key) : config;
-      let next = upsertModel(base, key, modelFromForm({ ...value, provider: providerKey }));
-      // 还没绑定的位置先用这个模型补上（第一次添加模型时 controller / worker
-      // 都指向它，之后可以再改）；已经绑好的不动。设置页上绑定始终在，这里
-      // 等于不生效——主要是给 onboard 向导用的。
-      if (next.controller?.model === undefined) next = setControllerModel(next, key);
-      if (next.worker?.model === undefined) next = setWorkerModel(next, key);
-      await commit(next);
+      await commit(modelChange.config);
       setModelEditor(null);
     });
   };
@@ -264,14 +270,19 @@ export function ProviderCard({
         onClose={closeDialogs}
         title={modelEditor?.originalKey === null ? '添加模型' : '编辑模型'}
         description={`所属 provider：${providerKey}`}
-        submitLabel={modelEditor?.originalKey === null ? '添加' : '保存'}
+        submitLabel={modelChange?.resets.length ? '保存并恢复默认强度' : modelEditor?.originalKey === null ? '添加' : '保存'}
         onSubmit={saveModel}
-        submitDisabled={!modelDirty || (modelEditor !== null && modelProblem(modelEditor) !== null)}
+        submitDisabled={!modelChange}
         problem={saveAction.error ?? (modelDirty && modelEditor ? modelProblem(modelEditor) : null)}
         saving={saveAction.pending}
         className="max-w-xl"
       >
         {modelEditor && <ModelForm keyEditable value={modelEditor.value} onChange={(value) => setModelEditor({ ...modelEditor, value })} />}
+        {!!modelChange?.resets.length && (
+          <p className="text-sm text-muted-foreground" data-testid="model-effort-reset-notice">
+            新型号未登记当前档位 {modelChange.resets.join('、')}。保存后将为上述角色恢复默认思考强度。
+          </p>
+        )}
       </FormDialog>
     </>
   );

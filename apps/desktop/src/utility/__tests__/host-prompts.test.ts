@@ -11,7 +11,7 @@ import { HOST_PROMPT_TEXT } from '../host-prompts';
 describe('HOST_PROMPT_TEXT (issues #120 and #128)', () => {
   it('controller: basic Markdown allowed, sparingly, no headings — the output is rendered as Markdown', () => {
     expect(HOST_PROMPT_TEXT.controller).toContain(
-      'Your output is rendered as Markdown. You may use basic Markdown formatting (bold, inline code, code blocks, short lists) ' +
+      'Your output is rendered as Markdown. You may use basic Markdown formatting (bold, inline code, code blocks, short lists, small tables) ' +
         'where it makes the text easier to read, but use it sparingly and keep replies brief. Do not use headings (`#`).',
     );
   });

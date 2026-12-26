@@ -378,18 +378,20 @@ describe('SettingsPage', () => {
     expect(allByTestId('save-bar-save')).toHaveLength(0);
   });
 
-  it('a prompt is appended: typing shows the save bar, saving writes controller.prompt, clearing removes it', async () => {
+  it('a prompt is appended: typing shows the save bar, saving writes controller.prompt verbatim (trailing newline kept), clearing removes it', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
     act(() => navButton('agent').click());
-    typeIntoTextarea(promptArea('controller'), '  汇报先给结论。  ');
+    typeIntoTextarea(promptArea('controller'), '汇报先给结论。\n');
     expect(allByTestId('save-bar-save')).toHaveLength(1);
-    // 字节数跟着草稿走，按 UTF-8 计（一个汉字三个字节；首尾空格也算，保存时才去掉）。
-    expect(byTestId('prompt-controller-bytes', container!).textContent).toBe('25 / 8192 字节');
+    // 字节数跟着草稿走，按 UTF-8 计（一个汉字三个字节；末尾换行也算，保存时原样写入）。
+    expect(byTestId('prompt-controller-bytes', container!).textContent).toBe('22 / 8192 字节');
     click(button('save-bar-save'));
-    // 去掉首尾空白后写进 controller.prompt；同一节里的其他字段不动。
-    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。' } });
+    // 所见即所存（issue #161）：末尾换行留在 controller.prompt 里；同一节里的其他字段不动。
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。\n' } });
+    // 草稿与已提交值严格相等，保存条收起。
+    expect(promptArea('controller').value).toBe('汇报先给结论。\n');
     expect(allByTestId('save-bar-save')).toHaveLength(0);
 
     // 清空后保存 = 恢复默认：这个键删掉。
@@ -398,26 +400,83 @@ describe('SettingsPage', () => {
     expect(await lastSaved()).toEqual(config);
   });
 
-  it('the zoom dialog saves through the row and closes on success; cancel puts the text back', async () => {
+  it('a whitespace-only prompt (a lone newline, or spaces) saves as "cleared": the key is removed', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
     act(() => navButton('agent').click());
-    // 取消：放大弹窗里改了又取消，文字恢复成打开时的样子，什么都不提交。
+    for (const blank of ['\n', '   ']) {
+      typeIntoTextarea(promptArea('controller'), blank);
+      expect(allByTestId('save-bar-save')).toHaveLength(1);
+      click(button('save-bar-save'));
+      expect(await lastSaved()).toEqual(config);
+      expect(allByTestId('save-bar-save')).toHaveLength(0);
+    }
+  });
+
+  it('Enter at the end of the prompt row inserts a newline that stays — nothing aligns the draft back (issue #161)', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    typeIntoTextarea(promptArea('controller'), '汇报先给结论。');
+    click(button('save-bar-save'));
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。' } });
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+
+    // 光标在末尾按 Enter：草稿变成「已提交值 + 换行」。改前这一步会被对齐 effect 当场撤掉。
+    typeIntoTextarea(promptArea('controller'), '汇报先给结论。\n');
+    expect(promptArea('controller').value).toBe('汇报先给结论。\n');
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
+    // 再按一次也一样留得住。
+    typeIntoTextarea(promptArea('controller'), '汇报先给结论。\n\n');
+    expect(promptArea('controller').value).toBe('汇报先给结论。\n\n');
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
+
+    // 空框里直接按 Enter 同理。
+    typeIntoTextarea(promptArea('puppet'), '\n');
+    expect(promptArea('puppet').value).toBe('\n');
+  });
+
+  it('a failed save keeps the save bar, shows the reason, and drops neither the text nor its trailing newline', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    hoisted.saveConfig.mockRejectedValueOnce(new Error('磁盘已满'));
+    typeIntoTextarea(promptArea('controller'), '汇报先给结论。\n');
+    click(button('save-bar-save'));
+    await settle();
+    await settle();
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, prompt: '汇报先给结论。\n' } });
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
+    expect(byTestId('save-bar-error', container!).textContent).toContain('磁盘已满');
+    expect(promptArea('controller').value).toBe('汇报先给结论。\n');
+  });
+
+  it('the zoom dialog shares the draft with the row: closing (关闭) keeps the text in the row; 保存 submits and closes on success', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    // 关闭：放大弹窗里改了又关，文字留在页内文本域，什么都不提交；保存条随之出现。
     click(byTestId('prompt-puppet-zoom', container!));
-    typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '草稿');
-    expect(promptArea('puppet').value).toBe('草稿');
+    typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '草稿\n');
+    expect(promptArea('puppet').value).toBe('草稿\n');
+    expect(button('dialog-cancel').textContent).toBe('关闭');
     click(button('dialog-cancel'));
     expect(openDialog()).toBeNull();
-    expect(promptArea('puppet').value).toBe('');
+    expect(promptArea('puppet').value).toBe('草稿\n');
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
     expect(hoisted.saveConfig).not.toHaveBeenCalled();
 
-    // 保存：提交这一行，成功后弹窗自己关。
+    // 保存：提交这一行，原样写入（末尾换行保留），成功后弹窗自己关。
     click(byTestId('prompt-puppet-zoom', container!));
-    typeIntoTextarea(byTestId('prompt-puppet-zoom-text') as HTMLTextAreaElement, '改完跑一遍相关测试再 done。');
     click(button('dialog-submit'));
-    expect(await lastSaved()).toEqual({ ...config, worker: { ...config.worker, prompt: '改完跑一遍相关测试再 done。' } });
+    expect(await lastSaved()).toEqual({ ...config, worker: { ...config.worker, prompt: '草稿\n' } });
     expect(openDialog()).toBeNull();
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+    expect(promptArea('puppet').value).toBe('草稿\n');
   });
 
   it('over the byte limit a prompt cannot be saved, and the reason is shown next to it', async () => {

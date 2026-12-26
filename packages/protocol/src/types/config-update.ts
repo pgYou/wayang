@@ -12,6 +12,7 @@
 
 import { RpcError, RPC_ERROR } from '../rpc/protocol';
 import type { ModelRef, ToolChoice, WayangConfig } from './config';
+import { isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
 
 // --- Request payloads (field whitelists, design 4.1 table) ---
 
@@ -53,9 +54,17 @@ export interface ModelDefinition {
   maxOutputTokens?: number;
 }
 
-/** `updateWorkerSettings(patch)` — `{model?, maxConcurrency?, toolChoice?}`. */
-export interface WorkerSettingsPatch {
+/**
+ * Shared wire fields for both role updates. Omission keeps the current value,
+ * null deletes the effort, and 'none' is a literal effort sent to the model.
+ * The stored config never contains null.
+ */
+export interface RoleModelPatch {
   model?: ModelRef;
+  reasoningEffort?: ReasoningEffort | null;
+}
+
+export interface WorkerSettingsPatch extends RoleModelPatch {
   maxConcurrency?: number;
   toolChoice?: ToolChoice;
 }
@@ -68,7 +77,7 @@ export type ConfigUpdateRequest =
   | { method: 'add_model'; name: string; def: ModelDefinition }
   | { method: 'remove_provider'; name: string }
   | { method: 'remove_model'; name: string }
-  | { method: 'update_controller_model'; model: ModelRef }
+  | ({ method: 'update_controller_model' } & RoleModelPatch)
   | { method: 'update_worker_settings'; patch: WorkerSettingsPatch };
 
 // --- Responses ---
@@ -198,6 +207,7 @@ const isString = (value: unknown): boolean => typeof value === 'string' && value
 const isCompatType = (value: unknown): boolean => value === 'openai-compatible';
 const isFiniteNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
 const isPositiveInteger = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value > 0;
+const isEffortUpdate = (value: unknown): value is ReasoningEffort | null => value === null || isReasoningEffort(value);
 const isToolChoice = (value: unknown): boolean => value === 'auto' || value === 'required' || value === 'none';
 const isModelRef = (value: unknown): boolean =>
   (typeof value === 'string' && value.length > 0) ||
@@ -258,9 +268,17 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
     case 'remove_model':
       return { method, name: requireString(params, method, 'name') };
     case 'update_controller_model': {
-      const model = params.model;
-      if (!isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
-      return { method, model: model as ModelRef };
+      // #153: `model` and `reasoningEffort` are both optional, at least one
+      // must be present. A present-but-undefined key counts as "not set".
+      const { model, reasoningEffort } = params;
+      if (model === undefined && reasoningEffort === undefined) {
+        invalid(`${method}: at least one of "model" or "reasoningEffort" is required`);
+      }
+      if (model !== undefined && !isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
+      if (reasoningEffort !== undefined && !isEffortUpdate(reasoningEffort)) {
+        invalid(`${method}: "reasoningEffort" has an invalid value (got ${JSON.stringify(reasoningEffort)})`);
+      }
+      return { method, ...(model !== undefined && { model: model as ModelRef }), ...(reasoningEffort !== undefined && { reasoningEffort }) };
     }
     case 'update_worker_settings': {
       const raw = requireObject(params, method, 'patch');
@@ -268,6 +286,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         model: isModelRef,
         maxConcurrency: isPositiveInteger,
         toolChoice: isToolChoice,
+        reasoningEffort: isEffortUpdate,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, patch: patch as unknown as WorkerSettingsPatch };
