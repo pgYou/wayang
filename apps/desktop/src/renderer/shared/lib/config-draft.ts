@@ -5,8 +5,8 @@
  * predictable and the helpers are unit-testable without a DOM.
  */
 
-import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { LoggingConfig, ModelRef, PermissionConfig, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import { bindingSites, modelRefKey, modelRefProvider, reasoningEffortsFor } from '@wayang-ai/protocol';
+import type { LoggingConfig, ModelRef, PermissionConfig, ReasoningEffort, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /** The wizard's starting point: an empty-but-shaped draft. */
 export function emptyDraft(): WayangConfig {
@@ -91,6 +91,56 @@ export function setControllerModel(config: WayangConfig, model: ModelRef | undef
 
 export function setWorkerModel(config: WayangConfig, model: ModelRef | undefined): WayangConfig {
   return { ...config, worker: { ...config.worker, model } };
+}
+
+/**
+ * 设置某个 role 的思考强度（issue #153）：强度挂在 role 上（`controller.reasoningEffort`
+ * / `worker.reasoningEffort`），不是模型条目的属性——controller 与 puppet 绑同一个
+ * 模型时可以各选各的。`undefined` = 清空（不发送）。
+ */
+export function setReasoningEffort(config: WayangConfig, role: PromptAgent, effort: ReasoningEffort | undefined): WayangConfig {
+  if (role === 'puppet') {
+    const worker = { ...config.worker };
+    if (effort === undefined) delete worker.reasoningEffort;
+    else worker.reasoningEffort = effort;
+    return { ...config, worker };
+  }
+  const controller = { ...config.controller };
+  if (effort === undefined) delete controller.reasoningEffort;
+  else controller.reasoningEffort = effort;
+  return { ...config, controller };
+}
+
+/** 从 role 的模型绑定取模型 ID：models 条目 → `models.<key>.name`；组合引用 → 第一个 `/` 之后；内联对象 → `.name`。 */
+export function boundModelId(config: WayangConfig, role: PromptAgent): string | undefined {
+  const ref: ModelRef | undefined = role === 'puppet' ? config.worker?.model : config.controller?.model;
+  if (ref === undefined) return undefined;
+  if (typeof ref === 'string') {
+    const entry = config.models?.[ref];
+    if (entry !== undefined) return entry.name;
+    if (!ref.includes('/')) return undefined;
+    // 模型名本身可以含 `/`，只切第一个。
+    return ref.slice(ref.indexOf('/') + 1);
+  }
+  return ref.name;
+}
+
+/**
+ * Only an explicit change of model ID can propose a reset. Preserve imported
+ * values on unrelated edits and let the UI confirm before committing.
+ */
+export function planModelChange(prev: WayangConfig, next: WayangConfig) {
+  const resets: string[] = [];
+  let config = next;
+  for (const role of ['controller', 'puppet'] as const) {
+    const effort = (role === 'controller' ? next.controller : next.worker)?.reasoningEffort;
+    if (effort === undefined) continue;
+    const id = boundModelId(next, role);
+    if (id === undefined || id === boundModelId(prev, role) || reasoningEffortsFor(id)?.includes(effort)) continue;
+    resets.push(`${role === 'controller' ? 'Controller' : 'Puppet'}（${effort}）`);
+    config = setReasoningEffort(config, role, undefined);
+  }
+  return { config, resets };
 }
 
 /** 绑定位置的展示名：两个全局绑定是 controller / worker，其余是 workers.<id>。 */

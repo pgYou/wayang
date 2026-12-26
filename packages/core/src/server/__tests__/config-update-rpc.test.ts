@@ -572,3 +572,106 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     }
   }, 15_000);
 });
+
+// --- #153: role-level reasoning effort rides the two existing binding
+// methods — controller picks it up at the NEXT turn, the puppet at the NEXT
+// spawn, and the replay entry records the step's effort (D4). ---
+
+describe('config hot-update over RPC — reasoningEffort (#153)', () => {
+  it('clears both roles without restarting, omitting the field on the next turn and spawn', async () => {
+    providerA.reset([
+      { match: isControllerRequest, toolCalls: [{ name: 'add_task', args: { title: 'Check reset', description: 'Report done.', priority: 'normal' } }] },
+      { match: isWorkerRequest, toolCalls: [{ name: 'done', args: { summary: 'worker done' } }] },
+      ...controllerOk(6),
+    ]);
+    const config = configOnA();
+    config.controller.reasoningEffort = 'high';
+    config.worker.reasoningEffort = 'low';
+    const { client, conversation, dispose } = await bootServer(config);
+    try {
+      await client.request(METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: null });
+      await client.request(METHOD.UPDATE_WORKER_SETTINGS, { patch: { reasoningEffort: null } });
+      const start = baseline(providerA);
+      await submit(client, 'run the task');
+      await waitTasksCompleted(client, 1);
+      const requests = since(providerA, start);
+      expect(requests.some((body) => isControllerRequest(body as never))).toBe(true);
+      expect(requests.some((body) => isWorkerRequest(body as never))).toBe(true);
+      for (const body of requests) expect(body).not.toHaveProperty('reasoning_effort');
+      expect(conversation()).not.toContain('reasoningEffort');
+    } finally {
+      await dispose();
+    }
+  }, 30_000);
+
+  it('effort-only updates: the next turn / next spawn sends `reasoning_effort` and replay records it', async () => {
+    providerA.reset([
+      { match: isControllerRequest, text: 'plain turn.' },
+      {
+        match: isControllerRequest,
+        toolCalls: [{ name: 'add_task', args: { title: 'Task one', description: 'Report done.', priority: 'normal' } }],
+      },
+      { match: isWorkerRequest, toolCalls: [{ name: 'done', args: { summary: 'worker done' } }] },
+      ...controllerOk(6),
+    ]);
+    const a0 = baseline(providerA);
+    const config = configOnA();
+    const { client, conversation, dispose } = await bootServer(config);
+
+    try {
+      // Turn 1 — no effort configured: nothing on the wire.
+      await submit(client, 'turn one');
+      await wait('turn 1 done', () => conversation().includes('plain turn.'), 30_000);
+      const turn1 = since(providerA, a0).filter((body) => isControllerRequest(body as never));
+      expect(turn1).toHaveLength(1);
+      expect('reasoning_effort' in turn1[0]!).toBe(false);
+      // D4: the replay entry of an unset role carries no effort field at all.
+      expect(conversation()).not.toContain('reasoningEffort');
+
+      // Controller: an effort-only update leaves the binding alone; the impact
+      // spells the binding as it stands.
+      const r1 = await client.request<{ affected: Array<{ kind: string; via: string; effective: string }> }>(
+        METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: 'high' },
+      );
+      expect(r1.affected).toEqual([{ kind: 'controller', via: 'fast', effective: 'next-turn' }]);
+      expect(config.controller.model).toBe('fast');
+      expect(config.controller.reasoningEffort).toBe('high');
+
+      // Worker: the effort rides the existing settings patch.
+      const r2 = await client.request<{ affected: Array<{ kind: string; via: string; effective: string }> }>(
+        METHOD.UPDATE_WORKER_SETTINGS, { patch: { reasoningEffort: 'low' } },
+      );
+      expect(r2.affected).toEqual([{ kind: 'worker', via: 'fast', effective: 'next-spawn' }]);
+      expect(config.worker.model).toBe('fast');
+      expect(config.worker.reasoningEffort).toBe('low');
+
+      // An effort outside the enum is refused by the wire parser — the live
+      // config keeps the value set above.
+      const bad = await rpcReject(() => client.request(METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: 'turbo' }));
+      expect(bad.error.code).toBe(RPC_ERROR.INVALID_PARAMS);
+      expect(bad.error.message).toMatch(/reasoningEffort/);
+      expect(config.controller.reasoningEffort).toBe('high');
+
+      // Turn 2 — the controller sends `high` on every step; the task's worker
+      // (spawned after the update) sends `low`.
+      const a1 = baseline(providerA);
+      await submit(client, 'run the task');
+      await waitTasksCompleted(client, 1);
+      await wait('controller wake turn after completion', () =>
+        since(providerA, a1).filter((body) => isControllerRequest(body as never)).length >= 3, 30_000);
+
+      const after = since(providerA, a1);
+      const controllerBodies = after.filter((body) => isControllerRequest(body as never));
+      const workerBodies = after.filter((body) => isWorkerRequest(body as never));
+      expect(controllerBodies.length).toBeGreaterThanOrEqual(3);
+      for (const body of controllerBodies) expect(body.reasoning_effort).toBe('high');
+      expect(workerBodies).toHaveLength(1);
+      expect(workerBodies[0]!.reasoning_effort).toBe('low');
+
+      // D4: the controller's post-update replay entry records the step's effort.
+      expect(conversation()).toContain('"reasoningEffort":"high"');
+    } finally {
+      await dispose();
+    }
+  }, 30_000);
+});

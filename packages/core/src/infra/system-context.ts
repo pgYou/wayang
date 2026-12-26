@@ -3,7 +3,7 @@ import type { StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/pro
 import type { Logger } from './logger';
 import { createFileLogger, type FileLogger } from './logger';
 import { LifecycleHooks } from '../services/lifecycle-hooks';
-import { resolveModelRef, type ResolvedModel } from '../services/config/model-resolution';
+import { resolveModelRef, withReasoningEffort, type ResolvedModel } from '../services/config/model-resolution';
 import { FilePersistenceManager } from './persistence/file-persistence-manager';
 import type { PersistenceManager } from './persistence/persistence-manager';
 
@@ -107,12 +107,16 @@ export class SystemContext {
    * missing binding is a ConfigError (legacy spellings and the `WAYANG_*`
    * env fallback are resolved by the host at its config entry).
    */
+  // Role-level reasoning effort (#153) is overlaid here, after the ref
+  // resolves: the same entry bound by controller and worker can carry
+  // different efforts. Re-read every call, so a hot-update is picked up at
+  // the next turn (controller) / next spawn (worker).
   get controllerModel(): ResolvedModel {
-    return resolveModelRef(this.config, this.config.controller.model);
+    return withReasoningEffort(resolveModelRef(this.config, this.config.controller.model), this.config.controller.reasoningEffort);
   }
   /** Same resolution for the default puppet worker model (`worker.model`). */
   get workerModel(): ResolvedModel {
-    return resolveModelRef(this.config, this.config.worker.model);
+    return withReasoningEffort(resolveModelRef(this.config, this.config.worker.model), this.config.worker.reasoningEffort);
   }
   get maxConcurrency() {
     return this.config.worker.maxConcurrency;

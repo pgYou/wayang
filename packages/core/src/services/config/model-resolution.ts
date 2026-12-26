@@ -1,4 +1,5 @@
 import type { ModelConfig, ModelRef, ProviderConfig, WayangConfig } from '@wayang-ai/protocol/types/config';
+import type { ReasoningEffort } from '@wayang-ai/protocol/types/reasoning-effort';
 
 /**
  * Where a resolved model came from (issue #88):
@@ -31,7 +32,22 @@ export interface ResolvedModel {
    */
   maxOutputTokens?: number;
   temperature?: number;
+  /**
+   * Reasoning effort (#153) — overlaid by the ROLE binding
+   * (`controller.reasoningEffort` / `worker.reasoningEffort`) via
+   * `withReasoningEffort`, never from the model entry. Undefined = not sent.
+   */
+  reasoningEffort?: ReasoningEffort;
   source: ResolvedModelSource;
+}
+
+/**
+ * Overlay a role-level reasoning effort onto a resolved model (issue #153).
+ * `undefined` returns the model untouched, so a role without the field
+ * resolves exactly as before.
+ */
+export function withReasoningEffort(model: ResolvedModel, effort: ReasoningEffort | undefined): ResolvedModel {
+  return effort === undefined ? model : { ...model, reasoningEffort: effort };
 }
 
 /** Thrown when a model reference cannot be resolved from the config. */

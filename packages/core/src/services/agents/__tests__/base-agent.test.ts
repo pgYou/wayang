@@ -620,3 +620,40 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
     ).rejects.toBe(other);
   });
 });
+
+// issue #153: role-level reasoning effort rides the same per-model request
+// slot as temperature / maxOutputTokens. (The wire key itself — that
+// `openaiCompatible.reasoningEffort` serialises to `reasoning_effort` — is
+// pinned by reasoning-effort-wire.test.ts against a real SDK call.)
+describe('BaseAgent.streamLoop: role-level reasoning effort (issue #153)', () => {
+  beforeEach(() => {
+    vi.mocked(streamText).mockReset();
+  });
+
+  async function drain(gen: AsyncGenerator<unknown, unknown>): Promise<void> {
+    while (true) {
+      const { done } = await gen.next();
+      if (done) break;
+    }
+  }
+
+  it('forwards reasoningEffort as providerOptions.openaiCompatible.reasoningEffort when the role sets it', async () => {
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
+
+    const agent = new TestAgent({ ...mockModel, reasoningEffort: 'high' });
+    await drain(agent.runLoop({ system: 'sys', messages: [], tools: {} }));
+
+    const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
+    expect(opts.providerOptions).toEqual({ openaiCompatible: { reasoningEffort: 'high' } });
+  });
+
+  it('omits providerOptions entirely when the role leaves the effort unset', async () => {
+    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
+
+    const agent = new TestAgent(mockModel);
+    await drain(agent.runLoop({ system: 'sys', messages: [], tools: {} }));
+
+    const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
+    expect('providerOptions' in opts).toBe(false);
+  });
+});

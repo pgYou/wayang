@@ -84,3 +84,26 @@ describe('validateConfig: model refs (#88)', () => {
     ).toContain('workers.claude-code.model "nope"');
   });
 });
+
+describe('validateConfig: role-level reasoningEffort (#153)', () => {
+  it('accepts every enum member on both sections', () => {
+    for (const effort of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
+      expect(validateConfig(newConfig({ controller: { model: 'gpt-4o', reasoningEffort: effort } }))).toBeNull();
+      expect(validateConfig(newConfig({ worker: { maxConcurrency: 1, reasoningEffort: effort } }))).toBeNull();
+    }
+  });
+
+  it('is unset by default — omitting it validates', () => {
+    expect(validateConfig(newConfig())).toBeNull();
+  });
+
+  it.each(['ultra', 7, null, ''])('rejects controller.reasoningEffort = %j with the enum listed', (bad) => {
+    const err = validateConfig(newConfig({ controller: { model: 'gpt-4o', reasoningEffort: bad as any } }));
+    expect(err).toBe('controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got ' + JSON.stringify(bad) + ')');
+  });
+
+  it('names the worker section in its error', () => {
+    const err = validateConfig(newConfig({ worker: { maxConcurrency: 1, reasoningEffort: 'turbo' as any } }));
+    expect(err).toContain('worker.reasoningEffort must be one of');
+  });
+});

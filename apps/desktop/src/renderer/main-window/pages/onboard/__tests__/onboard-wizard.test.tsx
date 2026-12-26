@@ -271,6 +271,45 @@ describe('OnboardWizard', () => {
     expect(text()).not.toContain('sk-2');
   });
 
+  it('confirms a reset before binding an unregistered model, keeping the other role intact', async () => {
+    const initial: WayangConfig = {
+      ...upsertModel(prefilled, 'glm', { provider: 'hub', name: 'glm-5.4' }),
+      controller: { model: 'glm', reasoningEffort: 'high' },
+      worker: { model: 'glm', maxConcurrency: 3, reasoningEffort: 'low' },
+    };
+    act(() => root!.render(<Harness initial={initial} initialStep="agent" onComplete={vi.fn()} onCancel={vi.fn()} />));
+    const switchModel = () => act(() => {
+      const select = selectFor('Controller 模型');
+      select.value = 'main';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    switchModel();
+    expect(queryByTestId('model-effort-reset-dialog')).not.toBeNull();
+    click(button('dialog-cancel'));
+    expect(latest).toEqual(initial);
+    switchModel();
+    await submitDialog();
+    expect(latest?.controller).toEqual({ model: 'main' });
+    expect(latest?.worker).toEqual(initial.worker);
+    expect(openDialog()).toBeNull();
+  });
+
+  it('editing a shared model ID only resets incompatible efforts, with advance notice', async () => {
+    const initial: WayangConfig = {
+      ...upsertModel(prefilled, 'main', { provider: 'hub', name: 'deepseek-flash' }),
+      controller: { model: 'main', reasoningEffort: 'none' },
+      worker: { model: 'main', maxConcurrency: 3, reasoningEffort: 'low' },
+    };
+    act(() => root!.render(<Harness initial={initial} onComplete={vi.fn()} onCancel={vi.fn()} />));
+    click(rowButton('model-edit', 'main'));
+    typeInto(controlFor('模型 ID'), 'glm-5.4');
+    expect(byTestId('model-effort-reset-notice').textContent).toContain('Controller');
+    expect(latest).toEqual(initial);
+    await submitDialog();
+    expect(latest?.controller).toEqual({ model: 'main' });
+    expect(latest?.worker).toEqual(initial.worker);
+  });
+
   it('renaming a model in the wizard keeps the bindings on it', async () => {
     act(() =>
       root!.render(<Harness initial={setWorkerModel(setControllerModel(prefilled, 'main'), 'main')} onComplete={() => undefined} onCancel={() => undefined} />),

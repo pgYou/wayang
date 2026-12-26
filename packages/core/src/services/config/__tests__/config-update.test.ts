@@ -234,7 +234,7 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
 
-    const result = service.updateControllerModel('big');
+    const result = service.updateControllerModel({ model: 'big' });
 
     expect(config.controller.model).toBe('big');
     expect(result.affected).toEqual([{ kind: 'controller', via: 'big', effective: 'next-turn' }]);
@@ -243,7 +243,7 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
   it('updateControllerModel rejects an unknown model key through the validator', () => {
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
-    const payload = rejectionOf(() => service.updateControllerModel('ghost'));
+    const payload = rejectionOf(() => service.updateControllerModel({ model: 'ghost' }));
     expect(payload.reason).toBe('invalid');
     expect(payload.detail).toContain('controller.model');
     expect(config.controller.model).toBe('fast');
@@ -268,6 +268,107 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
     expect(payload.reason).toBe('invalid');
     expect(config.worker.model).toBe('main/gpt');
     expect(config.worker.maxConcurrency).toBe(1);
+  });
+});
+
+// #153: role-level reasoning effort rides the two existing binding methods
+// (D5: extend both methods with an explicit null reset).
+describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
+  it('updateControllerModel({reasoningEffort}) sets the effort and leaves the binding alone', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateControllerModel({ reasoningEffort: 'high' });
+
+    expect(config.controller.reasoningEffort).toBe('high');
+    expect(config.controller.model).toBe('fast');
+    expect(result.affected).toEqual([{ kind: 'controller', via: 'fast', effective: 'next-turn' }]);
+  });
+
+  it('updateControllerModel({model, reasoningEffort}) rebinds and sets the effort in one validated step', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateControllerModel({ model: 'big', reasoningEffort: 'low' });
+
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.reasoningEffort).toBe('low');
+    expect(result.affected).toEqual([{ kind: 'controller', via: 'big', effective: 'next-turn' }]);
+  });
+
+  it('keeps omitted values, then deletes both efforts without touching other fields', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'none' });
+    service.updateWorkerSettings({ reasoningEffort: 'high' });
+    service.updateControllerModel({ model: 'big' });
+    service.updateWorkerSettings({ maxConcurrency: 4 });
+    expect(config.controller.reasoningEffort).toBe('none');
+    expect(config.worker.reasoningEffort).toBe('high');
+
+    service.updateControllerModel({ model: 'fast', reasoningEffort: null });
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.reasoningEffort).toBe('high');
+    service.updateWorkerSettings({ reasoningEffort: null });
+    expect(config.worker).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.maxConcurrency).toBe(4);
+  });
+
+  it('rejects invalid bindings without clearing either effort', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'high' });
+    service.updateWorkerSettings({ reasoningEffort: 'low' });
+    const bad = { model: 'ghost', reasoningEffort: null };
+    expect(() => service.updateControllerModel(bad)).toThrow();
+    expect(() => service.updateWorkerSettings(bad)).toThrow();
+    expect(config.controller.reasoningEffort).toBe('high');
+    expect(config.worker.reasoningEffort).toBe('low');
+  });
+
+  it('updateControllerModel rejects an effort outside the enum and writes nothing (no partial write)', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    // Bypass the wire parser on purpose: the validator on the candidate is the
+    // last line of defence for hosts calling the service directly.
+    const payload = rejectionOf(() => service.updateControllerModel({ model: 'big', reasoningEffort: 'turbo' as never }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('controller.reasoningEffort must be one of');
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller.reasoningEffort).toBeUndefined();
+  });
+
+  it('updateWorkerSettings({reasoningEffort}) sets the puppet effort next to the other settings', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateWorkerSettings({ reasoningEffort: 'max' });
+
+    expect(config.worker.reasoningEffort).toBe('max');
+    expect(config.worker.model).toBe('main/gpt');
+    expect(result.affected).toEqual([{ kind: 'worker', via: 'main/gpt', effective: 'next-spawn' }]);
+  });
+
+  it('updateWorkerSettings rejects an effort outside the enum and leaves the live config untouched', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const payload = rejectionOf(() => service.updateWorkerSettings({ maxConcurrency: 5, reasoningEffort: 7 as never }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('worker.reasoningEffort must be one of');
+    expect(config.worker.maxConcurrency).toBe(1);
+    expect(config.worker.reasoningEffort).toBeUndefined();
+  });
+
+  it('a later effort-only update keeps the previously set binding', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ model: 'big', reasoningEffort: 'low' });
+
+    service.updateControllerModel({ reasoningEffort: 'high' });
+
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.reasoningEffort).toBe('high');
   });
 });
 

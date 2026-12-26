@@ -286,3 +286,126 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     expect(planConfigUpdates(legacy, prev)).toEqual({ ops: [], restartRequired: [] });
   });
 });
+
+// #153: setting and clearing effort use the same two binding methods.
+describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
+  const withEfforts = (controller: WayangConfig['controller'], worker: Partial<WayangConfig['worker']>): WayangConfig => ({
+    ...prev,
+    controller: { ...prev.controller, ...controller },
+    worker: { ...prev.worker, ...worker },
+  });
+
+  it('a controller effort change maps to update_controller_model {reasoningEffort} — binding untouched', () => {
+    const plan = planConfigUpdates(prev, withEfforts({ model: 'fast', reasoningEffort: 'high' }, {}));
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: 'high' } }]);
+    expect(plan.restartRequired).toEqual([]);
+    expectParses(withEfforts({ model: 'fast', reasoningEffort: 'high' }, {}));
+  });
+
+  it('a controller binding and effort change share a single atomic update', () => {
+    const next = withEfforts({ model: 'gone', reasoningEffort: 'low' }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { model: 'gone', reasoningEffort: 'low' } },
+    ]);
+    expectParses(next);
+  });
+
+  it('a binding deferred to the restart takes the effort change with it — both restart-required, no hot op', () => {
+    // The effort was picked for the NEW model; sent hot, it would land on the
+    // server's still-bound old model (a tier the old model may reject with 400).
+    const next = withEfforts({ model: 'bare', reasoningEffort: 'high' }, {});
+    next.models = { ...prev.models, bare: { provider: 'main', name: 'bare-x' } };
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/controller\.model → bare/);
+    expect(notes).toMatch(/controller\.reasoningEffort → high/);
+    expect(notes).toMatch(/一并重启生效/);
+  });
+
+  it('a cleared binding defers the effort change the same way', () => {
+    const next = withEfforts({ model: undefined, reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/controller\.model 被清空/);
+    expect(notes).toMatch(/controller\.reasoningEffort → high（绑定需重启生效/);
+  });
+
+  it('a worker effort change rides the update_worker_settings patch next to the other settings', () => {
+    const next = withEfforts({}, { model: 'fast', maxConcurrency: 5, reasoningEffort: 'max' });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 5, reasoningEffort: 'max' } } }]);
+    expectParses(next);
+  });
+
+  it('a worker binding deferred to the restart takes the effort change with it — the patch carries no effort', () => {
+    // Symmetric with the controller case: the effort was picked for the NEW
+    // model; sent hot, it would land on the server's still-bound old model.
+    const next = withEfforts({}, { model: 'bare', reasoningEffort: 'high', maxConcurrency: 3 });
+    next.models = { ...prev.models, bare: { provider: 'main', name: 'bare-x' } };
+    const plan = planConfigUpdates(prev, next);
+    // maxConcurrency is unrelated to the binding — still hot; the effort is not.
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 3 } } }]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/worker\.model → bare/);
+    expect(notes).toMatch(/worker\.reasoningEffort → high/);
+    expect(notes).toMatch(/一并重启生效/);
+  });
+
+  it('a cleared worker binding defers the effort change the same way', () => {
+    const next = withEfforts({}, { model: undefined, reasoningEffort: 'high' });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/worker\.model 被清空/);
+    expect(notes).toMatch(/worker\.reasoningEffort → high（绑定需重启生效/);
+  });
+
+  it('both roles at once, independently — same model, different efforts', () => {
+    const next = withEfforts({ model: 'fast', reasoningEffort: 'high' }, { ...prev.worker, reasoningEffort: 'low' });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { reasoningEffort: 'high' } },
+      { method: 'update_worker_settings', params: { patch: { reasoningEffort: 'low' } } },
+    ]);
+    expectParses(next);
+  });
+
+  it('sends explicit null resets for both roles, including alongside a new binding', () => {
+    const before = withEfforts({ reasoningEffort: 'none' }, { reasoningEffort: 'low' });
+    const next = withEfforts({ model: 'gone' }, { model: 'gone', maxConcurrency: 6 });
+    const plan = planConfigUpdates(before, next);
+    expect(plan.restartRequired).toEqual([]);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { model: 'gone', reasoningEffort: null } },
+      { method: 'update_worker_settings', params: { patch: { model: 'gone', maxConcurrency: 6, reasoningEffort: null } } },
+    ]);
+    for (const op of plan.ops) parseConfigUpdateRequest(op.method, op.params);
+  });
+
+  it('allows resets but defers new efforts while the bound model ID awaits restart', () => {
+    const before = withEfforts({ reasoningEffort: 'max' }, { reasoningEffort: 'low' });
+    const next = withEfforts({}, { reasoningEffort: 'high' });
+    next.models = { ...prev.models, fast: { ...prev.models!.fast, name: 'glm-5.4' } };
+    const plan = planConfigUpdates(before, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: null } }]);
+    expect(plan.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+  });
+
+  it('a pending toolChoice removal does not send an empty worker patch on later effort saves', () => {
+    const before = withEfforts({}, { toolChoice: 'auto' });
+    const next = withEfforts({ reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(before, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: 'high' } }]);
+    expect(plan.restartRequired.join(' ')).toContain('worker.toolChoice');
+  });
+
+  it('an unchanged effort plans nothing — an unrelated save does not ask for a restart', () => {
+    const before = withEfforts({ reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(before, { ...before, worker: { ...before.worker, maxConcurrency: 9 } });
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 9 } } }]);
+    expect(plan.restartRequired).toEqual([]);
+  });
+});

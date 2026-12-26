@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { WayangConfig } from '@wayang-ai/protocol/types/config';
-import { resolveModelRef, ConfigError } from '@/services/config/model-resolution';
+import { resolveModelRef, withReasoningEffort, ConfigError } from '@/services/config/model-resolution';
 
 /**
  * core resolves canonical model references only (issue #88). The pre-#88
@@ -178,5 +178,31 @@ describe('resolveModelRef: workers.<id>.model', () => {
     };
     const ref = config.workers?.['claude-code']?.model;
     expect(resolveModelRef(config, ref)).toMatchObject({ providerKey: 'openai', modelName: 'gpt-4o', source: 'models' });
+  });
+});
+
+// #153: the role-level effort is overlaid AFTER the ref resolves — never a
+// property of the model entry (`fromModelConfig` does not read it).
+describe('withReasoningEffort (#153)', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: { 'gpt-4o': { provider: 'openai', name: 'gpt-4o', temperature: 0.2 } },
+    controller: { model: 'gpt-4o' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('overlays the effort on a resolved model without touching the rest', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    const withEffort = withReasoningEffort(resolved, 'high');
+    expect(withEffort).toEqual({ ...resolved, reasoningEffort: 'high' });
+    expect(withEffort).not.toBe(resolved);
+    // The input is left intact — callers may share a resolved model.
+    expect(resolved.reasoningEffort).toBeUndefined();
+  });
+
+  it('returns the very same model when no effort is set (the unset role resolves exactly as before)', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    expect(resolveModelRef(config, 'gpt-4o').reasoningEffort).toBeUndefined();
+    expect(withReasoningEffort(resolved, undefined)).toBe(resolved);
   });
 });
