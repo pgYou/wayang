@@ -20,6 +20,7 @@
 #### 体验优化
 
 - **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：已完成合入release〕
+- **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG〔进展：已完成合入release〕
 - **设置页「最大并发」明示为全局上限**：该项一直写在 Puppet 卡与「编辑 Puppet 默认参数」弹窗里，但它实际是所有 worker 类型（含第三方 worker）共用的并发槽位数，idle worker 也占坑；此前的弹窗描述「puppet worker 的并发数」是错的。现在 Puppet 卡该行、弹窗描述与表单字段说明都标明「所有 worker 共用」，第三方 Worker 列表标题下也加了一句指引；保存仍走 `update_worker_settings` 热更，运行中的 worker 不受影响、下次派发按新值生效。仅文案改动，配置键与行为不变（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：方案draft〕
 - **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：方案Review（v3 已确认）〕
 
