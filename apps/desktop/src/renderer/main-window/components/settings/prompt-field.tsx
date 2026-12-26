@@ -12,8 +12,9 @@ import { PROMPT_MAX_BYTES, promptBytesProblem } from './prompt-text';
  * 按钮。Controller、Puppet、第三方 worker 三处共用。
  *
  * - 文本域固定四行高，内容多了在框内滚动；右下角是字节数（上限 8KB）。
- * - 「放大编辑」打开一个大弹窗编辑同一段文字。弹窗编辑的是同一份草稿：
- *   「取消」把文字恢复成打开弹窗时的样子，「保存」提交并关窗（见 `onSave`）。
+ * - 「放大编辑」打开一个大弹窗编辑同一段文字。弹窗编辑的是同一份草稿，关闭即保留
+ *   （「关闭」、右上角 ×、Esc、点遮罩都只是关窗，改动留在页内文本域）；「保存」提交
+ *   到已提交值并关窗（见 `onSave`）。
  *
  * 受控组件，不关心持久化：谁摆它，谁决定保存怎么走。
  */
@@ -62,8 +63,6 @@ export function PromptField({
   testId = 'prompt-field',
 }: PromptFieldProps) {
   const [zoomed, setZoomed] = useState(false);
-  // 打开弹窗时的文字：弹窗里「取消」恢复成它。
-  const [snapshot, setSnapshot] = useState(value);
   // 点过弹窗里的「保存」：之后草稿一旦与已提交值一致，就关窗。
   const [saveRequested, setSaveRequested] = useState(false);
   const bytes = utf8ByteLength(value);
@@ -76,15 +75,12 @@ export function PromptField({
   }, [zoomed, saveRequested, dirty, saving]);
 
   const openZoom = (): void => {
-    setSnapshot(value);
     setSaveRequested(false);
     setZoomed(true);
   };
-  const closeZoom = (): void => {
-    // 「取消」、右上角 ×、Esc、点遮罩：放弃打开弹窗之后做的改动。
-    if (value !== snapshot) onChange(snapshot);
-    setZoomed(false);
-  };
+  // 「关闭」、右上角 ×、Esc、点遮罩：只是关窗。弹窗与页内文本域是同一份草稿，改动
+  // 原样留在页内（issue #161）。
+  const closeZoom = (): void => setZoomed(false);
   const submitZoom = (): void => {
     // 没有可提交的：当「完成」用。
     if (onSave === undefined || !dirty) {
@@ -107,7 +103,7 @@ export function PromptField({
           placeholder={PLACEHOLDER}
           aria-invalid={overLimit || undefined}
           onChange={(e) => onChange(e.target.value)}
-          className={cn('field-sizing-fixed max-h-none resize-none pt-1 pb-0 pr-10', FOUR_ROWS_HEIGHT)}
+          className={cn('field-sizing-fixed max-h-none resize-none pt-1 pb-0 pr-10 pl-4', FOUR_ROWS_HEIGHT)}
         />
         <IconButton
           data-testid={`${testId}-zoom`}
@@ -128,6 +124,7 @@ export function PromptField({
         testId={`${testId}-dialog`}
         open={zoomed}
         onClose={closeZoom}
+        cancelLabel="关闭"
         title={dialogTitle}
         description={dialogDescription}
         submitLabel={onSave === undefined ? '完成' : '保存'}
@@ -143,7 +140,7 @@ export function PromptField({
           disabled={disabled}
           aria-invalid={overLimit || undefined}
           onChange={(e) => onChange(e.target.value)}
-          className="field-sizing-fixed h-[60vh] max-h-none resize-none"
+          className="field-sizing-fixed h-[60vh] max-h-none resize-none px-4 py-3"
         />
       </FormDialog>
     </>

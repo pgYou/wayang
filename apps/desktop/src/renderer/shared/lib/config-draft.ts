@@ -294,21 +294,21 @@ export function agentPrompt(config: WayangConfig, agent: PromptAgent): string {
 }
 
 /**
- * 写一个内置 agent 的提示词（`controller.prompt` / `worker.prompt`，issue #120）。`text` 去掉
- * 首尾空白后为空就删掉这个键。只动这一个键，同一节里的其他字段原样保留；配置对象不
- * 原地修改。
+ * 写一个内置 agent 的提示词（`controller.prompt` / `worker.prompt`，issue #120）。`text` 只含
+ * 空白就删掉这个键；否则原样写入——首尾换行保留，所见即所存（issue #161；模型注入时
+ * core 自己 trim）。只动这一个键，同一节里的其他字段原样保留；配置对象不原地修改。
  */
 export function setAgentPrompt(config: WayangConfig, agent: PromptAgent, text: string): WayangConfig {
-  const trimmed = text.trim();
+  const blank = text.trim().length === 0;
   if (agent !== 'puppet') {
     const controller = { ...config.controller };
-    if (trimmed.length === 0) delete controller.prompt;
-    else controller.prompt = trimmed;
+    if (blank) delete controller.prompt;
+    else controller.prompt = text;
     return { ...config, controller };
   }
   const worker = { ...config.worker };
-  if (trimmed.length === 0) delete worker.prompt;
-  else worker.prompt = trimmed;
+  if (blank) delete worker.prompt;
+  else worker.prompt = text;
   return { ...config, worker };
 }
 
