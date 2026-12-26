@@ -409,3 +409,72 @@ describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
     expect(plan.restartRequired).toEqual([]);
   });
 });
+
+// #153 follow-up: role-level extra request fields ride the same two methods.
+describe('planConfigUpdates: role-level requestParams', () => {
+  const withParams = (controller: WayangConfig['controller'], worker: Partial<WayangConfig['worker']>): WayangConfig => ({
+    ...prev,
+    controller: { ...prev.controller, ...controller },
+    worker: { ...prev.worker, ...worker },
+  });
+  const params = { enable_thinking: false };
+
+  it('a controller params change maps to update_controller_model {requestParams} — binding untouched', () => {
+    const next = withParams({ model: 'fast', requestParams: params }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { requestParams: params } }]);
+    expect(plan.restartRequired).toEqual([]);
+    expectParses(next);
+  });
+
+  it('a worker params change rides the update_worker_settings patch next to the other settings', () => {
+    const next = withParams({}, { requestParams: params, maxConcurrency: 5 });
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 5, requestParams: params } } }]);
+    expectParses(next);
+  });
+
+  it('a switch of model carries the binding, the effort and the params in one request', () => {
+    const next = withParams({ model: 'gone', reasoningEffort: 'low', requestParams: params }, {});
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { model: 'gone', reasoningEffort: 'low', requestParams: params } }]);
+    expectParses(next);
+  });
+
+  it('clearing sends an explicit null — hot, no restart, alongside a new binding too', () => {
+    const before = withParams({ requestParams: params }, { requestParams: params });
+    const next = withParams({ model: 'gone' }, { model: 'gone' });
+    const plan = planConfigUpdates(before, next);
+    expect(plan.restartRequired).toEqual([]);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { model: 'gone', requestParams: null } },
+      { method: 'update_worker_settings', params: { patch: { model: 'gone', requestParams: null } } },
+    ]);
+    for (const op of plan.ops) parseConfigUpdateRequest(op.method, op.params);
+  });
+
+  it('a binding deferred to the restart takes the params change with it, but lets a reset through', () => {
+    // Written for the NEW model; sent hot they could land on the server's still-bound old one.
+    const deferred = withParams({ model: 'bare', requestParams: params }, {});
+    deferred.models = { ...prev.models, bare: { provider: 'main', name: 'bare-x' } };
+    const plan = planConfigUpdates(prev, deferred);
+    expect(plan.ops).toEqual([]);
+    const notes = plan.restartRequired.join(' ');
+    expect(notes).toMatch(/controller\.requestParams/);
+    expect(notes).toMatch(/一并重启生效/);
+
+    const before = withParams({ model: 'fast', requestParams: params }, {});
+    const next = withParams({ model: 'bare' }, {});
+    next.models = { ...prev.models, bare: { provider: 'main', name: 'bare-x' } };
+    const reset = planConfigUpdates(before, next);
+    expect(reset.ops).toEqual([{ method: 'update_controller_model', params: { requestParams: null } }]);
+    expect(reset.restartRequired.join(' ')).toMatch(/controller\.model → bare/);
+  });
+
+  it('an unchanged requestParams plans nothing — an unrelated save does not ask for a restart', () => {
+    const before = withParams({ requestParams: params }, { requestParams: params });
+    const plan = planConfigUpdates(before, { ...before, worker: { ...before.worker, maxConcurrency: 9 } });
+    expect(plan.ops).toEqual([{ method: 'update_worker_settings', params: { patch: { maxConcurrency: 9 } } }]);
+    expect(plan.restartRequired).toEqual([]);
+  });
+});

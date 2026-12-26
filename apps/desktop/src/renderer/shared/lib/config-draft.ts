@@ -5,8 +5,10 @@
  * predictable and the helpers are unit-testable without a DOM.
  */
 
-import { bindingSites, modelRefKey, modelRefProvider, reasoningEffortsFor } from '@wayang-ai/protocol';
+import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
 import type { LoggingConfig, ModelRef, PermissionConfig, ReasoningEffort, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import { memoryModelKey, recallRoleSettings, rememberRoleSettings, type RememberedRoleSettings, type RoleModelMemory } from './role-model-memory';
+import { roleRequestParams, setRequestParams } from './request-params';
 
 /** The wizard's starting point: an empty-but-shaped draft. */
 export function emptyDraft(): WayangConfig {
@@ -125,22 +127,44 @@ export function boundModelId(config: WayangConfig, role: PromptAgent): string | 
   return ref.name;
 }
 
+/** 一个角色当前的两项型号相关设置。 */
+function roleModelSettings(config: WayangConfig, role: PromptAgent): RememberedRoleSettings {
+  return {
+    reasoningEffort: (role === 'controller' ? config.controller : config.worker)?.reasoningEffort,
+    requestParams: roleRequestParams(config, role),
+  };
+}
+
+function sameSettings(a: RememberedRoleSettings, b: RememberedRoleSettings | undefined): boolean {
+  return a.reasoningEffort === b?.reasoningEffort && JSON.stringify(a.requestParams) === JSON.stringify(b?.requestParams);
+}
+
 /**
- * Only an explicit change of model ID can propose a reset. Preserve imported
- * values on unrelated edits and let the UI confirm before committing.
+ * 角色绑定的型号变了（下拉改绑、改条目的模型名、解绑）时，它的思考强度和额外请求参数
+ * 不带到新型号——那些是给原型号用的：换成新型号记住的设置，没有就清空。离开的型号
+ * 记住这个角色当时的设置，切回来还原（记忆见 role-model-memory）。型号没变、或只差
+ * 大小写的角色不动。
+ *
+ * `memory` 是输入；返回的 `memory` 是更新后的那一份，调用方在提交成功后落盘。设置
+ * 不会丢，所以不用弹确认。
  */
-export function planModelChange(prev: WayangConfig, next: WayangConfig) {
-  const resets: string[] = [];
+export function planModelChange(prev: WayangConfig, next: WayangConfig, memory: RoleModelMemory) {
   let config = next;
+  let updated = memory;
+  const changedRoles: PromptAgent[] = [];
   for (const role of ['controller', 'puppet'] as const) {
-    const effort = (role === 'controller' ? next.controller : next.worker)?.reasoningEffort;
-    if (effort === undefined) continue;
-    const id = boundModelId(next, role);
-    if (id === undefined || id === boundModelId(prev, role) || reasoningEffortsFor(id)?.includes(effort)) continue;
-    resets.push(`${role === 'controller' ? 'Controller' : 'Puppet'}（${effort}）`);
-    config = setReasoningEffort(config, role, undefined);
+    const before = boundModelId(prev, role);
+    const after = boundModelId(next, role);
+    if (before === after || (before !== undefined && after !== undefined && memoryModelKey(before) === memoryModelKey(after))) continue;
+    const current = roleModelSettings(next, role);
+    if (before !== undefined) updated = rememberRoleSettings(updated, role, before, current);
+    const target = after === undefined ? undefined : recallRoleSettings(updated, role, after);
+    if (sameSettings(current, target)) continue;
+    changedRoles.push(role);
+    config = setReasoningEffort(config, role, target?.reasoningEffort);
+    config = setRequestParams(config, role, target?.requestParams);
   }
-  return { config, resets };
+  return { config, memory: updated, changedRoles };
 }
 
 /** 绑定位置的展示名：两个全局绑定是 controller / worker，其余是 workers.<id>。 */

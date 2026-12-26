@@ -3,6 +3,10 @@
 export type { ProviderConfig, ModelConfig, ModelRef, WayangConfig, WorkerConfig, WorkerType, AcpProtocolConfig, ToolChoice, PermissionConfig, SensitiveMode, LoggingConfig } from './config';
 export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES } from './config';
 
+// --- Extra request-body fields (#153 follow-up): role-level `requestParams` + its validator ---
+export type { JsonValue, RequestParams } from './request-params';
+export { REQUEST_PARAMS_RESERVED_KEYS, requestParamsProblem } from './request-params';
+
 // --- Prompt injection (issue #120): the one injection an agent's built-in prompt gets, its merge rule, and the host's config-entry merge ---
 export type { PromptInjection } from './prompts';
 export { PROMPT_MAX_BYTES, PROMPT_APPEND_MAX_BYTES, applyPromptInjection, promptTextProblem, utf8ByteLength } from './prompts';

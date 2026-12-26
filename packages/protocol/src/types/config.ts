@@ -3,6 +3,7 @@
 import type { AcpTimeouts, AcpCapabilities } from './acp';
 import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
 import { REASONING_EFFORTS, isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
+import { requestParamsProblem, type RequestParams } from './request-params';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -329,6 +330,15 @@ export interface WayangConfig {
      * endpoint's call (desktop picks from the built-in model table).
      */
     reasoningEffort?: ReasoningEffort;
+    /**
+     * Extra request-body fields for the controller's model calls: merged
+     * verbatim into the OpenAI-compatible request body, ON TOP of what the SDK
+     * builds — a same-named key here wins over Wayang's own temperature, max
+     * output and `reasoning_effort`. Role-level like `reasoningEffort`; unset =
+     * nothing extra is sent. The endpoint's own error shows when it rejects a
+     * field.
+     */
+    requestParams?: RequestParams;
   };
   worker: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
@@ -336,6 +346,8 @@ export interface WayangConfig {
     maxConcurrency: number;
     /** Reasoning effort for puppet workers — same contract as `controller.reasoningEffort`. */
     reasoningEffort?: ReasoningEffort;
+    /** Extra request-body fields for puppet workers — same contract as `controller.requestParams`. */
+    requestParams?: RequestParams;
     /** Extra instructions for every puppet worker (issue #120) — same contract as `controller.prompt`. */
     prompt?: string;
     /**
@@ -648,6 +660,8 @@ export function validateConfig(config: WayangConfig): string | null {
     if (section.reasoningEffort !== undefined && !isReasoningEffort(section.reasoningEffort)) {
       return `${at}.reasoningEffort must be one of ${REASONING_EFFORTS.join(', ')} (got ${JSON.stringify(section.reasoningEffort)})`;
     }
+    const paramsProblem = requestParamsProblem(section.requestParams, `${at}.requestParams`);
+    if (paramsProblem) return paramsProblem;
   }
   return null;
 }

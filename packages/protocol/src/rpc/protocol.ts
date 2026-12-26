@@ -105,9 +105,12 @@ export const METHOD = {
   REMOVE_PROVIDER: 'remove_provider',
   /** removeModel(name) — rejected with a reference list when still bound. */
   REMOVE_MODEL: 'remove_model',
-  /** updateControllerModel({model?, reasoningEffort?}) — next turn. A null effort restores the provider default. */
+  /**
+   * updateControllerModel({model?, reasoningEffort?, requestParams?}) — next turn. A null
+   * effort or requestParams deletes the field.
+   */
   UPDATE_CONTROLLER_MODEL: 'update_controller_model',
-  /** updateWorkerSettings(patch) — next spawn. A null effort restores the provider default. */
+  /** updateWorkerSettings(patch) — next spawn. A null effort or requestParams deletes the field. */
   UPDATE_WORKER_SETTINGS: 'update_worker_settings',
 } as const;
 

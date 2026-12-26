@@ -130,7 +130,20 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
   it('unregistered model: no effort can be added', async () => {
     const select = await render({ ...config, controller: { model: 'gpt' } }, 'controller', undefined);
     expect(select.disabled).toBe(true);
-    expect(byTestId('row', container).textContent).toContain('该模型未登记思考强度档位');
+    expect(byTestId('row', container).textContent).toContain('该模型未登记思考强度档位，可在下方「额外请求参数」里设置');
+  });
+
+  it('unregistered model whose effort comes from the extra request params: the hint names the value sent', async () => {
+    const select = await render({ ...config, controller: { model: 'gpt', requestParams: { reasoning_effort: 'low' } } }, 'controller', undefined);
+    expect(select.disabled).toBe(true);
+    expect(byTestId('row', container).textContent).toContain('由额外请求参数设置（reasoning_effort: "low"）');
+  });
+
+  it('extra request params win a name clash: a chosen effort is shown as overridden, not silently replaced', async () => {
+    const select = await render({ ...config, controller: { model: 'glm', reasoningEffort: 'high', requestParams: { reasoning_effort: 'low' } } }, 'controller', 'high');
+    // The dropdown still shows what the role picked; the hint says what actually goes out.
+    expect(select.value).toBe('high');
+    expect(byTestId('row', container).textContent).toContain('已被额外请求参数覆盖');
   });
 
   it('unregistered model: an existing value can be kept or cleared', async () => {

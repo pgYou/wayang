@@ -113,11 +113,14 @@ export function removeModelBlockers(config: WayangConfig, key: string): ConfigUp
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
 const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens'] as const;
 
-/** Apply the same role patch to the validation candidate and the live config. */
+/** Apply the same role patch to the validation candidate and the live config. Omitted keeps, null deletes. */
 function applyRoleModel(target: WayangConfig['controller'] | WayangConfig['worker'], patch: RoleModelPatch): void {
   if (patch.model !== undefined) target.model = patch.model;
   if (patch.reasoningEffort === null) delete target.reasoningEffort;
   else if (patch.reasoningEffort !== undefined) target.reasoningEffort = patch.reasoningEffort;
+  // Replaced whole — never merged into the previous object.
+  if (patch.requestParams === null) delete target.requestParams;
+  else if (patch.requestParams !== undefined) target.requestParams = patch.requestParams;
 }
 
 function applyWorkerSettings(target: WayangConfig['worker'], patch: WorkerSettingsPatch): void {
@@ -273,7 +276,7 @@ export class ConfigUpdateService {
     );
   }
 
-  /** Binding and effort take effect together on the next turn. */
+  /** Binding, effort and extra request fields take effect together on the next turn. */
   updateControllerModel(update: RoleModelPatch): ConfigUpdateResult {
     return this.apply(
       'updateControllerModel',
@@ -285,7 +288,7 @@ export class ConfigUpdateService {
     );
   }
 
-  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}`; effective next spawn. */
+  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?, requestParams?}`; effective next spawn. */
   updateWorkerSettings(patch: WorkerSettingsPatch): ConfigUpdateResult {
     return this.apply(
       'updateWorkerSettings',

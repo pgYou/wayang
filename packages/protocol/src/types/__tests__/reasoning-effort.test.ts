@@ -56,6 +56,23 @@ describe('reasoningEffortsFor: exact match after normalising', () => {
     expect(reasoningEffortsFor('GLM-5.4-2026-01-15')).toEqual(['low', 'high', 'max']);
   });
 
+  it('registers the vendors added on 2026-12-26 with the levels their docs list', () => {
+    expect(reasoningEffortsFor('kimi-k3')).toEqual(['low', 'high', 'max']);
+    expect(reasoningEffortsFor('Kimi-K3.1-Pro-HighSpeed')).toEqual(['low', 'high', 'max']);
+    expect(reasoningEffortsFor('minimax-m4')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(reasoningEffortsFor('minimax-m3.1-flash')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(reasoningEffortsFor('step-5')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(reasoningEffortsFor('step-3.7-flash')).toEqual(['low', 'medium', 'high']);
+    expect(reasoningEffortsFor('grok-4.7')).toEqual(['low', 'medium', 'high', 'xhigh']);
+    expect(reasoningEffortsFor('grok-4.3')).toEqual(['none', 'low', 'medium']);
+    expect(reasoningEffortsFor('qwen4-max')).toEqual(['none', 'low', 'high', 'xhigh']);
+    expect(reasoningEffortsFor('qwen3.8-max')).toEqual(['none', 'low', 'medium', 'xhigh']);
+    expect(reasoningEffortsFor('qwen3.8-2.4t-a95b')).toEqual(['low', 'medium', 'xhigh']);
+    // Older Qwen models are toggle-only (`enable_thinking`), not `reasoning_effort` — not registered.
+    expect(reasoningEffortsFor('qwen-plus')).toBeUndefined();
+    expect(reasoningEffortsFor('qwen3.7-max')).toBeUndefined();
+  });
+
   it('is an exact match — no prefix / substring / look-alike hits', () => {
     expect(reasoningEffortsFor('glm-5')).toBeUndefined();
     expect(reasoningEffortsFor('glm-5.4x')).toBeUndefined();

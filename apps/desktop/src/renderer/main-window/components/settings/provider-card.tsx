@@ -15,6 +15,7 @@ import {
   upsertModel,
   upsertProvider,
 } from '@/renderer/shared/lib/config-draft';
+import { roleLabel, roleModelMemory, saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
@@ -126,13 +127,15 @@ export function ProviderCard({
     // 等于不生效——主要是给 onboard 向导用的。
     if (next.controller?.model === undefined) next = setControllerModel(next, key);
     if (next.worker?.model === undefined) next = setWorkerModel(next, key);
-    return planModelChange(config, next);
+    // 改了模型 ID 就等于给绑定它的角色换了型号：它们的思考强度与额外请求参数按型号记忆走。
+    return planModelChange(config, next, roleModelMemory());
   })();
 
   const saveModel = (): void => {
     if (!modelChange) return;
     saveAction.run(async () => {
       await commit(modelChange.config);
+      saveRoleModelMemory(modelChange.memory);
       setModelEditor(null);
     });
   };
@@ -270,7 +273,7 @@ export function ProviderCard({
         onClose={closeDialogs}
         title={modelEditor?.originalKey === null ? '添加模型' : '编辑模型'}
         description={`所属 provider：${providerKey}`}
-        submitLabel={modelChange?.resets.length ? '保存并恢复默认强度' : modelEditor?.originalKey === null ? '添加' : '保存'}
+        submitLabel={modelEditor?.originalKey === null ? '添加' : '保存'}
         onSubmit={saveModel}
         submitDisabled={!modelChange}
         problem={saveAction.error ?? (modelDirty && modelEditor ? modelProblem(modelEditor) : null)}
@@ -278,9 +281,9 @@ export function ProviderCard({
         className="max-w-xl"
       >
         {modelEditor && <ModelForm keyEditable value={modelEditor.value} onChange={(value) => setModelEditor({ ...modelEditor, value })} />}
-        {!!modelChange?.resets.length && (
-          <p className="text-sm text-muted-foreground" data-testid="model-effort-reset-notice">
-            新型号未登记当前档位 {modelChange.resets.join('、')}。保存后将为上述角色恢复默认思考强度。
+        {!!modelChange?.changedRoles.length && (
+          <p className="text-sm text-muted-foreground" data-testid="model-role-settings-notice">
+            {`型号变了：${modelChange.changedRoles.map(roleLabel).join('、')} 的思考强度与额外请求参数会换成新型号上次的设置，没有则清空；切回原型号自动还原。`}
           </p>
         )}
       </FormDialog>

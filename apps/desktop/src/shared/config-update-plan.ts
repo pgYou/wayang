@@ -154,7 +154,8 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   }
 
   // One request per role, so a turn cannot see a new binding with the old
-  // effort. A reset is safe even when the target model is awaiting restart.
+  // effort or extra request fields. A reset is safe even when the target model
+  // is awaiting restart.
   function rolePatch(role: 'controller' | 'worker'): RoleModelPatch {
     const patch: RoleModelPatch = {};
     const ref = next[role]?.model;
@@ -170,6 +171,16 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
         restartRequired.push(`${role}.reasoningEffort → ${effort}（绑定需重启生效，强度一并重启生效）`);
       } else {
         patch.reasoningEffort = effort ?? null;
+      }
+    }
+    // Extra request fields follow the effort's rule: they were written for the
+    // role's model, so sent hot they could land on the server's still-bound old one.
+    const params = next[role]?.requestParams;
+    if (!sameJson(prev[role]?.requestParams, params)) {
+      if (params !== undefined && deferred) {
+        restartRequired.push(`${role}.requestParams（${Object.keys(params).length} 项，绑定需重启生效，额外请求参数一并重启生效）`);
+      } else {
+        patch.requestParams = params ?? null;
       }
     }
     return patch;

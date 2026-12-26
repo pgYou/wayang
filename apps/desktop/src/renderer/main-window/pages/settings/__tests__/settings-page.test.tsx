@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { act } from 'react';
 import type { WayangConfig } from '@wayang-ai/protocol';
 import { renameModel, renameProvider } from '@/renderer/shared/lib/config-draft';
+import { saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 
 /**
  * 设置页挂载/切组回归：进入设置页与在六个分组间切换都不能自激更新
@@ -178,6 +179,8 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
+  // 按型号的记忆是模块级的：每个用例从「什么都没记」开始。
+  saveRoleModelMemory({});
 });
 
 afterEach(() => {
@@ -412,6 +415,67 @@ describe('SettingsPage', () => {
       expect(await lastSaved()).toEqual(config);
       expect(allByTestId('save-bar-save')).toHaveLength(0);
     }
+  });
+
+  it('额外请求参数 sits on both cards right under 思考强度; saving writes the role\'s requestParams, clearing removes it', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    const controller = byTestId('agent-controller', container!)!;
+    const puppet = byTestId('agent-puppet', container!)!;
+    const controllerRow = byTestId('agent-request-params-controller', container!)!;
+    const puppetRow = byTestId('agent-request-params-puppet', container!)!;
+    expect(controller.contains(controllerRow)).toBe(true);
+    expect(puppet.contains(puppetRow)).toBe(true);
+    // 紧跟思考强度：模型 → 思考强度 → 额外请求参数 → 提示词。
+    const position = (id: string): number => Array.from(container!.querySelectorAll('[data-testid]')).indexOf(byTestId(id, container!));
+    expect(position('agent-reasoning-effort-controller')).toBeLessThan(position('agent-request-params-controller'));
+    expect(position('agent-request-params-controller')).toBeLessThan(position('agent-prompt-controller'));
+
+    const area = byTestId('agent-request-params-controller-input', container!) as HTMLTextAreaElement;
+    typeIntoTextarea(area, '{"enable_thinking": false}');
+    expect(allByTestId('save-bar-save')).toHaveLength(1);
+    click(button('save-bar-save'));
+    expect(await lastSaved()).toEqual({ ...config, controller: { ...config.controller, requestParams: { enable_thinking: false } } });
+    expect(area.value).toBe('{\n  "enable_thinking": false\n}');
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+
+    // 清空后保存：这个键删掉。
+    typeIntoTextarea(area, '');
+    click(button('save-bar-save'));
+    expect(await lastSaved()).toEqual(config);
+    expect(allByTestId('save-bar-save')).toHaveLength(0);
+  });
+
+  it('switching a role\'s model swaps its effort and extra params per model — no dialog, restored on the way back', async () => {
+    const two: WayangConfig = {
+      ...config,
+      models: { ...config.models, other: { provider: 'main', name: 'gpt-other' } },
+      controller: { model: 'fast', reasoningEffort: 'high', requestParams: { enable_thinking: false } },
+    };
+    hoisted.readConfig.mockResolvedValue({ config: two, desktop: { defaultWorkerWorkspace: '/Users/me/work' } });
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    act(() => navButton('agent').click());
+    const switchTo = (value: string) => act(async () => {
+      const select = selectFor('Controller 模型');
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await switchTo('other');
+    // 设置按型号记着，不会丢：不弹确认框，卡片上紧挨着的两行直接显示结果。
+    expect(openDialog()).toBeNull();
+    expect(await lastSaved()).toEqual({ ...two, controller: { model: 'other' } });
+    expect(selectFor('思考强度').value).toBe('__unset__');
+    expect((byTestId('agent-request-params-controller-input', container!) as HTMLTextAreaElement).value).toBe('');
+
+    await switchTo('fast');
+    expect(await lastSaved()).toEqual(two);
+    // gpt-fast 不在内置型号表里：还原出来的 high 以「保持现状」一项显示。
+    expect(selectFor('思考强度').value).toBe('__current__');
+    expect((byTestId('agent-request-params-controller-input', container!) as HTMLTextAreaElement).value).toBe('{\n  "enable_thinking": false\n}');
   });
 
   it('Enter at the end of the prompt row inserts a newline that stays — nothing aligns the draft back (issue #161)', async () => {
