@@ -19,15 +19,15 @@
 
 #### 体验优化
 
-- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息、assistant 正文（含问答面板的问题文案、上下文压缩摘要）统一改为 medium（500），长段落更易读；markdown 标题 h1–h3 由 500 加重至 700 保持层级；代码块、行内代码、表格单元格、时间戳与工具行保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：方案Review（已确认）〕
+- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：方案Review（已确认）〕
 - **设置页「最大并发」明示为全局上限**：该项一直写在 Puppet 卡与「编辑 Puppet 默认参数」弹窗里，但它实际是所有 worker 类型（含第三方 worker）共用的并发槽位数，idle worker 也占坑；此前的弹窗描述「puppet worker 的并发数」是错的。现在 Puppet 卡该行、弹窗描述与表单字段说明都标明「所有 worker 共用」，第三方 Worker 列表标题下也加了一句指引；保存仍走 `update_worker_settings` 热更，运行中的 worker 不受影响、下次派发按新值生效。仅文案改动，配置键与行为不变（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：方案draft〕
 - **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：方案Review（v3 已确认）〕
 
 #### 功能迭代
 
 - **server 启动分阶段，skill 列表改走 RPC**：server 启动改成 `initiated → configLoaded → sessionStarted` 三阶段，每个 RPC 方法按「最低可用阶段」登记：配置热更与新加的 `list_skills` 在会话起来之前就能调，会话方法在阶段未到时返回结构化错误（`-32003`）而不是让进程不应答；就绪通知带 `stage`，一次启动发两次（`configLoaded`、`sessionStarted`），桌面与 CLI 的 client 都等到 `sessionStarted` 才接会话。会话起不来（会话不存在、被其他进程锁住）时先发一帧结构化失败再退出，退出码与 stderr 不变。桌面主进程不再直接 import core 的 `SkillRegistry` / `resolveSkillDirs`，composer 的 skill 候选面板改走 `list_skills`，切换 / 自愈期间的行为不变。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)；#145）〔进展：方案draft〕
+- **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）〔进展：方案draft〕
 - **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「默认（不发送）」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到未登记当前档位的型号时会提示恢复默认。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）〔进展：已完成合入release〕
-- **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「默认（不发送）」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到未登记当前档位的型号时会提示恢复默认。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）〔进展：已开发完PR中〕
 - **release 包显式屏蔽开发者快捷键**：release 包由应用自身显式移除 Reload（⌘R / ⇧⌘R）、Toggle Developer Tools（⌥⌘I）等开发者快捷键与对应菜单项，并在主进程拦截 F5 / F12 等按键，不再依赖 Electron 的默认菜单行为；复制粘贴、缩放、全屏等常规快捷键不受影响，开发模式行为不变（方案：[docs/develop/desktop-v1.2.0/release-shortcut-blocking.md](../../docs/develop/desktop-v1.2.0/release-shortcut-blocking.md)；#164）〔进展：已完成合入release〕
 
 ## v1.1.1 (2026-12-22)
