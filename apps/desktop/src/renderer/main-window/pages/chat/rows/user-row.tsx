@@ -104,7 +104,7 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
           data-testid="user-row-bubble"
           className={cn(
             // 渐变曲率圆角（squircle）：radius 档位大一档补偿视觉显瘦。
-            'wrap-anywhere overflow-hidden rounded-squircle px-4 py-2 text-sm leading-relaxed text-foreground transition-[max-height] duration-300 ease-in-out',
+            'wrap-anywhere overflow-hidden rounded-squircle px-4 py-2 text-sm font-medium leading-relaxed text-foreground transition-[max-height] duration-300 ease-in-out',
             fold.bubble,
           )}
         >
