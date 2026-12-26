@@ -184,10 +184,8 @@ $list-indent: 20px; // 列表缩进
         font-weight: 400;
         font-size: $font-size-sm;
         line-height: 20px;
-        white-space: nowrap;
-        max-width: 240px;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        white-space: normal;
+        overflow-wrap: anywhere;
         vertical-align: top;
         border-bottom: 1px solid var(--border);
         border-right: 1px solid var(--border);
