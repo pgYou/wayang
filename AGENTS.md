@@ -101,6 +101,7 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 - 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂 `feat/xxx` 或 `docs/xxx`。
 - 需求完成后回到检出该 release 线的工作区合流：`git merge --no-ff feat/xxx && git push`；issue 关联由版本规划时开好的那一个 release → main PR 承担，不需要为合流额外开 PR。
 - 合流后清理：`git worktree remove ../wayang-xxx` 并删除已合入的功能分支，保持 `git worktree list` 只有主仓与在进行中的需求。
+- **feat worktree 与任务 workspace（权限坑）**：实施类任务若使用 feat worktree（`git worktree add` 建在主仓旁的兄弟目录），派工时 add_task 的 `workspace` 应直接指向该 worktree（先建目录再派），或显式传 `allowedDirs: [worktree路径]`。原因：任务的默认 workspace 是主仓，worktree 是其兄弟目录，`task-workspace` 规则的严格包含判断不命中，worker 的每次文件编辑都会逐个升级到权限询问。`add_task` 的 workspace/allowedDirs 与用户配置的 `permission.autoAllowRoots` 是彼此独立的入参，不会互相合并；要让 `~/src/wayang` 下目录静默放行，全局做法是在设置里配置 `permission.autoAllowRoots`。已派发任务的 scope 固定，改派工参数需重新 add_task。
 
 ### 临时文件与中间产物
 
