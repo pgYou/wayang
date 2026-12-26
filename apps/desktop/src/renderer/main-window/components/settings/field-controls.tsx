@@ -17,6 +17,8 @@ export function RestartBadge() {
 /**
  * 「输入类」控件的保存/取消条：用户开始改（dirty）才出现——没改动时不摆着
  * 两个灰按钮占地方。`inline` 用于短字段（数字等）——与输入框同排，不另起一行。
+ * `saveDisabled` 让「保存」单独不可点而「取消」照常可用——草稿还不合法时用它，
+ * 别把 `dirty` 传成 false：那样取消也一起灰了，用户没法一键还原。
  * `className` 加在最外层；整条不出现时它也不生效（外边距不会凭空留白）。
  */
 export function SaveCancelBar({
@@ -25,6 +27,7 @@ export function SaveCancelBar({
   error,
   onSave,
   onCancel,
+  saveDisabled = false,
   inline = false,
   className,
 }: {
@@ -33,6 +36,8 @@ export function SaveCancelBar({
   error: string | null;
   onSave: () => void;
   onCancel: () => void;
+  /** 草稿还不合法：保存不可点，取消仍可点。 */
+  saveDisabled?: boolean;
   inline?: boolean;
   className?: string;
 }) {
@@ -40,7 +45,7 @@ export function SaveCancelBar({
 
   const buttons = (
     <div className="flex shrink-0 items-center gap-2">
-      <Button size="sm" data-testid="save-bar-save" onClick={onSave} disabled={!dirty || saving}>
+      <Button size="sm" data-testid="save-bar-save" onClick={onSave} disabled={!dirty || saving || saveDisabled}>
         {saving && <LoaderIcon className="animate-spin" />}
         保存
       </Button>

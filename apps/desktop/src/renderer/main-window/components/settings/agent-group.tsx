@@ -3,6 +3,7 @@ import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
 import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
 import { agentPrompt, planModelChange, setAgentPrompt, setControllerModel, setReasoningEffort, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import { roleModelMemory, saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
@@ -21,17 +22,20 @@ import { RestartBadge, SaveCancelBar } from './field-controls';
 import { PromptField } from './prompt-field';
 import { promptBytesProblem } from './prompt-text';
 import { ReasoningEffortRow } from './reasoning-effort-row';
+import { RequestParamsRow } from './request-params-row';
 import { FieldLabel, SectionTitle, SettingsRow, SettingsSection } from './settings-section';
 import { NewWorkerCard, WorkerCard } from './worker-card';
 import type { ConfigCommit } from './commit';
 
 /**
  * Agent 分组：谁在干活、用什么模型、照着什么提示词。两张卡——Controller 与
- * Puppet，各自的卡里是模型、提示词（Puppet 的默认参数也在它那张卡里），其下是
- * 第三方 worker 列表（每个 worker 的提示词在它自己的表单里）。
+ * Puppet，各自的卡里是模型、思考强度、额外请求参数、提示词（Puppet 的默认参数
+ * 也在它那张卡里），其下是第三方 worker 列表（每个 worker 的提示词在它自己的
+ * 表单里）。
  *
  * 设置页整组展示；onboard 向导的「Agent」一步也是这一组，只是不摆第三方
- * worker（thirdPartyWorkers={false}）、不摆提示词行（showPrompts={false}）。
+ * worker（thirdPartyWorkers={false}）、不摆提示词行（showPrompts={false}）、不摆
+ * 额外请求参数行（showRequestParams={false}）。
  */
 export interface AgentGroupProps {
   config: WayangConfig;
@@ -40,6 +44,8 @@ export interface AgentGroupProps {
   thirdPartyWorkers?: boolean;
   /** 是否摆「提示词」行。默认摆；onboard 向导不摆。 */
   showPrompts?: boolean;
+  /** 是否摆「额外请求参数」行。默认摆；onboard 向导不摆（首次配置用不到这个兜底）。 */
+  showRequestParams?: boolean;
   /**
    * 追加到每张卡片上的类。卡片的边框 / 投影默认按灰底的设置页调，放在白底
    * 页面上（onboard 向导）时传 `border-border` 补一个边框。
@@ -47,21 +53,40 @@ export interface AgentGroupProps {
   cardClassName?: string;
 }
 
-export function AgentGroup({ config, commit, thirdPartyWorkers = true, showPrompts = true, cardClassName }: AgentGroupProps) {
+export function AgentGroup({
+  config,
+  commit,
+  thirdPartyWorkers = true,
+  showPrompts = true,
+  showRequestParams = true,
+  cardClassName,
+}: AgentGroupProps) {
   return (
     <>
-      <ControllerSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
-      <PuppetSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
+      <ControllerSection config={config} commit={commit} showPrompts={showPrompts} showRequestParams={showRequestParams} cardClassName={cardClassName} />
+      <PuppetSection config={config} commit={commit} showPrompts={showPrompts} showRequestParams={showRequestParams} cardClassName={cardClassName} />
       {thirdPartyWorkers && <ThirdPartyWorkersSection config={config} commit={commit} cardClassName={cardClassName} />}
     </>
   );
 }
 
-function ControllerSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
+function ControllerSection({
+  config,
+  commit,
+  showPrompts,
+  showRequestParams,
+  cardClassName,
+}: {
+  config: WayangConfig;
+  commit: ConfigCommit;
+  showPrompts: boolean;
+  showRequestParams: boolean;
+  cardClassName?: string;
+}) {
   return (
     <SettingsSection title="Controller" cardClassName={cardClassName} testId="agent-controller">
       <ModelRow label="Controller 模型" role="controller" config={config} commit={commit} />
-      {/* 思考强度（#153）：紧跟模型行，与 Puppet 那行互相独立。 */}
+      {/* 思考强度（#153）与额外请求参数：紧跟模型行，与 Puppet 那两行互相独立。 */}
       <ReasoningEffortRow
         label="思考强度"
         config={config}
@@ -70,12 +95,25 @@ function ControllerSection({ config, commit, showPrompts, cardClassName }: { con
         onCommit={(effort) => commit(setReasoningEffort(config, 'controller', effort))}
         testId="agent-reasoning-effort-controller"
       />
+      {showRequestParams && <RequestParamsRow config={config} commit={commit} role="controller" testId="agent-request-params-controller" />}
       {showPrompts && <PromptAppendRow config={config} commit={commit} role="controller" title="Controller" />}
     </SettingsSection>
   );
 }
 
-function PuppetSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
+function PuppetSection({
+  config,
+  commit,
+  showPrompts,
+  showRequestParams,
+  cardClassName,
+}: {
+  config: WayangConfig;
+  commit: ConfigCommit;
+  showPrompts: boolean;
+  showRequestParams: boolean;
+  cardClassName?: string;
+}) {
   const [editValues, setEditValues] = useState<PuppetDefaultsFormValues | null>(null);
   const action = useAutoSaveAction();
   const worker = config.worker;
@@ -123,6 +161,7 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
           onCommit={(effort) => commit(setReasoningEffort(config, 'puppet', effort))}
           testId="agent-reasoning-effort-puppet"
         />
+        {showRequestParams && <RequestParamsRow config={config} commit={commit} role="puppet" testId="agent-request-params-puppet" />}
         {/*
           默认参数三项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
           表单（与 provider / 模型一致）。
@@ -161,7 +200,11 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
   );
 }
 
-/** 改绑时只有新型号未登记当前档位才需要确认。 */
+/**
+ * 模型行：选了即提交。换型号时这个角色的思考强度与额外请求参数按型号记忆走
+ * （`planModelChange`）：换成新型号上次的设置、没有就清空，切回来还原。设置不会丢，
+ * 结果就在同一张卡紧挨着的下面两行，所以不弹确认。
+ */
 function ModelRow({ label, role, config, commit }: {
   label: string;
   role: PromptAgent;
@@ -169,19 +212,15 @@ function ModelRow({ label, role, config, commit }: {
   commit: ConfigCommit;
 }) {
   const action = useAutoSaveAction();
-  const [target, setTarget] = useState<ModelRef>();
   const value = role === 'controller' ? config.controller?.model : config.worker?.model;
   const bind = role === 'controller' ? setControllerModel : setWorkerModel;
-  const pending = target === undefined ? undefined : planModelChange(config, bind(config, target));
 
   const choose = (model: ModelRef | undefined): void => {
-    const change = planModelChange(config, bind(config, model));
-    if (change.resets.length > 0) {
-      action.clearError();
-      setTarget(model);
-    } else {
-      action.run(() => commit(change.config));
-    }
+    const plan = planModelChange(config, bind(config, model), roleModelMemory());
+    action.run(async () => {
+      await commit(plan.config);
+      saveRoleModelMemory(plan.memory);
+    });
   };
 
   return (
@@ -189,24 +228,7 @@ function ModelRow({ label, role, config, commit }: {
       <FormField label={label}>
         {(id) => <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={choose} />}
       </FormField>
-      {pending ? (
-        <FormDialog
-          testId="model-effort-reset-dialog"
-          open
-          title="切换模型并恢复默认思考强度？"
-          description={`新型号未登记当前档位 ${pending.resets.join('、')}。`}
-          submitLabel="切换并恢复默认"
-          onClose={() => setTarget(undefined)}
-          onSubmit={() => action.run(async () => {
-            await commit(pending.config);
-            setTarget(undefined);
-          })}
-          problem={action.error}
-          saving={action.pending}
-        >
-          <p className="text-sm">切换后将使用模型的默认设置，停止发送思考强度参数。</p>
-        </FormDialog>
-      ) : action.error && <p className="text-xs text-destructive">{action.error}</p>}
+      {action.error && <p className="text-xs text-destructive">{action.error}</p>}
     </SettingsRow>
   );
 }

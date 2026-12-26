@@ -71,6 +71,20 @@ describe('SystemContext', () => {
     expect(ctx.workerModel.reasoningEffort).toBe('low');
   });
 
+  // #153 follow-up: a role's extra request-body fields are overlaid the same
+  // way — the two roles carry their own even on the same entry.
+  it('overlays controller / worker requestParams independently, re-reading the live config', () => {
+    const config: WayangConfig = structuredClone(testConfig);
+    const ctx = new SystemContext(config, 'test-session', '/tmp/wayang-test', undefined, paths);
+    expect(ctx.controllerModel.requestParams).toBeUndefined();
+
+    config.controller.requestParams = { reasoning_effort: 'high' };
+    config.worker.requestParams = { enable_thinking: false };
+
+    expect(ctx.controllerModel.requestParams).toEqual({ reasoning_effort: 'high' });
+    expect(ctx.workerModel.requestParams).toEqual({ enable_thinking: false });
+  });
+
   it('should have abortController', () => {
     const ctx = new SystemContext(testConfig, 'test-session', '/tmp/wayang-test', undefined, paths);
 

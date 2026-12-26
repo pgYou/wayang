@@ -1,4 +1,5 @@
 import type { ModelConfig, ModelRef, ProviderConfig, WayangConfig } from '@wayang-ai/protocol/types/config';
+import type { RequestParams } from '@wayang-ai/protocol/types/request-params';
 import type { ReasoningEffort } from '@wayang-ai/protocol/types/reasoning-effort';
 
 /**
@@ -38,6 +39,13 @@ export interface ResolvedModel {
    * `withReasoningEffort`, never from the model entry. Undefined = not sent.
    */
   reasoningEffort?: ReasoningEffort;
+  /**
+   * Role-level extra request-body fields (`controller.requestParams` /
+   * `worker.requestParams`) — overlaid by the ROLE binding via
+   * `withRequestParams`, never from the model entry. `createModel` lays them
+   * over the body the SDK builds. Undefined = nothing extra.
+   */
+  requestParams?: RequestParams;
   source: ResolvedModelSource;
 }
 
@@ -48,6 +56,11 @@ export interface ResolvedModel {
  */
 export function withReasoningEffort(model: ResolvedModel, effort: ReasoningEffort | undefined): ResolvedModel {
   return effort === undefined ? model : { ...model, reasoningEffort: effort };
+}
+
+/** Same overlay for the role's extra request-body fields — `undefined` leaves the model untouched. */
+export function withRequestParams(model: ResolvedModel, params: RequestParams | undefined): ResolvedModel {
+  return params === undefined ? model : { ...model, requestParams: params };
 }
 
 /** Thrown when a model reference cannot be resolved from the config. */

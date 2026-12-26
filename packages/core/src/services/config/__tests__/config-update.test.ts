@@ -372,6 +372,45 @@ describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
   });
 });
 
+// #153 follow-up: a role's extra request-body fields ride the same two
+// methods — omit keeps, null deletes, an object replaces whole.
+describe('ConfigUpdateService: role-level requestParams', () => {
+  it('sets, replaces whole and deletes — each role on its own', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ requestParams: { enable_thinking: false, top_k: 5 } });
+    service.updateWorkerSettings({ requestParams: { thinking: { type: 'disabled' } } });
+    expect(config.controller.requestParams).toEqual({ enable_thinking: false, top_k: 5 });
+    expect(config.worker.requestParams).toEqual({ thinking: { type: 'disabled' } });
+
+    // A later object replaces the previous one — it is not merged into it.
+    service.updateControllerModel({ model: 'big', requestParams: { reasoning_effort: 'low' } });
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.requestParams).toEqual({ reasoning_effort: 'low' });
+
+    service.updateControllerModel({ requestParams: null });
+    expect(config.controller).not.toHaveProperty('requestParams');
+    expect(config.controller.model).toBe('big');
+    expect(config.worker.requestParams).toEqual({ thinking: { type: 'disabled' } });
+  });
+
+  it('rejects a request-structure key or a non-object and leaves the live config untouched', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    // Bypass the wire parser on purpose: the validator on the candidate is the
+    // last line of defence for hosts calling the service directly.
+    const controller = rejectionOf(() => service.updateControllerModel({ model: 'big', requestParams: { messages: [] } }));
+    expect(controller.reason).toBe('invalid');
+    expect(controller.detail).toContain('controller.requestParams must not override "messages"');
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller).not.toHaveProperty('requestParams');
+
+    const worker = rejectionOf(() => service.updateWorkerSettings({ requestParams: 'x' as never }));
+    expect(worker.detail).toContain('worker.requestParams must be an object');
+  });
+});
+
 describe('applyConfigUpdate dispatch + parser integration', () => {
   it('routes a parsed wire request to the right service method', () => {
     const config = makeConfig();

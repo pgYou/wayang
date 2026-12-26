@@ -238,6 +238,37 @@ describe('parseConfigUpdateRequest: the schema is the field whitelist', () => {
     expect(() => parseConfigUpdateRequest('update_provider', { name: 'p', patch: {} })).toThrow(/at least one field/);
   });
 
+  // Role-level requestParams rides the same two methods as the effort.
+  it('carries requestParams on both role methods: an object replaces, null clears', () => {
+    const params = { enable_thinking: false, thinking: { type: 'disabled' } };
+    expect(parseConfigUpdateRequest('update_controller_model', { requestParams: params })).toEqual({
+      method: 'update_controller_model',
+      requestParams: params,
+    });
+    expect(parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: null, requestParams: null })).toEqual({
+      method: 'update_controller_model',
+      model: 'big',
+      reasoningEffort: null,
+      requestParams: null,
+    });
+    expect(parseConfigUpdateRequest('update_worker_settings', { patch: { requestParams: params } })).toEqual({
+      method: 'update_worker_settings',
+      patch: { requestParams: params },
+    });
+  });
+
+  it('rejects a requestParams that is not an object on either method', () => {
+    for (const bad of ['x', 7, true, []]) {
+      expect(() => parseConfigUpdateRequest('update_controller_model', { requestParams: bad })).toThrow(/requestParams/);
+      expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { requestParams: bad } })).toThrow(/requestParams/);
+    }
+    // An empty object is a valid shape (it sends nothing) and still counts as "set".
+    expect(parseConfigUpdateRequest('update_controller_model', { requestParams: {} })).toEqual({
+      method: 'update_controller_model',
+      requestParams: {},
+    });
+  });
+
   it('rejects a non-config-update method outright', () => {
     expect(() => parseConfigUpdateRequest('submit_input', { text: 'x' })).toThrow(/not a config-update method/);
   });

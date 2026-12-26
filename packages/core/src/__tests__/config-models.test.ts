@@ -107,3 +107,33 @@ describe('validateConfig: role-level reasoningEffort (#153)', () => {
     expect(err).toContain('worker.reasoningEffort must be one of');
   });
 });
+
+describe('validateConfig: role-level requestParams (#153 follow-up)', () => {
+  it('accepts a JSON object on both sections, and is unset by default', () => {
+    expect(validateConfig(newConfig())).toBeNull();
+    expect(
+      validateConfig(
+        newConfig({ controller: { model: 'gpt-4o', requestParams: { enable_thinking: false, thinking: { type: 'enabled' }, top_k: [1, 2] } } }),
+      ),
+    ).toBeNull();
+    expect(validateConfig(newConfig({ worker: { maxConcurrency: 1, requestParams: { reasoning_effort: 'low' } } }))).toBeNull();
+  });
+
+  it.each(['x', 7, true, [], null])('rejects controller.requestParams = %j — it must be an object', (bad) => {
+    const err = validateConfig(newConfig({ controller: { model: 'gpt-4o', requestParams: bad as any } }));
+    expect(err).toBe(`controller.requestParams must be an object (got ${JSON.stringify(bad)})`);
+  });
+
+  it.each(['model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options'])(
+    'refuses to override the request-structure field "%s", naming the key',
+    (key) => {
+      const err = validateConfig(newConfig({ worker: { maxConcurrency: 1, requestParams: { [key]: 'x' } } }));
+      expect(err).toBe(`worker.requestParams must not override "${key}"`);
+    },
+  );
+
+  it('lets the same-named tunables through — they are meant to be overridden', () => {
+    const params = { reasoning_effort: 'low', temperature: 0.2, max_tokens: 99 };
+    expect(validateConfig(newConfig({ controller: { model: 'gpt-4o', requestParams: params } }))).toBeNull();
+  });
+});

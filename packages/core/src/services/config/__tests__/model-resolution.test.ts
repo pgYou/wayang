@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { WayangConfig } from '@wayang-ai/protocol/types/config';
-import { resolveModelRef, withReasoningEffort, ConfigError } from '@/services/config/model-resolution';
+import { resolveModelRef, withReasoningEffort, withRequestParams, ConfigError } from '@/services/config/model-resolution';
 
 /**
  * core resolves canonical model references only (issue #88). The pre-#88
@@ -204,5 +204,29 @@ describe('withReasoningEffort (#153)', () => {
     const resolved = resolveModelRef(config, 'gpt-4o');
     expect(resolveModelRef(config, 'gpt-4o').reasoningEffort).toBeUndefined();
     expect(withReasoningEffort(resolved, undefined)).toBe(resolved);
+  });
+});
+
+// #153 follow-up: a role's extra request-body fields are overlaid the same
+// way — never a property of the model entry.
+describe('withRequestParams', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: { 'gpt-4o': { provider: 'openai', name: 'gpt-4o', temperature: 0.2 } },
+    controller: { model: 'gpt-4o' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('overlays the params on a resolved model without touching the rest, and leaves the input intact', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    const params = { enable_thinking: false };
+    expect(withRequestParams(resolved, params)).toEqual({ ...resolved, requestParams: params });
+    expect(resolved.requestParams).toBeUndefined();
+  });
+
+  it('returns the very same model when the role sets none', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    expect(resolved.requestParams).toBeUndefined();
+    expect(withRequestParams(resolved, undefined)).toBe(resolved);
   });
 });

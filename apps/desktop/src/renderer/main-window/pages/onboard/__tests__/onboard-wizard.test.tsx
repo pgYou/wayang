@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { act, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode } from 'react';
 import type { WayangConfig } from '@wayang-ai/protocol';
 import { emptyDraft, setControllerModel, setWorkerModel, upsertModel, upsertProvider } from '@/renderer/shared/lib/config-draft';
+import { saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 import { draftProblem, type WizardStepId } from '../wizard-state';
 
 /**
@@ -97,6 +98,8 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
+  // The per-model memory lives at module level: start every case with none.
+  saveRoleModelMemory({});
 });
 
 afterEach(() => {
@@ -271,30 +274,31 @@ describe('OnboardWizard', () => {
     expect(text()).not.toContain('sk-2');
   });
 
-  it('confirms a reset before binding an unregistered model, keeping the other role intact', async () => {
+  it('rebinding the Controller to another model drops its effort with no confirm dialog, keeps the other role, and restores it on the way back', async () => {
     const initial: WayangConfig = {
       ...upsertModel(prefilled, 'glm', { provider: 'hub', name: 'glm-5.4' }),
       controller: { model: 'glm', reasoningEffort: 'high' },
       worker: { model: 'glm', maxConcurrency: 3, reasoningEffort: 'low' },
     };
     act(() => root!.render(<Harness initial={initial} initialStep="agent" onComplete={vi.fn()} onCancel={vi.fn()} />));
-    const switchModel = () => act(() => {
+    // 保存经 commit 是 promise，记忆在它落定之后才落盘：每次切换都等它落定。
+    const switchTo = (value: string) => act(async () => {
       const select = selectFor('Controller 模型');
-      select.value = 'main';
+      select.value = value;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    switchModel();
-    expect(queryByTestId('model-effort-reset-dialog')).not.toBeNull();
-    click(button('dialog-cancel'));
-    expect(latest).toEqual(initial);
-    switchModel();
-    await submitDialog();
+    await switchTo('main');
+    // The old model's settings are remembered per model, so nothing is lost and there is no dialog.
+    expect(openDialog()).toBeNull();
     expect(latest?.controller).toEqual({ model: 'main' });
     expect(latest?.worker).toEqual(initial.worker);
-    expect(openDialog()).toBeNull();
+
+    await switchTo('glm');
+    expect(latest?.controller).toEqual({ model: 'glm', reasoningEffort: 'high' });
+    expect(latest?.worker).toEqual(initial.worker);
   });
 
-  it('editing a shared model ID only resets incompatible efforts, with advance notice', async () => {
+  it('editing a bound model\'s ID swaps the bound roles\' settings to the new model\'s remembered ones, with advance notice', async () => {
     const initial: WayangConfig = {
       ...upsertModel(prefilled, 'main', { provider: 'hub', name: 'deepseek-flash' }),
       controller: { model: 'main', reasoningEffort: 'none' },
@@ -303,11 +307,15 @@ describe('OnboardWizard', () => {
     act(() => root!.render(<Harness initial={initial} onComplete={vi.fn()} onCancel={vi.fn()} />));
     click(rowButton('model-edit', 'main'));
     typeInto(controlFor('模型 ID'), 'glm-5.4');
-    expect(byTestId('model-effort-reset-notice').textContent).toContain('Controller');
+    // Advance notice: the model ID changes, so both roles bound to it swap to what the
+    // new model remembers — nothing yet, i.e. cleared.
+    expect(byTestId('model-role-settings-notice').textContent).toContain('Controller、Puppet');
     expect(latest).toEqual(initial);
     await submitDialog();
+    await settle();
+    expect(latest?.models?.main?.name).toBe('glm-5.4');
     expect(latest?.controller).toEqual({ model: 'main' });
-    expect(latest?.worker).toEqual(initial.worker);
+    expect(latest?.worker).toEqual({ model: 'main', maxConcurrency: 3 });
   });
 
   it('renaming a model in the wizard keeps the bindings on it', async () => {

@@ -29,6 +29,16 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
 }
 
 const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const;
+const KIMI_K3_EFFORTS = ['low', 'high', 'max'] as const;
+const MINIMAX_M4_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const STEP_5_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const STEP_5_LITE_EFFORTS = ['low', 'medium', 'high'] as const;
+const GROK_46_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
+const GROK_45_EFFORTS = ['low', 'medium', 'high'] as const;
+const GROK_43_EFFORTS = ['none', 'low', 'medium'] as const;
+const QWEN4_EFFORTS = ['none', 'low', 'high', 'xhigh'] as const;
+const QWEN38_EFFORTS = ['none', 'low', 'medium', 'xhigh'] as const;
+const QWEN38_SMALL_EFFORTS = ['low', 'medium', 'xhigh'] as const;
 
 /**
  * Built-in model table: model ID (lower-case) → the efforts that endpoint
@@ -39,6 +49,12 @@ const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const;
  * - GLM-5.3 / 5.4: low / high / max, default max (thinking always on).
  * - DeepSeek: https://api-docs.deepseek.com/zh-cn/api/create-chat-completion
  *   Keep the previous Flash ID for existing configurations.
+ * - Kimi / MiniMax / StepFun / xAI / Qwen: checked against the vendors' docs
+ *   on 2026-12-26 (sources in
+ *   docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md). Only
+ *   models that take `reasoning_effort` with these very level names are
+ *   listed; Qwen lists only the levels that make a real difference (a value
+ *   the endpoint maps onto another level is left out).
  * - OpenAI models: pending the §8 spike (needs tools + the maintainer's API
  *   key) — leave empty until then.
  */
@@ -48,6 +64,27 @@ export const REASONING_EFFORT_MODELS: Readonly<Record<string, readonly Reasoning
   'deepseek-flash': DEEPSEEK_EFFORTS,
   'deepseek-v4-flash': DEEPSEEK_EFFORTS,
   'deepseek-v4-pro': DEEPSEEK_EFFORTS,
+  'kimi-k3': KIMI_K3_EFFORTS,
+  'kimi-k3.1-pro': KIMI_K3_EFFORTS,
+  'kimi-k3.1-pro-highspeed': KIMI_K3_EFFORTS,
+  'minimax-m4': MINIMAX_M4_EFFORTS,
+  'minimax-m4-highspeed': MINIMAX_M4_EFFORTS,
+  'minimax-m3.1-flash': MINIMAX_M4_EFFORTS,
+  'step-5': STEP_5_EFFORTS,
+  'step-5-preview': STEP_5_LITE_EFFORTS,
+  'step-3.7-flash': STEP_5_LITE_EFFORTS,
+  'grok-4.7': GROK_46_EFFORTS,
+  'grok-4.6': GROK_46_EFFORTS,
+  'grok-4.5': GROK_45_EFFORTS,
+  'grok-4.3': GROK_43_EFFORTS,
+  'qwen4-max': QWEN4_EFFORTS,
+  'qwen4-35b-a3b': QWEN4_EFFORTS,
+  'qwen3.8-max': QWEN38_EFFORTS,
+  'qwen3.8-flash': QWEN38_EFFORTS,
+  'qwen3.8-27b': QWEN38_EFFORTS,
+  'qwen3.6-flash': QWEN38_EFFORTS,
+  'qwen3.8-omni-flash': QWEN38_EFFORTS,
+  'qwen3.8-2.4t-a95b': QWEN38_SMALL_EFFORTS,
 };
 
 /** Trailing date-snapshot suffix, e.g. `glm-5.4-2026-01-15`. */

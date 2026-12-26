@@ -56,7 +56,7 @@ wayang 启动时按下面的顺序找配置：
 | --- | --- | --- | --- | --- |
 | `providers` | 对象 | 是 | — | LLM 连接定义（baseURL / apiKey），键为自定义名字 |
 | `models` | 对象 | 否 | 无 | 命名模型条目，键为自定义模型名，供 `model` 引用 |
-| `controller` | 对象 | 是 | — | controller 绑定的模型（`model`）与思考强度（`reasoningEffort`） |
+| `controller` | 对象 | 是 | — | controller 绑定的模型（`model`）、思考强度（`reasoningEffort`）与额外请求参数（`requestParams`） |
 | `worker` | 对象 | 是 | — | puppet worker 默认绑定的模型与并发设置 |
 | `workers` | 对象 | 否 | 无 | 各个 worker 的定义，键为 worker ID |
 | `tavilyApiKey` | 字符串 | 否 | — | 网页搜索工具的 Tavily key，未设置时该工具返回错误 |
@@ -73,10 +73,15 @@ wayang 启动时按下面的顺序找配置：
 
 桌面端选择「默认（不发送）」会移除已设置的档位，下一次请求由模型服务决定默认行为。选择 `none` 则会明确发送 `reasoning_effort: "none"`。设置和清空都无需重启，Controller 从下一轮生效，Puppet 从下次派发生效。若更改模型 ID 本身需要重启，为该型号选择的新档位会在重启后一起生效。
 
+桌面端改绑模型时，这个角色的思考强度和额外请求参数不沿用到新型号：换成新型号上次用的设置，没有就清空，切回原型号自动还原（设置页按型号记住每个角色的设置）。型号表没登记的模型，下拉里不可新设，走下面的 `requestParams`。
+
+- `requestParams`（可选，JSON 对象，默认不发送）：原样并入 controller 发给 OpenAI 兼容端点的请求体，给型号表没覆盖的模型自己写思考开关等参数用（写法见《常见配置任务》）。和 `reasoningEffort` 一样挂在 role 上。与温度、最大输出、思考强度（`reasoning_effort`）同名时以这里为准；这个角色发出的每个请求都带，包括上下文压缩等内部调用。不能写 `model`、`messages`、`tools`、`tool_choice`、`stream`、`stream_options`——这些是 wayang 自己要发的请求结构。
+
 `worker` 子字段：
 
 - `model`（模型引用）：puppet worker 默认使用的模型，见下面的《models 与 model 引用》。
-- `reasoningEffort`（可选，取值与语义同 `controller.reasoningEffort`）：puppet worker 的思考强度；与 controller 的设置互相独立。桌面端设置页的下拉只列出内置型号表里登记过的档位（目前 GLM-5.3 / 5.4 → low / high / max，[DeepSeek](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion) 的 `deepseek-flash`、`deepseek-v4-pro` 和旧名 `deepseek-v4-flash` → none / low / high / max）。未登记型号可清除已有值，手写 config.json 不受型号表限制。
+- `reasoningEffort`（可选，取值与语义同 `controller.reasoningEffort`）：puppet worker 的思考强度；与 controller 的设置互相独立。桌面端设置页的下拉只列出内置型号表里登记过的档位，只收发 `reasoning_effort` 且档位名一致的型号：GLM-5.3 / 5.4 → low / high / max；[DeepSeek](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion) 的 `deepseek-flash`、`deepseek-v4-pro` 和旧名 `deepseek-v4-flash` → none / low / high / max；Kimi `kimi-k3` 系 → low / high / max；MiniMax `minimax-m4` 系与阶跃 `step-5` → low / medium / high / xhigh / max；xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系各有自己的档位。未登记型号可清除已有值，手写 config.json 不受型号表限制，用下一项的 `requestParams`。
+- `requestParams`（可选，语义同 `controller.requestParams`）：puppet worker 的额外请求参数；与 controller 的设置互相独立。
 - `maxConcurrency`（必填，数字）：最多同时运行几个 worker。建议 1–10 之间；wayang 不校验这个值，请自己填 ≥1 的整数。
 - `toolChoice`（可选，`'auto' | 'required' | 'none'`，默认 `'auto'`）：worker 调用工具的模式。部分模型服务（DeepSeek/GLM）会拒绝 `required`；仅当端点支持时用 `required` 强制每步都调用工具以保证收尾。
 - `maxTurns`（可选，正整数，默认不限）：puppet worker 的 LLM 步数上限。未配置即不限制；非法值（非正整数、超过 1000000）视为不限并 warn 一次。达到上限仍未调用 done/fail 时按失败收尾。仅对 puppet 生效——claude-code 用 `workers.<id>.maxTurns`，ACP 类型不消费该键。
@@ -316,6 +321,15 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
   "worker": { "model": "deepseek-chat", "maxConcurrency": 3 }
 }
 ```
+- 给型号表没登记的模型关思考、调档位：把该厂商的参数写进 `controller.requestParams` / `worker.requestParams`，原样发给端点；桌面端设置页在 Controller / Puppet 两张卡上各有一行「额外请求参数」。下面是核对过各家文档的写法（2026-12-26）：
+
+| 厂商 / 型号 | 额外请求参数 | 说明 |
+| --- | --- | --- |
+| Qwen 混合思考：`qwen3.7-max` / `-plus` / `-flash`、`qwen3.6-plus`、`qwen3.5-plus` / `-flash`、`qwen-plus`、`qwen-flash` | `{"enable_thinking": false}` | 只有开关，没有档位 |
+| Qwen 预算：`qwen4-max`、`qwen3.8` 系等 | `{"thinking_budget": 8192}` | 文档写明不能与 `reasoning_effort` 同时设置，所以预算和思考强度二选一 |
+| 腾讯混元（TokenHub）：`hy4`、`hy4-flash` | `{"reasoning_effort": "no_think"}` | 默认 high，关闭写作 `no_think`；`hy3` 另有 `"low"` / `"high"` |
+| 豆包 Seed 2.2：`doubao-seed-2-2-turbo-261215` | `{"reasoning_effort": "minimal"}` 关闭；`"low"` / `"high"` / `"max"` | 关闭写作 `minimal`；Seed 2.1 / 2.0 系关闭写作 `"none"` |
+| MiniMax `minimax-m3`、小米 MiMo `mimo-v2.6-*`、讯飞星火 `spark-x` | `{"thinking": {"type": "disabled"}}` | 没有档位，只有开关；星火另有 `"auto"` |
 
 ## 常见报错与改法
 
@@ -334,6 +348,8 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 | `providers.<name>.apiKey is required (set WAYANG_LLM_API_KEY or configure in config file)` | key 缺失，填进文件或设环境变量 |
 | `models.<key>.contextWindowTokens must be a positive integer (got ...)` | 该字段须为正整数 |
 | `controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got ...)`（`worker.reasoningEffort` 同） | 思考强度只能是七个值之一；不想设就删掉这个字段（留空不等于写 `null`） |
+| `controller.requestParams must be an object (got ...)`（`worker.requestParams` 同） | 额外请求参数必须是一个 JSON 对象；数组、字符串、`null` 都不行，不想设就删掉这个字段 |
+| `controller.requestParams must not override "messages"` | 额外请求参数里不能写 `model` / `messages` / `tools` / `tool_choice` / `stream` / `stream_options`，这些是 wayang 自己要发的请求结构；删掉报错指名的那个键 |
 | `permission.sensitiveMode must be 'ask' or 'deny' (got ...)` | 改为 `ask` 或 `deny` |
 
 另外两处不会报错但要留意：`maxConcurrency` 填 0 或负数不会被拦截，请自行填 ≥1 的整数；`maxTurns`/`cliPath` 写在 ACP 类 worker 上无效，会各提示一次 no effect。

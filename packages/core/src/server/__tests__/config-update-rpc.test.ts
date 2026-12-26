@@ -669,7 +669,11 @@ describe('config hot-update over RPC — reasoningEffort (#153)', () => {
       expect(workerBodies[0]!.reasoning_effort).toBe('low');
 
       // D4: the controller's post-update replay entry records the step's effort.
-      expect(conversation()).toContain('"reasoningEffort":"high"');
+      // Request 3 reaching the provider and the conversation snapshot reaching
+      // this client are two separate deliveries — wait for the snapshot like
+      // every other conversation read in this file, instead of reading it once
+      // (under a loaded full-suite run it can still be in flight).
+      await wait('controller replay entry records the effort', () => conversation().includes('"reasoningEffort":"high"'));
     } finally {
       await dispose();
     }
