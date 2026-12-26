@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
 import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
@@ -229,15 +229,14 @@ function PromptAppendRow({
   title: string;
 }) {
   const section = useDraftSection(agentPrompt(config, role), async (text) => {
-    await commit(setAgentPrompt(config, role, text));
+    const next = setAgentPrompt(config, role, text);
+    await commit(next);
+    // 只含空白的草稿保存等于清空（键被删，已提交值是 ''），与草稿不严格相等：提交成功后把
+    // 草稿对齐成已提交值，保存条才收得起来。非空白草稿原样写入（issue #161），保存前后严格
+    // 相等，不走这里。
+    const saved = agentPrompt(next, role);
+    if (saved !== text) section.setValue(saved);
   });
-  // 保存会去掉首尾空白；草稿若还带着空白，保存成功后仍算「有改动」，保存条不消失。
-  // 所以已提交值一到，就把只差首尾空白的草稿对齐过去。
-  const committed = agentPrompt(config, role);
-  const { value: draft, setValue: setDraft } = section;
-  useEffect(() => {
-    if (draft !== committed && draft.trim() === committed) setDraft(committed);
-  }, [draft, committed, setDraft]);
   // 有改动但不合法时就近说明原因（保存条同时不出现为可点）。
   const liveProblem = section.dirty ? promptBytesProblem(section.value) : null;
   const error = section.error ?? liveProblem;

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { createRoot, type Root } from 'react-dom/client';
-import { act, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode } from 'react';
+import { act, useState, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode } from 'react';
 import type { WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /**
@@ -77,6 +77,7 @@ import {
   ModelBindingSelect,
   ModelForm,
   PROMPT_MAX_BYTES,
+  PromptField,
   ProviderForm,
   PuppetDefaultsForm,
   ReadonlyField,
@@ -98,6 +99,7 @@ import {
   workerForm,
   workerFormProblem,
 } from '../index';
+import { FormDialog } from '../form-dialog';
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -589,5 +591,92 @@ describe('PuppetDefaultsForm', () => {
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '6', maxTurns: '', toolChoice: '__unset__' });
     choose(selectFor('工具选择'), 'required');
     expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '3', maxTurns: '', toolChoice: 'required' });
+  });
+});
+
+describe('PromptField 放大弹窗：同一份草稿，关闭即保留（issue #161）', () => {
+  // Controller / Puppet 卡的形态：传 onSave，弹窗主按钮是「保存」。
+  const Harness = ({ initial }: { initial: string }) => {
+    const [value, setValue] = useState(initial);
+    return (
+      <PromptField
+        value={value}
+        onChange={setValue}
+        onSave={() => undefined}
+        dirty={value !== initial}
+        dialogTitle="编辑提示词"
+        testId="pf"
+      />
+    );
+  };
+  const rowText = (): HTMLTextAreaElement => byTestId('pf', container!) as HTMLTextAreaElement;
+  const zoomText = (): HTMLTextAreaElement => byTestId('pf-zoom-text') as HTMLTextAreaElement;
+  const mount = (initial: string): void => render(<Harness initial={initial} />);
+  const openZoom = (): void => click(byTestId('pf-zoom', container!));
+
+  it('editing in the dialog is the row draft: editing then 关闭 keeps the text, nothing is rolled back', () => {
+    mount('原稿');
+    openZoom();
+    typeIntoTextarea(zoomText(), '原稿\n改了一行');
+    expect(rowText().value).toBe('原稿\n改了一行');
+    // 关闭不再叫「取消」：它不丢弃改动。
+    expect(byTestId('dialog-cancel').textContent).toBe('关闭');
+    click(byTestId('dialog-cancel'));
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('原稿\n改了一行');
+  });
+
+  it('Esc and a click on the overlay close the same way — the text stays', async () => {
+    mount('原稿');
+    openZoom();
+    typeIntoTextarea(zoomText(), 'Esc 关');
+    act(() => byTestId('pf-dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('Esc 关');
+
+    openZoom();
+    typeIntoTextarea(zoomText(), '遮罩关');
+    // 点遮罩：Radix 在下一个宏任务里才挂上 pointerdown 监听，先让它挂好，再按下、点击。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    if (!overlay) throw new Error('overlay not found');
+    act(() => overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    act(() => overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+    await act(async () => undefined);
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('遮罩关');
+  });
+
+  it('a newline typed at the end stays in the dialog and in the row; Enter in the textarea neither submits nor closes', () => {
+    const onSave = vi.fn();
+    render(
+      <PromptField
+        value={'原稿\n'}
+        onChange={() => undefined}
+        onSave={onSave}
+        dirty
+        dialogTitle="编辑提示词"
+        testId="pf"
+      />,
+    );
+    openZoom();
+    expect(zoomText().value).toBe('原稿\n');
+    // 焦点在文本域里按 Enter：只是按键事件，没有表单提交、没有保存，弹窗还开着。
+    act(() => zoomText().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    act(() => zoomText().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(queryByTestId('pf-dialog')).not.toBeNull();
+    expect(rowText().value).toBe('原稿\n');
+  });
+
+  it('FormDialog on its own still labels the dismiss button 取消 — other dialogs keep cancel = discard', () => {
+    render(
+      <FormDialog open onClose={() => undefined} title="t" submitLabel="保存" onSubmit={() => undefined}>
+        x
+      </FormDialog>,
+    );
+    expect(byTestId('dialog-cancel').textContent).toBe('取消');
   });
 });
