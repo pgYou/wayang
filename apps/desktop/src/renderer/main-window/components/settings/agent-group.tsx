@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
 import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
-import { agentPrompt, setAgentPrompt, setControllerModel, setReasoningEffort, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import { agentPrompt, planModelChange, setAgentPrompt, setControllerModel, setReasoningEffort, setWorkerModel } from '@/renderer/shared/lib/config-draft';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
@@ -60,12 +60,7 @@ export function AgentGroup({ config, commit, thirdPartyWorkers = true, showPromp
 function ControllerSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
   return (
     <SettingsSection title="Controller" cardClassName={cardClassName} testId="agent-controller">
-      <ModelRow
-        label="Controller 模型"
-        config={config}
-        value={config.controller?.model}
-        onCommit={(model) => commit(setControllerModel(config, model))}
-      />
+      <ModelRow label="Controller 模型" role="controller" config={config} commit={commit} />
       {/* 思考强度（#153）：紧跟模型行，与 Puppet 那行互相独立。 */}
       <ReasoningEffortRow
         label="思考强度"
@@ -119,12 +114,7 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
           </IconButton>
         }
       >
-        <ModelRow
-          label="Worker 模型"
-          config={config}
-          value={config.worker?.model}
-          onCommit={(model) => commit(setWorkerModel(config, model))}
-        />
+        <ModelRow label="Worker 模型" role="puppet" config={config} commit={commit} />
         <ReasoningEffortRow
           label="思考强度"
           config={config}
@@ -171,28 +161,52 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
   );
 }
 
-/** 一行「模型」：选了即提交（热更），失败的原因就近显示在下面。 */
-function ModelRow({
-  label,
-  value,
-  config,
-  onCommit,
-}: {
+/** 改绑时只有新型号未登记当前档位才需要确认。 */
+function ModelRow({ label, role, config, commit }: {
   label: string;
-  value: ModelRef | undefined;
+  role: PromptAgent;
   config: WayangConfig;
-  onCommit: (model: ModelRef | undefined) => Promise<void>;
+  commit: ConfigCommit;
 }) {
   const action = useAutoSaveAction();
+  const [target, setTarget] = useState<ModelRef>();
+  const value = role === 'controller' ? config.controller?.model : config.worker?.model;
+  const bind = role === 'controller' ? setControllerModel : setWorkerModel;
+  const pending = target === undefined ? undefined : planModelChange(config, bind(config, target));
+
+  const choose = (model: ModelRef | undefined): void => {
+    const change = planModelChange(config, bind(config, model));
+    if (change.resets.length > 0) {
+      action.clearError();
+      setTarget(model);
+    } else {
+      action.run(() => commit(change.config));
+    }
+  };
+
   return (
     <SettingsRow>
-      {/* 字段下面不挂说明文字：标签本身已经说清楚是给谁选模型。 */}
       <FormField label={label}>
-        {(id) => (
-          <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={(model) => action.run(() => onCommit(model))} />
-        )}
+        {(id) => <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={choose} />}
       </FormField>
-      {action.error && <p className="text-xs text-destructive">{action.error}</p>}
+      {pending ? (
+        <FormDialog
+          testId="model-effort-reset-dialog"
+          open
+          title="切换模型并恢复默认思考强度？"
+          description={`新型号未登记当前档位 ${pending.resets.join('、')}。`}
+          submitLabel="切换并恢复默认"
+          onClose={() => setTarget(undefined)}
+          onSubmit={() => action.run(async () => {
+            await commit(pending.config);
+            setTarget(undefined);
+          })}
+          problem={action.error}
+          saving={action.pending}
+        >
+          <p className="text-sm">切换后将使用模型的默认设置，停止发送思考强度参数。</p>
+        </FormDialog>
+      ) : action.error && <p className="text-xs text-destructive">{action.error}</p>}
     </SettingsRow>
   );
 }

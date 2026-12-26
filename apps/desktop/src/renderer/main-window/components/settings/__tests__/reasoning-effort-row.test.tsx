@@ -7,7 +7,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, type LabelHTMLAttributes, type ReactNode } from 'react';
 import type { ReasoningEffort, WayangConfig } from '@wayang-ai/protocol';
-import { setReasoningEffort } from '@/renderer/shared/lib/config-draft';
+import { boundModelId, setReasoningEffort } from '@/renderer/shared/lib/config-draft';
 import { byTestId } from '@/renderer/shared/lib/__tests__/anchors';
 
 vi.mock('@/renderer/shared/components/ui/label', () => ({
@@ -48,7 +48,7 @@ vi.mock('@/renderer/shared/components/ui/select', async () => {
   return { Select, SelectTrigger, SelectValue, SelectContent, SelectItem };
 });
 
-import { ReasoningEffortRow, boundModelId } from '../reasoning-effort-row';
+import { ReasoningEffortRow } from '../reasoning-effort-row';
 
 const config: WayangConfig = {
   providers: { main: { type: 'openai-compatible', baseURL: 'https://a.example/v1', apiKey: 'sk-1' } },
@@ -66,6 +66,7 @@ let container: HTMLDivElement;
 const commits: Array<ReasoningEffort | undefined> = [];
 
 async function render(cfg: WayangConfig, role: 'controller' | 'puppet', value: ReasoningEffort | undefined): Promise<HTMLSelectElement> {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.appendChild(container);
   const instance = createRoot(container);
@@ -101,6 +102,7 @@ afterEach(async () => {
   root = undefined;
   container?.remove();
   commits.length = 0;
+  vi.unstubAllGlobals();
 });
 
 describe('boundModelId: the model ID behind a role binding', () => {
@@ -125,14 +127,29 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     expect(commits).toEqual(['high']);
   });
 
-  it('unregistered model: disabled with a hint; a value already in the config is still shown, not dropped', async () => {
-    const cfg: WayangConfig = { ...config, controller: { model: 'gpt', reasoningEffort: 'high' } };
-    const select = await render(cfg, 'controller', 'high');
+  it('unregistered model: no effort can be added', async () => {
+    const select = await render({ ...config, controller: { model: 'gpt' } }, 'controller', undefined);
     expect(select.disabled).toBe(true);
     expect(byTestId('row', container).textContent).toContain('该模型未登记思考强度档位');
-    expect(select.value).toBe('high');
-    // The「默认」item is still listed (the select is disabled, nothing can be picked).
-    expect([...select.options].map((o) => o.value)).toEqual(['', '__unset__', 'high']);
+  });
+
+  it('unregistered model: an existing value can be kept or cleared', async () => {
+    const cfg: WayangConfig = { ...config, controller: { model: 'gpt', reasoningEffort: 'high' } };
+    const select = await render(cfg, 'controller', 'high');
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe('__current__');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'high（保持现状）']);
+    await choose(select, '__current__');
+    expect(commits).toEqual([]);
+    await choose(select, '__unset__');
+    expect(commits).toEqual([undefined]);
+  });
+
+  it('DeepSeek none is a literal effort, separate from the provider default', async () => {
+    const cfg = { ...config, worker: { ...config.worker, model: 'main/deepseek-flash' } };
+    const select = await render(cfg, 'puppet', undefined);
+    await choose(select, 'none');
+    expect(commits).toEqual(['none']);
   });
 
   it('unbound model: disabled with a hint', async () => {

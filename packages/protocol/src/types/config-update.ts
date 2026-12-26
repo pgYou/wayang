@@ -54,23 +54,19 @@ export interface ModelDefinition {
   maxOutputTokens?: number;
 }
 
-/** `updateWorkerSettings(patch)` — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?}`. */
-export interface WorkerSettingsPatch {
+/**
+ * Shared wire fields for both role updates. Omission keeps the current value,
+ * null deletes the effort, and 'none' is a literal effort sent to the model.
+ * The stored config never contains null.
+ */
+export interface RoleModelPatch {
   model?: ModelRef;
-  maxConcurrency?: number;
-  toolChoice?: ToolChoice;
-  /** Puppet reasoning effort (#153) — same closed enum as `controller.reasoningEffort`. */
-  reasoningEffort?: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort | null;
 }
 
-/**
- * `updateControllerModel(params)` — `{model?, reasoningEffort?}`, at least
- * one of them. Also the hot-update channel for the controller's reasoning
- * effort (#153): a patch-only request (no `model`) leaves the binding as is.
- */
-export interface ControllerModelUpdate {
-  model?: ModelRef;
-  reasoningEffort?: ReasoningEffort;
+export interface WorkerSettingsPatch extends RoleModelPatch {
+  maxConcurrency?: number;
+  toolChoice?: ToolChoice;
 }
 
 /** The typed request for one of the eight hot-update methods. */
@@ -81,7 +77,7 @@ export type ConfigUpdateRequest =
   | { method: 'add_model'; name: string; def: ModelDefinition }
   | { method: 'remove_provider'; name: string }
   | { method: 'remove_model'; name: string }
-  | ({ method: 'update_controller_model' } & ControllerModelUpdate)
+  | ({ method: 'update_controller_model' } & RoleModelPatch)
   | { method: 'update_worker_settings'; patch: WorkerSettingsPatch };
 
 // --- Responses ---
@@ -211,6 +207,7 @@ const isString = (value: unknown): boolean => typeof value === 'string' && value
 const isCompatType = (value: unknown): boolean => value === 'openai-compatible';
 const isFiniteNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
 const isPositiveInteger = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value > 0;
+const isEffortUpdate = (value: unknown): value is ReasoningEffort | null => value === null || isReasoningEffort(value);
 const isToolChoice = (value: unknown): boolean => value === 'auto' || value === 'required' || value === 'none';
 const isModelRef = (value: unknown): boolean =>
   (typeof value === 'string' && value.length > 0) ||
@@ -278,7 +275,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         invalid(`${method}: at least one of "model" or "reasoningEffort" is required`);
       }
       if (model !== undefined && !isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
-      if (reasoningEffort !== undefined && !isReasoningEffort(reasoningEffort)) {
+      if (reasoningEffort !== undefined && !isEffortUpdate(reasoningEffort)) {
         invalid(`${method}: "reasoningEffort" has an invalid value (got ${JSON.stringify(reasoningEffort)})`);
       }
       return { method, ...(model !== undefined && { model: model as ModelRef }), ...(reasoningEffort !== undefined && { reasoningEffort }) };
@@ -289,7 +286,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         model: isModelRef,
         maxConcurrency: isPositiveInteger,
         toolChoice: isToolChoice,
-        reasoningEffort: isReasoningEffort,
+        reasoningEffort: isEffortUpdate,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, patch: patch as unknown as WorkerSettingsPatch };

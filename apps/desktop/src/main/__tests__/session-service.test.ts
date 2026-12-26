@@ -531,6 +531,66 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
+  it('plans consecutive saves against the running model, then picks up deferred efforts on restart', async () => {
+    const service = makeService();
+    await service.start(validConfig);
+    const renamed = {
+      ...validConfig,
+      models: { default: { provider: 'default', name: 'glm-5.4' } },
+    };
+    await service.saveConfig(renamed);
+    const tuned: WayangConfig = {
+      ...renamed,
+      controller: { model: 'default', reasoningEffort: 'max' },
+      worker: { model: 'default', maxConcurrency: 4, reasoningEffort: 'low' },
+    };
+    const result = await service.saveConfig(tuned);
+    expect(result.restartRequired.join(' ')).toContain('controller.reasoningEffort');
+    expect(result.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+    expect(servers[0].updateRequests).toEqual([
+      { method: 'update_worker_settings', params: { patch: { maxConcurrency: 4 } } },
+    ]);
+    expect(service.loadedConfig).toEqual({ ...validConfig, worker: { ...validConfig.worker, maxConcurrency: 4 } });
+    expect((await service.readConfig()).config).toEqual(tuned);
+    await service.restartServer();
+    expect(service.loadedConfig).toEqual(tuned);
+
+    // Only the effort resets should cross the wire now. Neither the disk nor
+    // the effective config should retain null or the previous effort.
+    const cleared = { ...renamed, worker: { ...validConfig.worker, maxConcurrency: 4 } };
+    expect((await service.saveConfig(cleared)).restartRequired).toEqual([]);
+    expect(servers[1].updateRequests).toEqual([
+      { method: 'update_controller_model', params: { reasoningEffort: null } },
+      { method: 'update_worker_settings', params: { patch: { reasoningEffort: null } } },
+    ]);
+    expect(service.loadedConfig).toStrictEqual(cleared);
+    expect((await service.readConfig()).config).toStrictEqual(cleared);
+    expect((await service.saveConfig(cleared)).applied).toEqual([]);
+    await service.stop();
+  });
+
+  it('keeps a deferred rename and the new effort together across saves', async () => {
+    const service = makeService();
+    await service.start(validConfig);
+    const next: WayangConfig = {
+      ...validConfig,
+      models: { renamed: { provider: 'default', name: 'glm-5.4' } },
+      controller: { model: 'renamed' },
+      worker: { ...validConfig.worker, model: 'renamed' },
+    };
+    await service.saveConfig(next);
+    const result = await service.saveConfig({
+      ...next,
+      controller: { ...next.controller, reasoningEffort: 'high' },
+      worker: { ...next.worker, reasoningEffort: 'low' },
+    });
+    expect(result.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+    expect(result.restartRequired.join(' ')).toContain('controller.reasoningEffort');
+    expect(servers[0].updateRequests).toEqual([]);
+    expect(service.loadedConfig).toEqual(validConfig);
+    await service.stop();
+  });
+
   it('restartServer gracefully stops and re-boots the current session with the envelope config', async () => {
     const service = makeService();
     await service.start(validConfig);

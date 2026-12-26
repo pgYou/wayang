@@ -287,10 +287,7 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
   });
 });
 
-// #153: role-level reasoning effort rides the two existing binding methods
-// (D5: `update_controller_model` is extended with `reasoningEffort`, no ninth
-// method; the puppet's goes through the worker settings patch). As with every
-// hot-updated field, SETTING is a hot op and CLEARING is restart-required.
+// #153: setting and clearing effort use the same two binding methods.
 describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
   const withEfforts = (controller: WayangConfig['controller'], worker: Partial<WayangConfig['worker']>): WayangConfig => ({
     ...prev,
@@ -305,12 +302,11 @@ describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
     expectParses(withEfforts({ model: 'fast', reasoningEffort: 'high' }, {}));
   });
 
-  it('a binding change AND an effort change plan the binding first, then the effort', () => {
+  it('a controller binding and effort change share a single atomic update', () => {
     const next = withEfforts({ model: 'gone', reasoningEffort: 'low' }, {});
     const plan = planConfigUpdates(prev, next);
     expect(plan.ops).toEqual([
-      { method: 'update_controller_model', params: { model: 'gone' } },
-      { method: 'update_controller_model', params: { reasoningEffort: 'low' } },
+      { method: 'update_controller_model', params: { model: 'gone', reasoningEffort: 'low' } },
     ]);
     expectParses(next);
   });
@@ -377,12 +373,33 @@ describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
     expectParses(next);
   });
 
-  it('clearing an effort is restart-required, not a hot op (the wire can only set)', () => {
-    const before = withEfforts({ reasoningEffort: 'high' }, { reasoningEffort: 'low' });
-    const plan = planConfigUpdates(before, prev);
-    expect(plan.ops).toEqual([]);
-    expect(plan.restartRequired.join(' ')).toMatch(/controller\.reasoningEffort 被清空/);
-    expect(plan.restartRequired.join(' ')).toMatch(/worker\.reasoningEffort 被清空/);
+  it('sends explicit null resets for both roles, including alongside a new binding', () => {
+    const before = withEfforts({ reasoningEffort: 'none' }, { reasoningEffort: 'low' });
+    const next = withEfforts({ model: 'gone' }, { model: 'gone', maxConcurrency: 6 });
+    const plan = planConfigUpdates(before, next);
+    expect(plan.restartRequired).toEqual([]);
+    expect(plan.ops).toEqual([
+      { method: 'update_controller_model', params: { model: 'gone', reasoningEffort: null } },
+      { method: 'update_worker_settings', params: { patch: { model: 'gone', maxConcurrency: 6, reasoningEffort: null } } },
+    ]);
+    for (const op of plan.ops) parseConfigUpdateRequest(op.method, op.params);
+  });
+
+  it('allows resets but defers new efforts while the bound model ID awaits restart', () => {
+    const before = withEfforts({ reasoningEffort: 'max' }, { reasoningEffort: 'low' });
+    const next = withEfforts({}, { reasoningEffort: 'high' });
+    next.models = { ...prev.models, fast: { ...prev.models!.fast, name: 'glm-5.4' } };
+    const plan = planConfigUpdates(before, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: null } }]);
+    expect(plan.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+  });
+
+  it('a pending toolChoice removal does not send an empty worker patch on later effort saves', () => {
+    const before = withEfforts({}, { toolChoice: 'auto' });
+    const next = withEfforts({ reasoningEffort: 'high' }, {});
+    const plan = planConfigUpdates(before, next);
+    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: 'high' } }]);
+    expect(plan.restartRequired.join(' ')).toContain('worker.toolChoice');
   });
 
   it('an unchanged effort plans nothing — an unrelated save does not ask for a restart', () => {

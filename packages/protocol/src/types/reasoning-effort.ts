@@ -16,7 +16,7 @@
 /**
  * The closed enum — the union of the documented `reasoning_effort` values of
  * OpenAI (none / minimal / low / medium / high / xhigh / max, per model),
- * DeepSeek (high / max) and GLM-5.x (low / high / max). Single source of
+ * DeepSeek (none / low / high / max) and GLM-5.x (low / high / max). Single source of
  * truth: the type is derived from this array.
  */
 export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -28,7 +28,7 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
   return (REASONING_EFFORTS as readonly unknown[]).includes(value);
 }
 
-const REASONING_EFFORT_SET: ReadonlySet<string> = new Set(REASONING_EFFORTS);
+const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const;
 
 /**
  * Built-in model table: model ID (lower-case) → the efforts that endpoint
@@ -37,16 +37,17 @@ const REASONING_EFFORT_SET: ReadonlySet<string> = new Set(REASONING_EFFORTS);
  * (hand-written config still validates — see the module comment).
  *
  * - GLM-5.3 / 5.4: low / high / max, default max (thinking always on).
- * - DeepSeek V4: high / max (`low` / `medium` are silently aliased to high,
- *   so they are deliberately not listed).
+ * - DeepSeek: https://api-docs.deepseek.com/zh-cn/api/create-chat-completion
+ *   Keep the previous Flash ID for existing configurations.
  * - OpenAI models: pending the §8 spike (needs tools + the maintainer's API
  *   key) — leave empty until then.
  */
 export const REASONING_EFFORT_MODELS: Readonly<Record<string, readonly ReasoningEffort[]>> = {
   'glm-5.3': ['low', 'high', 'max'],
   'glm-5.4': ['low', 'high', 'max'],
-  'deepseek-v4-flash': ['high', 'max'],
-  'deepseek-v4-pro': ['high', 'max'],
+  'deepseek-flash': DEEPSEEK_EFFORTS,
+  'deepseek-v4-flash': DEEPSEEK_EFFORTS,
+  'deepseek-v4-pro': DEEPSEEK_EFFORTS,
 };
 
 /** Trailing date-snapshot suffix, e.g. `glm-5.4-2026-01-15`. */
@@ -60,7 +61,5 @@ const DATE_SUFFIX = /-\d{4}-\d{2}-\d{2}$/;
  */
 export function reasoningEffortsFor(modelId: string): readonly ReasoningEffort[] | undefined {
   const id = modelId.trim().toLowerCase().replace(DATE_SUFFIX, '');
-  if (id.length === 0) return undefined;
-  const efforts = REASONING_EFFORT_MODELS[id];
-  return efforts === undefined ? undefined : efforts.filter((e) => REASONING_EFFORT_SET.has(e));
+  return Object.hasOwn(REASONING_EFFORT_MODELS, id) ? REASONING_EFFORT_MODELS[id] : undefined;
 }

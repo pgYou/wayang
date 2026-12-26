@@ -41,13 +41,14 @@ describe('reasoningEffortsFor: exact match after normalising', () => {
   it('matches a registered model ID exactly', () => {
     expect(reasoningEffortsFor('glm-5.3')).toEqual(['low', 'high', 'max']);
     expect(reasoningEffortsFor('glm-5.4')).toEqual(['low', 'high', 'max']);
-    expect(reasoningEffortsFor('deepseek-v4-flash')).toEqual(['high', 'max']);
-    expect(reasoningEffortsFor('deepseek-v4-pro')).toEqual(['high', 'max']);
+    for (const id of ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro']) {
+      expect(reasoningEffortsFor(id)).toEqual(['none', 'low', 'high', 'max']);
+    }
   });
 
   it('ignores surrounding whitespace and letter case', () => {
     expect(reasoningEffortsFor('  GLM-5.3 ')).toEqual(['low', 'high', 'max']);
-    expect(reasoningEffortsFor('DeepSeek-V4-Pro')).toEqual(['high', 'max']);
+    expect(reasoningEffortsFor('DeepSeek-V4-Pro')).toEqual(['none', 'low', 'high', 'max']);
   });
 
   it('strips a trailing date-snapshot suffix before matching', () => {
@@ -67,5 +68,7 @@ describe('reasoningEffortsFor: exact match after normalising', () => {
     expect(reasoningEffortsFor('gpt-4o')).toBeUndefined();
     expect(reasoningEffortsFor('claude-sonnet-4-5')).toBeUndefined();
     expect(reasoningEffortsFor('')).toBeUndefined();
+    expect(reasoningEffortsFor('constructor')).toBeUndefined();
+    expect(reasoningEffortsFor('__proto__')).toBeUndefined();
   });
 });

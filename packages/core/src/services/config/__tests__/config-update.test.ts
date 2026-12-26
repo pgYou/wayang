@@ -272,8 +272,7 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
 });
 
 // #153: role-level reasoning effort rides the two existing binding methods
-// (D5: `update_controller_model` is extended, no ninth method). Both are
-// "set only" — clearing stays a restart, as with every hot-updated field.
+// (D5: extend both methods with an explicit null reset).
 describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
   it('updateControllerModel({reasoningEffort}) sets the effort and leaves the binding alone', () => {
     const config = makeConfig();
@@ -295,6 +294,37 @@ describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
     expect(config.controller.model).toBe('big');
     expect(config.controller.reasoningEffort).toBe('low');
     expect(result.affected).toEqual([{ kind: 'controller', via: 'big', effective: 'next-turn' }]);
+  });
+
+  it('keeps omitted values, then deletes both efforts without touching other fields', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'none' });
+    service.updateWorkerSettings({ reasoningEffort: 'high' });
+    service.updateControllerModel({ model: 'big' });
+    service.updateWorkerSettings({ maxConcurrency: 4 });
+    expect(config.controller.reasoningEffort).toBe('none');
+    expect(config.worker.reasoningEffort).toBe('high');
+
+    service.updateControllerModel({ model: 'fast', reasoningEffort: null });
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.reasoningEffort).toBe('high');
+    service.updateWorkerSettings({ reasoningEffort: null });
+    expect(config.worker).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.maxConcurrency).toBe(4);
+  });
+
+  it('rejects invalid bindings without clearing either effort', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'high' });
+    service.updateWorkerSettings({ reasoningEffort: 'low' });
+    const bad = { model: 'ghost', reasoningEffort: null };
+    expect(() => service.updateControllerModel(bad)).toThrow();
+    expect(() => service.updateWorkerSettings(bad)).toThrow();
+    expect(config.controller.reasoningEffort).toBe('high');
+    expect(config.worker.reasoningEffort).toBe('low');
   });
 
   it('updateControllerModel rejects an effort outside the enum and writes nothing (no partial write)', () => {
@@ -330,7 +360,7 @@ describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
     expect(config.worker.reasoningEffort).toBeUndefined();
   });
 
-  it('a later effort-only update keeps the previously set binding (hot update changes, never clears)', () => {
+  it('a later effort-only update keeps the previously set binding', () => {
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
     service.updateControllerModel({ model: 'big', reasoningEffort: 'low' });

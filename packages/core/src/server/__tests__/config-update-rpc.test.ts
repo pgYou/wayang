@@ -578,6 +578,32 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
 // spawn, and the replay entry records the step's effort (D4). ---
 
 describe('config hot-update over RPC — reasoningEffort (#153)', () => {
+  it('clears both roles without restarting, omitting the field on the next turn and spawn', async () => {
+    providerA.reset([
+      { match: isControllerRequest, toolCalls: [{ name: 'add_task', args: { title: 'Check reset', description: 'Report done.', priority: 'normal' } }] },
+      { match: isWorkerRequest, toolCalls: [{ name: 'done', args: { summary: 'worker done' } }] },
+      ...controllerOk(6),
+    ]);
+    const config = configOnA();
+    config.controller.reasoningEffort = 'high';
+    config.worker.reasoningEffort = 'low';
+    const { client, conversation, dispose } = await bootServer(config);
+    try {
+      await client.request(METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: null });
+      await client.request(METHOD.UPDATE_WORKER_SETTINGS, { patch: { reasoningEffort: null } });
+      const start = baseline(providerA);
+      await submit(client, 'run the task');
+      await waitTasksCompleted(client, 1);
+      const requests = since(providerA, start);
+      expect(requests.some((body) => isControllerRequest(body as never))).toBe(true);
+      expect(requests.some((body) => isWorkerRequest(body as never))).toBe(true);
+      for (const body of requests) expect(body).not.toHaveProperty('reasoning_effort');
+      expect(conversation()).not.toContain('reasoningEffort');
+    } finally {
+      await dispose();
+    }
+  }, 30_000);
+
   it('effort-only updates: the next turn / next spawn sends `reasoning_effort` and replay records it', async () => {
     providerA.reset([
       { match: isControllerRequest, text: 'plain turn.' },

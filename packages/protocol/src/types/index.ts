@@ -20,7 +20,7 @@ export type {
   ProviderDefinition,
   ModelDefinition,
   WorkerSettingsPatch,
-  ControllerModelUpdate,
+  RoleModelPatch,
   ConfigUpdateRequest,
   ConfigUpdateMethod,
   ConfigUpdateAffected,

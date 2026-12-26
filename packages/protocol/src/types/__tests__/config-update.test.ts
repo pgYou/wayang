@@ -204,11 +204,22 @@ describe('parseConfigUpdateRequest: the schema is the field whitelist', () => {
     expect(() => parseConfigUpdateRequest('add_provider', { name: 'p', def: { type: 'anthropic', baseURL: 'http://x', apiKey: 'k' } })).toThrow(/type/);
   });
 
+  it('keeps an explicit null for effort resets on both RPCs, distinct from none and omission', () => {
+    for (const reasoningEffort of [null, 'none']) {
+      expect(parseConfigUpdateRequest('update_controller_model', { reasoningEffort }))
+        .toEqual({ method: 'update_controller_model', reasoningEffort });
+      expect(parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort } }))
+        .toEqual({ method: 'update_worker_settings', patch: { reasoningEffort } });
+    }
+    expect(() => parseConfigUpdateRequest('update_controller_model', { model: null })).toThrow(RpcError);
+    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { toolChoice: null } })).toThrow(RpcError);
+  });
+
   it('rejects a reasoningEffort outside the closed enum on either method (#153)', () => {
     expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: 'off' })).toThrow(RpcError);
     expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: 'off' })).toThrow(/reasoningEffort/);
     expect(() => parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: 7 })).toThrow(/reasoningEffort/);
-    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: null } })).toThrow(/reasoningEffort/);
+    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: 'off' } })).toThrow(/reasoningEffort/);
     // A present-but-undefined effort is "not set": the binding alone still parses.
     expect(parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: undefined })).toEqual({
       method: 'update_controller_model',

@@ -31,7 +31,7 @@ const opts = { system: 'sys', messages: [{ role: 'user', content: 'hi' }], tools
 let provider: FakeProvider;
 
 beforeAll(async () => {
-  provider = await startFakeProvider([{ match: () => true, text: 'ok.' }, { match: () => true, text: 'ok.' }]);
+  provider = await startFakeProvider(Array.from({ length: 3 }, () => ({ match: () => true, text: 'ok.' })));
 });
 
 afterAll(async () => {
@@ -39,13 +39,13 @@ afterAll(async () => {
 });
 
 describe('BaseAgent → openai-compatible wire: reasoning_effort (issue #153)', () => {
-  it('sends `reasoning_effort` equal to the resolved model\'s effort', async () => {
-    const agent = new WireAgent({ ...mockModel, baseURL: provider.baseURL, reasoningEffort: 'high' });
+  it.each(['high', 'none'] as const)('sends the literal effort %s on the wire', async (reasoningEffort) => {
+    const agent = new WireAgent({ ...mockModel, baseURL: provider.baseURL, reasoningEffort });
     const before = provider.requests.length;
     await drain(agent.run(opts));
 
     const body = provider.requests[before]!;
-    expect(body.reasoning_effort).toBe('high');
+    expect(body.reasoning_effort).toBe(reasoningEffort);
   });
 
   it('leaves `reasoning_effort` out of the body when the role sets no effort', async () => {
