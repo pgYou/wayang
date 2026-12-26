@@ -14,15 +14,15 @@
 
 - **发送消息不再闪现「待处理」占位行**：server 扇出层对同一事件循环内、同一订阅的快照类 `STATE_EVENT`（signals / busy / compactionQueued 等）做 last-write-wins 合并，`setImmediate` 统一 flush；会话列表 delta 只延后不合并、严格保序。空闲发送时 unread 中间态在发出前即被 read 覆盖，「待处理→转正」闪现消除；忙碌 / 压缩期间排队语义不变。desktop / CLI 渲染端零改动，此为 core 行为、随桌面包内联生效（方案：[docs/develop/desktop-v1.2.0/state-event-coalescing.md](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)；#158）〔进展：方案Review（已确认，待开发）〕
 - **会话里的 Markdown 表格不再截断**：assistant 正文（含 ask 面板）的表格长单元格改为换行完整显示，表格宽度仍封顶在正文列、装不下时横向滚动；短单元格外观不变。宿主提示词同步把「小表格」列进允许的基础 Markdown 语法（方案：[docs/develop/desktop-v1.2.0/markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md)；#143）〔进展：已完成合入release〕
-- **提示词放大编辑与输入框共享草稿，关闭弹框不再丢失未保存内容**：设置页 Controller / Puppet 卡与第三方 worker 表单的「提示词」放大弹框，此前「取消」、右上角 ×、Esc、点遮罩关闭都会把文字回滚到打开时的样子，弹框里改的内容随之丢失；现在弹框与输入框编辑的是同一份草稿，关闭只是关闭，改动原样留在输入框里（保存条随之出现）。「保存」仍提交到配置并在成功后自动关窗，失败时错误留在弹框、草稿不丢；弹框主按钮旁的「取消」改名为「关闭」（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：方案Review（v3 已确认）〕
-- **保存提示词不再丢失尾部换行**：设置页 Controller / Puppet 的提示词，此前保存时会去掉首尾空白，末尾敲的空行在保存成功那一刻消失；现在所见即所存，首尾换行原样写入配置，只含空白的提示词仍等于清空（恢复默认）。模型实际收到的注入文本不变（Wayang 在注入时仍会去掉首尾空白）；已保存的旧提示词不受影响（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：方案Review（v3 已确认）〕
+- **提示词放大编辑与输入框共享草稿，关闭弹框不再丢失未保存内容**：设置页 Controller / Puppet 卡与第三方 worker 表单的「提示词」放大弹框，此前「取消」、右上角 ×、Esc、点遮罩关闭都会把文字回滚到打开时的样子，弹框里改的内容随之丢失；现在弹框与输入框编辑的是同一份草稿，关闭只是关闭，改动原样留在输入框里（保存条随之出现）。「保存」仍提交到配置并在成功后自动关窗，失败时错误留在弹框、草稿不丢；弹框主按钮旁的「取消」改名为「关闭」（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已开发完PR中〕
+- **保存提示词不再丢失尾部换行**：设置页 Controller / Puppet 的提示词，此前保存时会去掉首尾空白，末尾敲的空行在保存成功那一刻消失；现在所见即所存，首尾换行原样写入配置，只含空白的提示词仍等于清空（恢复默认）。模型实际收到的注入文本不变（Wayang 在注入时仍会去掉首尾空白）；已保存的旧提示词不受影响（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已开发完PR中〕
 
 #### 体验优化
 
 - **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：已完成合入release〕
 - **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG〔进展：已完成合入release〕
 - **设置页「最大并发」明示为全局上限**：该项一直写在 Puppet 卡与「编辑 Puppet 默认参数」弹窗里，但它实际是所有 worker 类型（含第三方 worker）共用的并发槽位数，idle worker 也占坑；此前的弹窗描述「puppet worker 的并发数」是错的。现在 Puppet 卡该行、弹窗描述与表单字段说明都标明「所有 worker 共用」，第三方 Worker 列表标题下也加了一句指引；保存仍走 `update_worker_settings` 热更，运行中的 worker 不受影响、下次派发按新值生效。仅文案改动，配置键与行为不变（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：方案draft〕
-- **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：方案Review（v3 已确认）〕
+- **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已开发完PR中〕
 
 #### 功能迭代
 
