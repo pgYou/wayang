@@ -23,6 +23,7 @@ $list-indent: 20px; // 列表缩进
 .x-markdown-tiny {
   font-size: $font-size;
   line-height: $line-height;
+  font-weight: 500; // 正文默认 medium；标题 / 代码在下面各自钉住
   color: var(--grey-9);
   overflow: hidden;
 
@@ -55,10 +56,11 @@ $list-indent: 20px; // 列表缩进
   }
 
   // 标题：h2 起与正文同字号，靠字重和上下留白区分；上方比下方留得多。
+  // 正文是 500，h1–h3 再重一级（700）才拉得开层级。
   h1,
   h2,
   h3 {
-    font-weight: 500;
+    font-weight: 700;
   }
 
   h1 {
@@ -86,6 +88,12 @@ $list-indent: 20px; // 列表缩进
     font-size: $font-size;
     line-height: $line-height;
     margin: 12px 0 4px;
+  }
+
+  // 代码不跟随正文的 500，保持原样。
+  pre,
+  code {
+    font-weight: 400;
   }
 
   strong {
