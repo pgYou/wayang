@@ -1,5 +1,5 @@
 import { PencilIcon, Trash2Icon } from 'lucide-react';
-import type { ModelConfig } from '@wayang-ai/protocol';
+import { resolveReasoning, type ModelConfig } from '@wayang-ai/protocol';
 import { Badge } from '@/renderer/shared/components/ui/badge';
 import { cn } from '@/renderer/shared/lib/cn';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
@@ -38,6 +38,9 @@ export function ModelCard({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  // 推理档位：条目里写了的 + 内置推荐，合并后的结果；条目上手改过会注明。
+  const reasoning = resolveReasoning(model.name, model.reasoning);
+  const reasoningValue = reasoning === undefined ? undefined : reasoning.levels.join(' / ') + (model.reasoning?.levels !== undefined ? '（手动）' : '');
   return (
     <div data-testid="model-card" data-id={entryKey} className="flex flex-col gap-2 rounded-lg bg-grey-2 p-3">
       <div className="flex items-center gap-1">
@@ -66,6 +69,7 @@ export function ModelCard({
         />
         <ModelFact label="最大输出" value={model.maxOutputTokens !== undefined ? `${model.maxOutputTokens} tokens` : undefined} />
         <ModelFact label="温度" value={model.temperature !== undefined ? String(model.temperature) : undefined} />
+        <ModelFact label="推理档位" value={reasoningValue} unset="未登记" />
       </div>
       <div className="flex min-w-0 items-baseline gap-2">
         <span className="w-16 shrink-0 text-xs text-muted-foreground">用于</span>

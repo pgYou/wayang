@@ -68,9 +68,10 @@ vi.mock('lucide-react', () => ({
   EyeIcon: () => <span data-icon="eye" />,
   EyeOffIcon: () => <span data-icon="eye-off" />,
   Maximize2Icon: () => <span data-icon="maximize" />,
+  ChevronRightIcon: () => <span data-icon="chevron" />,
 }));
 
-import { utf8ByteLength } from '@wayang-ai/protocol';
+import { utf8ByteLength, type ReasoningEffort } from '@wayang-ai/protocol';
 
 import {
   FormField,
@@ -237,6 +238,46 @@ describe('model form values', () => {
     expect(modelFormProblem({ ...ok, temperature: '2.5' })).toMatch(/温度/);
     expect(modelFormProblem({ ...ok, temperature: 'abc' })).toMatch(/温度/);
     expect(modelFormProblem({ ...ok, temperature: '2' })).toBeNull();
+  });
+
+  // 高级配置（issue #153 续篇）：推理档位 / 参数映射。表单值是稀疏的——没手写就不进条目。
+  const levels = (...picked: ReasoningEffort[]): ReasoningEffort[] => picked;
+
+  it('reasoning: nothing written stays absent, so the entry keeps following the built-in recommendation', () => {
+    expect(modelFromForm(ok)).not.toHaveProperty('reasoning');
+    expect(modelFromForm({ ...ok, name: 'glm-5.4' })).not.toHaveProperty('reasoning');
+    expect(modelForm('fast', { provider: 'hub', name: 'glm-5.4' })).not.toHaveProperty('reasoningLevels');
+    expect(modelForm('fast', { provider: 'hub', name: 'glm-5.4' })).not.toHaveProperty('reasoningMap');
+  });
+
+  it('reasoning: what is written goes into the entry and round-trips through a re-opened form', () => {
+    const toggle = { ...ok, name: 'my-model', reasoningLevels: levels('disabled', 'enabled'), reasoningMap: '{"enabled":{"thinking":{"type":"enabled"}},"disabled":{"thinking":{"type":"disabled"}}}' };
+    const entry = modelFromForm(toggle).reasoning;
+    expect(entry).toEqual({
+      levels: ['disabled', 'enabled'],
+      map: { disabled: { thinking: { type: 'disabled' } }, enabled: { thinking: { type: 'enabled' } } },
+    });
+    // Re-opened: the levels are a copy and the map is shown lowest level first.
+    const reopened = modelForm('m', modelFromForm(toggle));
+    expect(reopened.reasoningLevels).toEqual(['disabled', 'enabled']);
+    expect(JSON.parse(reopened.reasoningMap!)).toEqual(entry!.map);
+    // Levels only; an entry that turns its levels off.
+    expect(modelFromForm({ ...ok, name: 'glm-5.4', reasoningLevels: levels('low') }).reasoning).toEqual({ levels: ['low'] });
+    expect(modelFromForm({ ...ok, name: 'glm-5.4', reasoningLevels: [] }).reasoning).toEqual({ levels: [] });
+  });
+
+  it('validates the reasoning settings with a reason next to the field', () => {
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '{' })).toMatch(/不是合法的 JSON/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '[]' })).toMatch(/必须是一个 JSON 对象/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '{}' })).toMatch(/没有可选档位/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none', 'high'), reasoningMap: '{"none":{"reasoning_effort":"none"}}' })).toMatch(/档位「high」在映射里没有对应项/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"reasoning_effort":"none"},"low":{"reasoning_effort":"low"}}' })).toMatch(/「low」不在档位里/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"stream":true}}' })).toMatch(/不能写 "stream"/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"off":{"reasoning_effort":"none"}}' })).toMatch(/「off」不是档位名/);
+    // Only the levels changed, on a model whose recommended map does not know the extra level.
+    expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'low', 'high', 'max') })).toMatch(/档位「max」在内置映射里没有对应项/);
+    expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'high') })).toBeNull();
+    expect(modelFormProblem({ ...ok, name: 'glm-5.4', reasoningLevels: levels('low') })).toBeNull();
   });
 });
 

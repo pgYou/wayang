@@ -148,9 +148,9 @@ protocol ◀── shared ◀── core ◀──┬── cli（apps）
 | 方法 | 负载（字段白名单） |
 |---|---|
 | `updateProvider(name, patch)` | `{baseURL?, apiKey?, type?}` |
-| `updateModel(name, patch)` | `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?}` |
+| `updateModel(name, patch)` | `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`（`reasoning` 为模型的推理档位与映射，整体替换，#153 续篇） |
 | `addProvider(name, def)` | `{type, baseURL, apiKey}` |
-| `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?}` |
+| `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?, reasoning?}` |
 | `removeProvider(name)` | — |
 | `removeModel(name)` | — |
 | `updateControllerModel({model?, reasoningEffort?, requestParams?})` | `{model?, reasoningEffort?, requestParams?}`（至少一项；`reasoningEffort` / `requestParams` 为 role 级设置，#153） |

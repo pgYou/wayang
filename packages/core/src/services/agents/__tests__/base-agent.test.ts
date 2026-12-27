@@ -621,10 +621,11 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
   });
 });
 
-// issue #153: role-level reasoning effort rides the same per-model request
-// slot as temperature / maxOutputTokens. (The wire key itself — that
-// `openaiCompatible.reasoningEffort` serialises to `reasoning_effort` — is
-// pinned by reasoning-effort-wire.test.ts against a real SDK call.)
+// issue #153: the role's reasoning level is no longer a streamText option. It
+// rides the model instance — `createModel` lays the level's request fields (the
+// model's reasoning map) on the request body — so that every call made with the
+// model sends it, not only this loop. The wire itself is pinned by
+// reasoning-effort-wire.test.ts against a real SDK call.
 describe('BaseAgent.streamLoop: role-level reasoning effort (issue #153)', () => {
   beforeEach(() => {
     vi.mocked(streamText).mockReset();
@@ -637,23 +638,13 @@ describe('BaseAgent.streamLoop: role-level reasoning effort (issue #153)', () =>
     }
   }
 
-  it('forwards reasoningEffort as providerOptions.openaiCompatible.reasoningEffort when the role sets it', async () => {
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
+  it('passes no providerOptions whether or not the role sets an effort', async () => {
+    for (const resolved of [mockModel, { ...mockModel, reasoningEffort: 'high' as const }]) {
+      vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
+      await drain(new TestAgent(resolved).runLoop({ system: 'sys', messages: [], tools: {} }));
 
-    const agent = new TestAgent({ ...mockModel, reasoningEffort: 'high' });
-    await drain(agent.runLoop({ system: 'sys', messages: [], tools: {} }));
-
-    const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
-    expect(opts.providerOptions).toEqual({ openaiCompatible: { reasoningEffort: 'high' } });
-  });
-
-  it('omits providerOptions entirely when the role leaves the effort unset', async () => {
-    vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
-
-    const agent = new TestAgent(mockModel);
-    await drain(agent.runLoop({ system: 'sys', messages: [], tools: {} }));
-
-    const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
-    expect('providerOptions' in opts).toBe(false);
+      const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
+      expect('providerOptions' in opts).toBe(false);
+    }
   });
 });

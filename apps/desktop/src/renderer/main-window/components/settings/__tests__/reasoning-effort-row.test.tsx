@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// 「思考强度」行（issue #153）的四种状态，以及选择如何落到 role 级字段。
+// 「思考强度」行（issue #153）的各种状态，以及选择如何落到 role 级字段。可选档位来自模型
+// （条目里写了的，否则内置推荐）。
 // UI shim 与 settings-forms.test 一致：Label / Select 是「能用」的（真 label 的
 // htmlFor、原生 select 的 change），这样「按标签找控件 → 改值」才测得到组件本身。
 
@@ -7,7 +8,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act, type LabelHTMLAttributes, type ReactNode } from 'react';
 import type { ReasoningEffort, WayangConfig } from '@wayang-ai/protocol';
-import { boundModelId, setReasoningEffort } from '@/renderer/shared/lib/config-draft';
+import { boundModelId, boundReasoning, setReasoningEffort } from '@/renderer/shared/lib/config-draft';
 import { byTestId } from '@/renderer/shared/lib/__tests__/anchors';
 
 vi.mock('@/renderer/shared/components/ui/label', () => ({
@@ -116,6 +117,36 @@ describe('boundModelId: the model ID behind a role binding', () => {
   });
 });
 
+describe('boundReasoning: the reasoning spec behind a role binding', () => {
+  const custom: WayangConfig = {
+    ...config,
+    models: {
+      ...config.models,
+      gpt: { provider: 'main', name: 'gpt-4o', reasoning: { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } } },
+      off: { provider: 'main', name: 'glm-5.4', reasoning: { levels: [] } },
+    },
+  };
+
+  it('named entry → its own declaration over the recommendation; composite → the recommendation of its ID', () => {
+    // A registered pass-through model: recommended levels, pass-through map.
+    expect(boundReasoning(config, 'controller')?.levels).toEqual(['low', 'high', 'max']);
+    expect(boundReasoning(config, 'puppet')?.source).toEqual({ levels: 'recommended', map: 'default' });
+    // The entry's declaration wins.
+    expect(boundReasoning({ ...custom, controller: { model: 'gpt' } }, 'controller')).toEqual({
+      levels: ['disabled', 'enabled'],
+      map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } },
+      source: { levels: 'entry', map: 'entry' },
+    });
+    expect(boundReasoning({ ...custom, controller: { model: 'off' } }, 'controller')).toBeUndefined();
+  });
+
+  it('inline object → its own declaration; unbound or unregistered → undefined', () => {
+    expect(boundReasoning({ ...config, controller: { model: { provider: 'main', name: 'my-model', reasoning: { levels: ['none'] } } } }, 'controller')?.levels).toEqual(['none']);
+    expect(boundReasoning({ ...config, controller: {} }, 'controller')).toBeUndefined();
+    expect(boundReasoning({ ...config, worker: { ...config.worker, model: 'main/gpt-x' } }, 'puppet')).toBeUndefined();
+  });
+});
+
 describe('ReasoningEffortRow: four states (issue #153)', () => {
   it('registered model: default + its efforts; choosing one commits it', async () => {
     const select = await render(config, 'controller', undefined);
@@ -127,10 +158,33 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     expect(commits).toEqual(['high']);
   });
 
-  it('unregistered model: no effort can be added', async () => {
+  it('a model without levels: no effort can be added', async () => {
     const select = await render({ ...config, controller: { model: 'gpt' } }, 'controller', undefined);
     expect(select.disabled).toBe(true);
-    expect(byTestId('row', container).textContent).toContain('该模型未登记思考强度档位，可在下方「额外请求参数」里设置');
+    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位：在模型的「高级配置」里勾选');
+  });
+
+  // The levels come from the model entry over the built-in recommendation.
+  it('a model entry may declare its own levels: the dropdown lists them and choosing one commits', async () => {
+    const cfg: WayangConfig = {
+      ...config,
+      models: { ...config.models, gpt: { provider: 'main', name: 'gpt-4o', reasoning: { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } } } },
+      controller: { model: 'gpt' },
+    };
+    const select = await render(cfg, 'controller', undefined);
+    expect(select.disabled).toBe(false);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'disabled', 'enabled']);
+    await choose(select, 'enabled');
+    expect(commits).toEqual(['enabled']);
+  });
+
+  it('an entry may narrow a recommended model\'s levels, or turn them off', async () => {
+    const narrowed = await render({ ...config, models: { ...config.models, glm: { provider: 'main', name: 'glm-5.4', reasoning: { levels: ['high'] } } } }, 'controller', undefined);
+    expect([...narrowed.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'high']);
+
+    const off = await render({ ...config, models: { ...config.models, glm: { provider: 'main', name: 'glm-5.4', reasoning: { levels: [] } } } }, 'controller', undefined);
+    expect(off.disabled).toBe(true);
+    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位');
   });
 
   it('unregistered model whose effort comes from the extra request params: the hint names the value sent', async () => {
@@ -144,6 +198,21 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     // The dropdown still shows what the role picked; the hint says what actually goes out.
     expect(select.value).toBe('high');
     expect(byTestId('row', container).textContent).toContain('已被额外请求参数覆盖');
+  });
+
+  it('the override hint follows the fields the chosen level actually sends', async () => {
+    const toggle: WayangConfig = {
+      ...config,
+      models: { ...config.models, gpt: { provider: 'main', name: 'gpt-4o', reasoning: { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } } } },
+      controller: { model: 'gpt', reasoningEffort: 'enabled', requestParams: { enable_thinking: false } },
+    };
+    await render(toggle, 'controller', 'enabled');
+    // This level sends `enable_thinking`, so a hand-written one overrides it…
+    expect(byTestId('row', container).textContent).toContain('已被额外请求参数覆盖');
+    // …while a hand-written `reasoning_effort` is a different field: no clash, no hint.
+    const other = await render({ ...toggle, controller: { ...toggle.controller, requestParams: { reasoning_effort: 'low' } } }, 'controller', 'enabled');
+    expect(byTestId('row', container).textContent).not.toContain('覆盖');
+    expect(other.value).toBe('enabled');
   });
 
   it('unregistered model: an existing value can be kept or cleared', async () => {
@@ -176,7 +245,7 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     expect(select.disabled).toBe(false);
     expect(select.value).toBe('__current__');
     expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'low', 'high', 'max', 'minimal（保持现状）']);
-    expect(byTestId('row', container).textContent).toContain('当前档位不在该模型的登记档位内');
+    expect(byTestId('row', container).textContent).toContain('当前档位不在该模型的档位内');
 
     // Re-picking「保持现状」is a no-op; a registered effort commits.
     await choose(select, '__current__');

@@ -1,8 +1,10 @@
-import type { ModelConfig } from '@wayang-ai/protocol';
+import type { ModelConfig, ReasoningEffort } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Input } from '@/renderer/shared/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/shared/components/ui/select';
+import { formatReasoningMap, reasoningFormProblem, reasoningFromForm } from '@/renderer/shared/lib/reasoning-form';
 import { FormField } from './form-field';
+import { ModelReasoningFields } from './model-reasoning-fields';
 import { parseDecimal, parsePositiveInt } from './form-values';
 
 /**
@@ -19,6 +21,10 @@ export interface ModelFormValues {
   contextWindowTokens: string;
   maxOutputTokens: string;
   temperature: string;
+  /** 高级配置里手动勾选的推理档位；缺省 = 沿用内置推荐。 */
+  reasoningLevels?: ReasoningEffort[];
+  /** 高级配置里推理参数映射的 JSON 文本；缺省 / 空串 = 沿用推荐。 */
+  reasoningMap?: string;
 }
 
 /**
@@ -37,6 +43,7 @@ export function emptyModelForm(provider: string): ModelFormValues {
 }
 
 export function modelForm(key: string, model: ModelConfig): ModelFormValues {
+  // 高级配置的两项只在条目真的写了时出现：没写的保持缺省（沿用推荐），表单的「动过没有」比较才准。
   return {
     key,
     provider: model.provider,
@@ -44,6 +51,8 @@ export function modelForm(key: string, model: ModelConfig): ModelFormValues {
     contextWindowTokens: String(model.contextWindowTokens ?? ''),
     maxOutputTokens: String(model.maxOutputTokens ?? ''),
     temperature: String(model.temperature ?? ''),
+    ...(model.reasoning?.levels !== undefined && { reasoningLevels: [...model.reasoning.levels] }),
+    ...(model.reasoning?.map !== undefined && { reasoningMap: formatReasoningMap(model.reasoning.map) }),
   };
 }
 
@@ -56,6 +65,8 @@ export function modelFromForm(values: ModelFormValues): ModelConfig {
   if (window !== undefined) def.contextWindowTokens = window;
   if (maxOutput !== undefined) def.maxOutputTokens = maxOutput;
   if (temperature !== undefined) def.temperature = temperature;
+  const reasoning = reasoningFromForm(values.name.trim(), values.reasoningLevels, values.reasoningMap ?? '');
+  if (reasoning !== undefined) def.reasoning = reasoning;
   return def;
 }
 
@@ -77,7 +88,7 @@ export function modelFormProblem(
   if (temperature.invalid || (temperature.value !== undefined && (temperature.value < 0 || temperature.value > 2))) {
     return '温度需为 0–2 之间的数字，留空表示用模型默认';
   }
-  return null;
+  return reasoningFormProblem(values.name.trim(), values.reasoningLevels, values.reasoningMap ?? '');
 }
 
 export interface ModelFormProps {
@@ -154,6 +165,13 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
       <FormField label="温度" hint="0–2，留空用模型服务的默认值">
         {(id) => <Input id={id} fieldSize="sm" inputMode="decimal" value={value.temperature} disabled={disabled} onChange={(e) => set({ temperature: e.target.value })} />}
       </FormField>
+      <ModelReasoningFields
+        modelId={value.name.trim()}
+        picked={value.reasoningLevels}
+        mapText={value.reasoningMap ?? ''}
+        disabled={disabled}
+        onChange={set}
+      />
     </div>
   );
 }

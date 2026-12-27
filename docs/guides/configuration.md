@@ -69,18 +69,18 @@ wayang 启动时按下面的顺序找配置：
 `controller` 子字段：
 
 - `model`（模型引用）：controller 使用的模型，见下面的《models 与 model 引用》。
-- `reasoningEffort`（可选，`'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'`，默认不发送）：controller 调用 OpenAI 兼容端点时的思考强度（线上参数 `reasoning_effort`）。强度挂在 role 上而不是模型条目上——controller 与 worker 绑同一个模型时可以各选各的；留空即不发送，不支持的模型留空就好、不报错。Anthropic 兼容端点会忽略该参数（本版不支持扩展思考）。端点不认的档位由端点自己报错（如 400），不静默降级。
+- `reasoningEffort`（可选，`'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'disabled' | 'enabled'`，默认不发送）：controller 使用的推理档位。档位只是个名字，真正发给 OpenAI 兼容端点的是**绑定模型**为这一档定义的请求字段（模型的 `reasoning`，见《models 与 model 引用》）：多数模型是 `reasoning_effort`，开关型模型是 `enable_thinking` 或 `thinking.type`；模型没有另行定义时默认发 `reasoning_effort: 档位`。`disabled` / `enabled` 是给只有开关的模型用的「关闭 / 开启」。强度挂在 role 上而不是模型条目上——controller 与 worker 绑同一个模型时可以各选各的；留空即不发送，不支持的模型留空就好、不报错。端点不认的档位由端点自己报错（如 400），不静默降级。
 
-桌面端选择「默认（不发送）」会移除已设置的档位，下一次请求由模型服务决定默认行为。选择 `none` 则会明确发送 `reasoning_effort: "none"`。设置和清空都无需重启，Controller 从下一轮生效，Puppet 从下次派发生效。若更改模型 ID 本身需要重启，为该型号选择的新档位会在重启后一起生效。
+桌面端选择「默认（不发送）」会移除已设置的档位，下一次请求由模型服务决定默认行为。设置和清空都无需重启，Controller 从下一轮生效，Puppet 从下次派发生效。若更改模型 ID 本身需要重启，为该型号选择的新档位会在重启后一起生效。档位的字段跟着模型走：这个角色发出的每个请求都带，包括上下文压缩等内部调用。
 
-桌面端改绑模型时，这个角色的思考强度和额外请求参数不沿用到新型号：换成新型号上次用的设置，没有就清空，切回原型号自动还原（设置页按型号记住每个角色的设置）。型号表没登记的模型，下拉里不可新设，走下面的 `requestParams`。
+桌面端改绑模型时，这个角色的思考强度和额外请求参数不沿用到新型号：换成新型号上次用的设置，没有就清空，切回原型号自动还原（设置页按型号记住每个角色的设置）。没有可选档位的模型，下拉里不可新设：在模型的「高级配置」里勾选（见 `models.<key>.reasoning`），或走下面的 `requestParams`。
 
-- `requestParams`（可选，JSON 对象，默认不发送）：原样并入 controller 发给 OpenAI 兼容端点的请求体，给型号表没覆盖的模型自己写思考开关等参数用（写法见《常见配置任务》）。和 `reasoningEffort` 一样挂在 role 上。与温度、最大输出、思考强度（`reasoning_effort`）同名时以这里为准；这个角色发出的每个请求都带，包括上下文压缩等内部调用。不能写 `model`、`messages`、`tools`、`tool_choice`、`stream`、`stream_options`——这些是 wayang 自己要发的请求结构。
+- `requestParams`（可选，JSON 对象，默认不发送）：原样并入 controller 发给 OpenAI 兼容端点的请求体，是个兜底口子——模型的推理档位覆盖不到的参数写在这里（写法见《常见配置任务》）。和 `reasoningEffort` 一样挂在 role 上。与温度、最大输出、思考强度要发的字段同名时以这里为准；这个角色发出的每个请求都带，包括上下文压缩等内部调用。不能写 `model`、`messages`、`tools`、`tool_choice`、`stream`、`stream_options`——这些是 wayang 自己要发的请求结构。
 
 `worker` 子字段：
 
 - `model`（模型引用）：puppet worker 默认使用的模型，见下面的《models 与 model 引用》。
-- `reasoningEffort`（可选，取值与语义同 `controller.reasoningEffort`）：puppet worker 的思考强度；与 controller 的设置互相独立。桌面端设置页的下拉只列出内置型号表里登记过的档位，只收发 `reasoning_effort` 且档位名一致的型号：GLM-5.3 / 5.4 → low / high / max；[DeepSeek](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion) 的 `deepseek-flash`、`deepseek-v4-pro` 和旧名 `deepseek-v4-flash` → none / low / high / max；Kimi `kimi-k3` 系 → low / high / max；MiniMax `minimax-m4` 系与阶跃 `step-5` → low / medium / high / xhigh / max；xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系各有自己的档位。未登记型号可清除已有值，手写 config.json 不受型号表限制，用下一项的 `requestParams`。
+- `reasoningEffort`（可选，取值与语义同 `controller.reasoningEffort`）：puppet worker 的推理档位；与 controller 的设置互相独立。桌面端设置页的下拉列出绑定模型的档位：模型条目里写了 `reasoning.levels` 就是它，否则按模型 ID 查内置推荐（型号清单见 `models.<key>.reasoning`）。手写 config.json 的 `reasoningEffort` 只校验是不是这九个值之一。
 - `requestParams`（可选，语义同 `controller.requestParams`）：puppet worker 的额外请求参数；与 controller 的设置互相独立。
 - `maxConcurrency`（必填，数字）：最多同时运行几个 worker。建议 1–10 之间；wayang 不校验这个值，请自己填 ≥1 的整数。
 - `toolChoice`（可选，`'auto' | 'required' | 'none'`，默认 `'auto'`）：worker 调用工具的模式。部分模型服务（DeepSeek/GLM）会拒绝 `required`；仅当端点支持时用 `required` 强制每步都调用工具以保证收尾。
@@ -108,10 +108,64 @@ wayang 启动时按下面的顺序找配置：
 | `contextWindowTokens` | 正整数 | 否 | 262144 | 上下文窗口（输入侧预算），不是输出上限；controller 与 puppet worker 都在用到 60% 时压缩。未声明时兜底 262144（256K）。K / M 一律按 1024 算 |
 | `maxOutputTokens` | 数字 | 否 | — | 单次请求的最大输出 token；写在 `models` 条目（或内联对象）上才会随请求发送 |
 | `temperature` | 数字 | 否 | — | 采样温度；写在 `models` 条目（或内联对象）上才会随请求发送 |
+| `reasoning` | 对象 | 否 | 内置推荐 | 这个模型可选的推理档位，以及每个档位发什么请求字段；见下 |
+
+`reasoning` 子字段——每个模型「能选哪些档位、每个档位发什么」。两项都可以省略，省略即用内置推荐（按模型 ID 精确匹配，不分平台）；写了就覆盖：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `levels` | 档位数组 | 可选档位，从低到高，取值只能是 `none / minimal / low / medium / high / xhigh / max / disabled / enabled` 且不重复。省略 = 用内置推荐的档位；`[]` = 这个模型不提供档位 |
+| `map` | 对象 | 键是档位，值是发给厂商的请求字段（JSON 对象）。省略 = 用内置推荐的映射；推荐也没有时默认发 `{"reasoning_effort": "档位"}` |
+
+映射必须覆盖每一个生效的档位：自己写的映射要写全；只改了档位、沿用推荐映射时，新增的档位也得被推荐映射覆盖。校验会报错指名缺的是哪一档——不做「缺了就透传」的静默兜底，开关型模型漏一档会悄悄发错字段。`map` 的值和 `requestParams` 一样不能写 `model`、`messages`、`tools`、`tool_choice`、`stream`、`stream_options`。
+
+内置推荐（随版本更新，核对日期 2026-12-27）：
+
+| 厂商 | 模型 ID | 档位 | 每档发什么 |
+| --- | --- | --- | --- |
+| GLM（智谱） | `glm-5.3`、`glm-5.4` | low / high / max | `reasoning_effort` |
+| [DeepSeek](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion) | `deepseek-flash`、`deepseek-v4-flash`、`deepseek-v4-pro` | none / low / high / max | `reasoning_effort` |
+| Kimi | `kimi-k3`、`kimi-k3.1-pro`、`kimi-k3.1-pro-highspeed` | low / high / max | `reasoning_effort` |
+| MiniMax | `minimax-m4`、`minimax-m4-highspeed`、`minimax-m3.1-flash` | low / medium / high / xhigh / max | `reasoning_effort` |
+| 阶跃 | `step-5` | low / medium / high / xhigh / max | `reasoning_effort` |
+| 阶跃 | `step-5-preview`、`step-3.7-flash` | low / medium / high | `reasoning_effort` |
+| xAI | `grok-4.7`、`grok-4.6` | low / medium / high / xhigh | `reasoning_effort` |
+| xAI | `grok-4.5` | low / medium / high | `reasoning_effort` |
+| xAI | `grok-4.3` | none / low / medium | `reasoning_effort` |
+| Qwen | `qwen4-max`、`qwen4-35b-a3b` | none / low / high / xhigh | `reasoning_effort` |
+| Qwen | `qwen3.8-max`、`qwen3.8-flash`、`qwen3.8-27b`、`qwen3.6-flash`、`qwen3.8-omni-flash` | none / low / medium / xhigh | `reasoning_effort` |
+| Qwen | `qwen3.8-2.4t-a95b` | low / medium / xhigh | `reasoning_effort`（仅思考模式） |
+| 豆包 | `doubao-seed-2-2-turbo-261215` | minimal / low / high / max | `reasoning_effort`（minimal 即关闭） |
+| 豆包 | `doubao-seed-2-1-pro-260915`、`doubao-seed-2-0-pro-260215`、`doubao-seed-2-0-lite-260428` | minimal / low / medium / high | `reasoning_effort`（minimal 即关闭） |
+| 腾讯混元（TokenHub） | `hy4`、`hy4-flash` | none / high | `reasoning_effort`，关闭写作 `no_think` |
+| 腾讯混元 | `hy3` | none / low / high | 同上 |
+| MiniMax | `minimax-m3` | disabled / enabled | `thinking.type`：disabled / adaptive |
+| 小米 MiMo | `mimo-v2.6-flash`、`mimo-v2.6-pro`、`mimo-v2.6-pro-ultraspeed` | disabled / enabled | `thinking.type`：disabled / enabled |
+| 讯飞星火 | `spark-x` | disabled / enabled | `thinking.type`：disabled / enabled |
+| Qwen 混合思考 | `qwen3.7-max`、`qwen3.7-plus`、`qwen3.7-flash`、`qwen3.6-plus`、`qwen3.5-plus`、`qwen3.5-flash`、`qwen-plus`、`qwen-plus-latest`、`qwen-flash`、`qwen-flash-latest` | disabled / enabled | `enable_thinking`：false / true |
+
+不在表里的模型，在设置页模型弹窗的「高级配置」里勾档位、写映射（或在配置里写 `reasoning`）：
+
+```json
+"my-model": {
+  "provider": "hub",
+  "name": "my-model",
+  "reasoning": {
+    "levels": ["none", "low", "high"],
+    "map": {
+      "none": { "thinking": { "type": "disabled" } },
+      "low":  { "reasoning_effort": "low" },
+      "high": { "reasoning_effort": "high" }
+    }
+  }
+}
+```
+
+没写映射时默认透传（`reasoning_effort` = 档位），所以发 `reasoning_effort` 的模型只要一行：`"reasoning": { "levels": ["low", "high"] }`。组合写法（`provider名/模型名`）没有地方声明 `reasoning`，只能用内置推荐，与温度一致。
 
 未配置时，请求里不携带 `temperature` / `maxOutputTokens`；组合写法（`provider名/模型名`）没有地方声明这两个参数，需要它们时请改用 `models` 条目或内联对象。
 
-解析规则：`model` 引用是唯一的解析入口，引用的 `models` 条目 / 内联对象 / 组合串自己声明什么就解析什么——`contextWindowTokens` 只取条目上声明的值（未声明兜底 262144，即 256K），`temperature` / `maxOutputTokens` 仅模型级显式声明生效。
+解析规则：`model` 引用是唯一的解析入口，引用的 `models` 条目 / 内联对象 / 组合串自己声明什么就解析什么——`contextWindowTokens` 只取条目上声明的值（未声明兜底 262144，即 256K），`temperature` / `maxOutputTokens` 仅模型级显式声明生效，`reasoning` 同理（未声明时只剩按模型 ID 匹配的内置推荐）。
 
 `workers.<id>.model`（可选）：给第三方 worker 指定模型。`claude-code` 会把它解析后传给 Claude Agent SDK 的 `model` 选项；ACP 类 worker（`acp` / `codebuddy` / `opencode`）的协议没有模型字段，配置了只会在启动时记录一条「配置的模型 X 未被该 provider 消费」，不会伪造能力。
 
@@ -321,15 +375,8 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
   "worker": { "model": "deepseek-chat", "maxConcurrency": 3 }
 }
 ```
-- 给型号表没登记的模型关思考、调档位：把该厂商的参数写进 `controller.requestParams` / `worker.requestParams`，原样发给端点；桌面端设置页在 Controller / Puppet 两张卡上各有一行「额外请求参数」。下面是核对过各家文档的写法（2026-12-26）：
-
-| 厂商 / 型号 | 额外请求参数 | 说明 |
-| --- | --- | --- |
-| Qwen 混合思考：`qwen3.7-max` / `-plus` / `-flash`、`qwen3.6-plus`、`qwen3.5-plus` / `-flash`、`qwen-plus`、`qwen-flash` | `{"enable_thinking": false}` | 只有开关，没有档位 |
-| Qwen 预算：`qwen4-max`、`qwen3.8` 系等 | `{"thinking_budget": 8192}` | 文档写明不能与 `reasoning_effort` 同时设置，所以预算和思考强度二选一 |
-| 腾讯混元（TokenHub）：`hy4`、`hy4-flash` | `{"reasoning_effort": "no_think"}` | 默认 high，关闭写作 `no_think`；`hy3` 另有 `"low"` / `"high"` |
-| 豆包 Seed 2.2：`doubao-seed-2-2-turbo-261215` | `{"reasoning_effort": "minimal"}` 关闭；`"low"` / `"high"` / `"max"` | 关闭写作 `minimal`；Seed 2.1 / 2.0 系关闭写作 `"none"` |
-| MiniMax `minimax-m3`、小米 MiMo `mimo-v2.6-*`、讯飞星火 `spark-x` | `{"thinking": {"type": "disabled"}}` | 没有档位，只有开关；星火另有 `"auto"` |
+- 调思考强度、开关思考：优先用模型的「高级配置」。登记进内置推荐的模型直接在 Controller / Puppet 卡上选档位（型号清单见 `models.<key>.reasoning`）；没登记的在模型弹窗的「高级配置」里勾档位、写映射，定义一次两个角色共用。
+- 只调参数、不涉及档位的写法，放进 `controller.requestParams` / `worker.requestParams`，原样发给端点；桌面端设置页在 Controller / Puppet 两张卡上各有一行「额外请求参数」。例如 Qwen 的思考预算（文档写明不能与 `reasoning_effort` 同时设置，所以用了预算就把思考强度留空）：`{"thinking_budget": 8192}`。
 
 ## 常见报错与改法
 
@@ -347,9 +394,13 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 | `providers.<name>.baseURL is required` | 该 provider 缺 base URL，填上 `baseURL` |
 | `providers.<name>.apiKey is required (set WAYANG_LLM_API_KEY or configure in config file)` | key 缺失，填进文件或设环境变量 |
 | `models.<key>.contextWindowTokens must be a positive integer (got ...)` | 该字段须为正整数 |
-| `controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got ...)`（`worker.reasoningEffort` 同） | 思考强度只能是七个值之一；不想设就删掉这个字段（留空不等于写 `null`） |
+| `controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max, disabled, enabled (got ...)`（`worker.reasoningEffort` 同） | 推理档位只能是这九个值之一；不想设就删掉这个字段（留空不等于写 `null`） |
 | `controller.requestParams must be an object (got ...)`（`worker.requestParams` 同） | 额外请求参数必须是一个 JSON 对象；数组、字符串、`null` 都不行，不想设就删掉这个字段 |
 | `controller.requestParams must not override "messages"` | 额外请求参数里不能写 `model` / `messages` / `tools` / `tool_choice` / `stream` / `stream_options`，这些是 wayang 自己要发的请求结构；删掉报错指名的那个键 |
+| `models.<key>.reasoning.levels may only contain none, minimal, low, medium, high, xhigh, max, disabled, enabled (got ...)` | 档位名只能取这九个值之一；厂商的特殊写法（如混元的 `no_think`）写在 `map` 里，不当作档位名 |
+| `models.<key>.reasoning.map needs levels: set ...` | 没有档位不能只写映射：先写 `levels`（或把模型 ID 换成内置推荐里登记过的） |
+| `models.<key>.reasoning: level ... has no entry in the reasoning map` | 映射要覆盖每一个档位：给报错指名的那一档补一项，或去掉这个档位 |
+| `models.<key>.reasoning.map.<档位> must not override "messages"` | 映射的值和额外请求参数一样不能写 `model` / `messages` / `tools` / `tool_choice` / `stream` / `stream_options` |
 | `permission.sensitiveMode must be 'ask' or 'deny' (got ...)` | 改为 `ask` 或 `deny` |
 
 另外两处不会报错但要留意：`maxConcurrency` 填 0 或负数不会被拦截，请自行填 ≥1 的整数；`maxTurns`/`cliPath` 写在 ACP 类 worker 上无效，会各提示一次 no effect。

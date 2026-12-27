@@ -8,7 +8,7 @@ import { planConfigUpdates } from '../config-update-plan';
  * pin below round-trips each planned op through `parseConfigUpdateRequest`.
  */
 
-import type { WayangConfig } from '@wayang-ai/protocol';
+import type { ModelReasoning, WayangConfig } from '@wayang-ai/protocol';
 
 const prev: WayangConfig = {
   providers: {
@@ -85,6 +85,31 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     expect(plan.ops.map((op) => op.method)).toEqual([]);
     // 文案说人话（「未声明上下文窗口」），不摆字段名。
     expect(plan.restartRequired.join(' ')).toMatch(/models\.swift（未声明上下文窗口/);
+  });
+
+  // #153 follow-up: a model's reasoning levels + map ride the model methods like the other model fields.
+  it('a model\'s reasoning settings ride update_model and add_model; clearing them is a restart', () => {
+    const reasoning: ModelReasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
+    const next: WayangConfig = {
+      ...prev,
+      models: {
+        ...prev.models,
+        fast: { ...prev.models!.fast, reasoning },
+        swift: { provider: 'main', name: 'gpt-swift', contextWindowTokens: 96000, reasoning },
+      },
+    };
+    const plan = planConfigUpdates(prev, next);
+    expect(plan.ops).toEqual([
+      { method: 'add_model', params: { name: 'swift', def: next.models!.swift } },
+      { method: 'update_model', params: { name: 'fast', patch: { reasoning } } },
+    ]);
+    expect(plan.restartRequired).toEqual([]);
+    expectParses(next);
+
+    // A cleared declaration is a model field cleared: the hot channel can only set, so it waits for a restart.
+    const cleared = planConfigUpdates(next, { ...next, models: { ...next.models, fast: { provider: 'main', name: 'gpt-x', contextWindowTokens: 128000 } } });
+    expect(cleared.ops).toEqual([]);
+    expect(cleared.restartRequired.join(' ')).toContain('models.fast.reasoning 被清空');
   });
 
   it('controller/worker binding changes map to update_controller_model / update_worker_settings', () => {

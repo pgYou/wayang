@@ -86,8 +86,8 @@ describe('validateConfig: model refs (#88)', () => {
 });
 
 describe('validateConfig: role-level reasoningEffort (#153)', () => {
-  it('accepts every enum member on both sections', () => {
-    for (const effort of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const) {
+  it('accepts every vocabulary member on both sections', () => {
+    for (const effort of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'disabled', 'enabled'] as const) {
       expect(validateConfig(newConfig({ controller: { model: 'gpt-4o', reasoningEffort: effort } }))).toBeNull();
       expect(validateConfig(newConfig({ worker: { maxConcurrency: 1, reasoningEffort: effort } }))).toBeNull();
     }
@@ -97,9 +97,9 @@ describe('validateConfig: role-level reasoningEffort (#153)', () => {
     expect(validateConfig(newConfig())).toBeNull();
   });
 
-  it.each(['ultra', 7, null, ''])('rejects controller.reasoningEffort = %j with the enum listed', (bad) => {
+  it.each(['ultra', 7, null, ''])('rejects controller.reasoningEffort = %j with the vocabulary listed', (bad) => {
     const err = validateConfig(newConfig({ controller: { model: 'gpt-4o', reasoningEffort: bad as any } }));
-    expect(err).toBe('controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max (got ' + JSON.stringify(bad) + ')');
+    expect(err).toBe('controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max, disabled, enabled (got ' + JSON.stringify(bad) + ')');
   });
 
   it('names the worker section in its error', () => {
@@ -135,5 +135,41 @@ describe('validateConfig: role-level requestParams (#153 follow-up)', () => {
   it('lets the same-named tunables through — they are meant to be overridden', () => {
     const params = { reasoning_effort: 'low', temperature: 0.2, max_tokens: 99 };
     expect(validateConfig(newConfig({ controller: { model: 'gpt-4o', requestParams: params } }))).toBeNull();
+  });
+});
+
+describe('validateConfig: a model entry\'s reasoning levels and map (#153 follow-up)', () => {
+  const withModel = (reasoning: unknown): WayangConfig =>
+    newConfig({
+      controller: { model: 'custom' },
+      models: { 'gpt-4o': { provider: 'openai', name: 'gpt-4o' }, custom: { provider: 'openai', name: 'my-model', reasoning } as never },
+    });
+
+  it('accepts an absent declaration and a complete one', () => {
+    expect(validateConfig(withModel(undefined))).toBeNull();
+    expect(
+      validateConfig(
+        withModel({ levels: ['disabled', 'enabled'], map: { disabled: { thinking: { type: 'disabled' } }, enabled: { thinking: { type: 'enabled' } } } }),
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects a broken declaration at the model entry, naming the path', () => {
+    expect(validateConfig(withModel('x'))).toBe('models.custom.reasoning must be an object (got "x")');
+    expect(validateConfig(withModel({ levels: ['ultra'] }))).toMatch(/^models\.custom\.reasoning\.levels may only contain/);
+    expect(validateConfig(withModel({ map: {} }))).toBe('models.custom.reasoning.map needs levels: set models.custom.reasoning.levels, or use a model ID from the built-in table');
+    expect(validateConfig(withModel({ levels: ['none', 'high'], map: { none: { reasoning_effort: 'none' } } }))).toBe(
+      'models.custom.reasoning: level high has no entry in the reasoning map',
+    );
+    expect(validateConfig(withModel({ levels: ['none'], map: { none: { stream: true } } }))).toBe('models.custom.reasoning.map.none must not override "stream"');
+  });
+
+  it('checks an entry override against the built-in recommendation of its model ID', () => {
+    const base = newConfig({ controller: { model: 'hy' } });
+    // `hy3` is registered with a map covering none / low / high: a subset is fine, an extra level is not.
+    expect(validateConfig({ ...base, models: { hy: { provider: 'openai', name: 'hy3', reasoning: { levels: ['none', 'high'] } } } })).toBeNull();
+    expect(
+      validateConfig({ ...base, models: { hy: { provider: 'openai', name: 'hy3', reasoning: { levels: ['none', 'low', 'high', 'max'] } } } }),
+    ).toBe('models.hy.reasoning: level max has no entry in the reasoning map');
   });
 });

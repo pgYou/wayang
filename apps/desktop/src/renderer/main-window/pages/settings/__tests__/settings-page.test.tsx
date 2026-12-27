@@ -700,6 +700,68 @@ describe('SettingsPage', () => {
     expect(openDialog()).toBeNull();
   });
 
+  // 高级配置（issue #153 续篇）：走真实的模型弹窗——勾档位、写映射、保存——再确认小卡和角色卡的下拉跟着变。
+  it('高级配置: a model added with hand-written reasoning levels and map becomes selectable on the role card', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    click(button('model-add'));
+    typeInto(inputFor('显示名称'), 'toggle');
+    typeInto(inputFor('模型 ID'), 'my-model');
+    // 默认收起；这个模型 ID 没有内置推荐，点开后什么都没勾。
+    expect(queryByTestId('model-reasoning-body')).toBeNull();
+    click(byTestId('model-reasoning-toggle'));
+    expect(byTestId('model-reasoning-levels-source').textContent).toMatch(/^未设置/);
+    click(byTestId('model-reasoning-level-disabled'));
+    click(byTestId('model-reasoning-level-enabled'));
+    typeIntoTextarea(
+      controlFor('推理参数映射') as HTMLTextAreaElement,
+      '{"disabled": {"enable_thinking": false}, "enabled": {"enable_thinking": true}}',
+    );
+    submitDialog();
+    const map = { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } };
+    expect(await lastSaved()).toMatchObject({
+      models: { toggle: { provider: 'main', name: 'my-model', contextWindowTokens: 128 * 1024, reasoning: { levels: ['disabled', 'enabled'], map } } },
+    });
+    expect(openDialog()).toBeNull();
+    // 小卡上能看到合并后的档位，手改过会注明。
+    expect(document.body.querySelector('[data-testid="model-card"][data-id="toggle"]')?.textContent).toContain('disabled / enabled（手动）');
+
+    // Controller 绑到它：思考强度下拉列出的是这个模型的档位。
+    act(() => navButton('agent').click());
+    await act(async () => {
+      const select = selectFor('Controller 模型');
+      select.value = 'toggle';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect([...selectFor('思考强度').options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'disabled', 'enabled']);
+  });
+
+  it('高级配置: a registered model starts from the built-in recommendation and saves nothing unless something is touched', async () => {
+    await act(async () => {
+      root!.render(<SettingsPage onClose={() => undefined} />);
+    });
+    click(rowButton('model-edit', 'fast'));
+    click(byTestId('model-reasoning-toggle'));
+    // gpt-x 没有内置推荐：没有档位、没有映射，两项都显示为未设置。
+    expect(byTestId('model-reasoning-levels-source').textContent).toMatch(/^未设置/);
+    expect((controlFor('推理参数映射') as HTMLTextAreaElement).value).toBe('');
+    typeInto(inputFor('模型 ID'), 'hy3');
+    // 改成登记过的 ID：推荐立刻出现——档位按钮勾上，推荐映射进了占位符。
+    expect(allByTestId('model-reasoning-level-none')[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(byTestId('model-reasoning-levels-source').textContent).toBe('来自内置推荐：none / low / high');
+    expect(JSON.parse((controlFor('推理参数映射') as HTMLTextAreaElement).placeholder)).toEqual({
+      none: { reasoning_effort: 'no_think' },
+      low: { reasoning_effort: 'low' },
+      high: { reasoning_effort: 'high' },
+    });
+    submitDialog();
+    // 只改了 ID：条目里不出现 reasoning，推荐照常生效。
+    const saved = await lastSaved();
+    expect(saved.models!.fast).not.toHaveProperty('reasoning');
+    expect(saved.models!.fast.name).toBe('hy3');
+  });
+
   it('save feedback goes through toasts: a short one when it hot-applied, a sticky one with a restart button otherwise', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
