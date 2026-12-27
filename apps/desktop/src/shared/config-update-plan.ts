@@ -50,7 +50,7 @@ export interface ConfigUpdatePlan {
 /** Field whitelist of `update_provider` (protocol's ProviderPatch). */
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
 /** Field whitelist of `update_model` (protocol's ModelPatch). */
-const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens'] as const;
+const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);

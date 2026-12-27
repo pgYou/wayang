@@ -6,7 +6,8 @@
  */
 
 import { bindingSites, modelRefKey, modelRefProvider } from '@wayang-ai/protocol';
-import type { LoggingConfig, ModelRef, PermissionConfig, ReasoningEffort, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
+import { resolveReasoning } from '@wayang-ai/protocol';
+import type { LoggingConfig, ModelRef, PermissionConfig, ReasoningEffort, ReasoningSpec, WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 import { memoryModelKey, recallRoleSettings, rememberRoleSettings, type RememberedRoleSettings, type RoleModelMemory } from './role-model-memory';
 import { roleRequestParams, setRequestParams } from './request-params';
 
@@ -125,6 +126,23 @@ export function boundModelId(config: WayangConfig, role: PromptAgent): string | 
     return ref.slice(ref.indexOf('/') + 1);
   }
   return ref.name;
+}
+
+/**
+ * 角色当前绑定模型的推理档位设置：条目里写了的优先，其次按模型 ID 查内置推荐。组合引用没有
+ * 声明面，只有推荐。`undefined` = 这个模型没有可选档位。
+ */
+export function boundReasoning(config: WayangConfig, role: PromptAgent): ReasoningSpec | undefined {
+  const ref: ModelRef | undefined = role === 'puppet' ? config.worker?.model : config.controller?.model;
+  if (ref === undefined) return undefined;
+  if (typeof ref === 'string') {
+    const entry = config.models?.[ref];
+    if (entry !== undefined) return resolveReasoning(entry.name, entry.reasoning);
+    if (!ref.includes('/')) return undefined;
+    // 模型名本身可以含 `/`，只切第一个。
+    return resolveReasoning(ref.slice(ref.indexOf('/') + 1), undefined);
+  }
+  return resolveReasoning(ref.name, ref.reasoning);
 }
 
 /** 一个角色当前的两项型号相关设置。 */

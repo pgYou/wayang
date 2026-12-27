@@ -269,6 +269,24 @@ describe('parseConfigUpdateRequest: the schema is the field whitelist', () => {
     });
   });
 
+  // A model's reasoning levels + map ride the two model methods (shape only here).
+  it('carries a model\'s `reasoning` on update_model and add_model, and rejects a non-object', () => {
+    const reasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
+    expect(parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning } })).toEqual({ method: 'update_model', name: 'm', patch: { reasoning } });
+    const def = { provider: 'p', name: 'x', contextWindowTokens: 1, reasoning };
+    expect(parseConfigUpdateRequest('add_model', { name: 'm', def })).toEqual({ method: 'add_model', name: 'm', def });
+    // `{}` is a valid shape (nothing overridden) and still counts as "set".
+    expect(parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning: {} } })).toEqual({
+      method: 'update_model',
+      name: 'm',
+      patch: { reasoning: {} },
+    });
+    for (const bad of ['x', 7, true, []]) {
+      expect(() => parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning: bad } })).toThrow(/reasoning/);
+      expect(() => parseConfigUpdateRequest('add_model', { name: 'm', def: { ...def, reasoning: bad } })).toThrow(/reasoning/);
+    }
+  });
+
   it('rejects a non-config-update method outright', () => {
     expect(() => parseConfigUpdateRequest('submit_input', { text: 'x' })).toThrow(/not a config-update method/);
   });

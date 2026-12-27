@@ -286,12 +286,11 @@ export abstract class BaseAgent {
         // pre-#88 configs behave exactly as before.
         ...(this.resolvedModel.temperature !== undefined && { temperature: this.resolvedModel.temperature }),
         ...(this.resolvedModel.maxOutputTokens !== undefined && { maxOutputTokens: this.resolvedModel.maxOutputTokens }),
-        // issue #153: role-level reasoning effort → OpenAI-compatible
-        // `reasoning_effort`. Only sent when the role sets it; Anthropic
-        // compatible endpoints ignore the parameter (not supported this version).
-        ...(this.resolvedModel.reasoningEffort !== undefined && {
-          providerOptions: { openaiCompatible: { reasoningEffort: this.resolvedModel.reasoningEffort } },
-        }),
+        // issue #153: the role's reasoning level is NOT passed here any more.
+        // What a level sends is the model's own reasoning map (`reasoning_effort`
+        // for some models, `enable_thinking` or `thinking.type` for others), and
+        // `createModel` lays it on the request body — so it reaches every call
+        // made with this model instance, not only this loop.
         onStepFinish: onStep,
         onError: ({ error }) => {
           lastStreamError = error;

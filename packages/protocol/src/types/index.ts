@@ -35,9 +35,20 @@ export type {
 } from './config-update';
 export { parseConfigUpdateRequest, isConfigUpdateMethod, bindingSites, modelRefProvider, modelRefKey } from './config-update';
 
-// --- Reasoning effort (#153): role-level `reasoningEffort` enum + the desktop picker's model table ---
-export type { ReasoningEffort } from './reasoning-effort';
-export { REASONING_EFFORTS, isReasoningEffort, REASONING_EFFORT_MODELS, reasoningEffortsFor } from './reasoning-effort';
+// --- Reasoning effort (#153): role-level `reasoningEffort` vocabulary, the built-in recommendation and a model's reasoning spec ---
+export type { ReasoningEffort, ReasoningLevelMap, ModelReasoning, ReasoningSpec } from './reasoning-effort';
+export {
+  REASONING_EFFORTS,
+  isReasoningEffort,
+  reasoningEffortRank,
+  REASONING_EFFORT_MODELS,
+  reasoningEffortsFor,
+  REASONING_EFFORT_MAPS,
+  reasoningMapFor,
+  passthroughReasoningEffort,
+  resolveReasoning,
+  modelReasoningProblem,
+} from './reasoning-effort';
 
 export type {
   ConversationEntry,

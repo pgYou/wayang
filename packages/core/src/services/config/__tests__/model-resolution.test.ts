@@ -230,3 +230,48 @@ describe('withRequestParams', () => {
     expect(withRequestParams(resolved, undefined)).toBe(resolved);
   });
 });
+
+// #153 follow-up: a model's reasoning levels and what each sends resolve with
+// the model — the entry's declaration over the built-in recommendation.
+describe('resolveModelRef: a model\'s reasoning spec', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: {
+      glm: { provider: 'openai', name: 'glm-5.4' },
+      plain: { provider: 'openai', name: 'gpt-4o' },
+      off: { provider: 'openai', name: 'glm-5.4', reasoning: { levels: [] } },
+      custom: {
+        provider: 'openai',
+        name: 'my-model',
+        reasoning: { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } },
+      },
+    },
+    controller: { model: 'glm' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('carries the built-in recommendation for a registered ID, and nothing for an unregistered one', () => {
+    expect(resolveModelRef(config, 'glm').reasoning).toEqual({
+      levels: ['low', 'high', 'max'],
+      map: { low: { reasoning_effort: 'low' }, high: { reasoning_effort: 'high' }, max: { reasoning_effort: 'max' } },
+      source: { levels: 'recommended', map: 'default' },
+    });
+    expect(resolveModelRef(config, 'plain').reasoning).toBeUndefined();
+  });
+
+  it('carries the entry\'s own declaration, and honours an entry that turns its levels off', () => {
+    expect(resolveModelRef(config, 'custom').reasoning).toEqual({
+      levels: ['disabled', 'enabled'],
+      map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } },
+      source: { levels: 'entry', map: 'entry' },
+    });
+    expect(resolveModelRef(config, 'off').reasoning).toBeUndefined();
+  });
+
+  it('a composite reference gets the recommendation of its model ID; an inline object carries its own', () => {
+    expect(resolveModelRef(config, 'openai/glm-5.4').reasoning).toEqual(resolveModelRef(config, 'glm').reasoning);
+    expect(resolveModelRef(config, 'openai/gpt-x').reasoning).toBeUndefined();
+    const inline = resolveModelRef(config, { ...config.models!.custom, name: 'my-model', provider: 'openai' });
+    expect(inline.reasoning?.source).toEqual({ levels: 'entry', map: 'entry' });
+  });
+});

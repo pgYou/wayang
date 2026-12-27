@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { ConfigUpdateService, removeProviderBlockers, removeModelBlockers, applyConfigUpdate } from '@/services/config/config-update';
-import { parseConfigUpdateRequest, type WayangConfig } from '@wayang-ai/protocol';
+import { parseConfigUpdateRequest, type ModelReasoning, type WayangConfig } from '@wayang-ai/protocol';
 import { RpcError, RPC_ERROR } from '@wayang-ai/protocol/rpc/protocol';
 
 /**
@@ -120,6 +120,30 @@ describe('ConfigUpdateService: updateModel', () => {
   it('rejects an unknown model key', () => {
     const service = new ConfigUpdateService(makeConfig());
     expect(rejectionOf(() => service.updateModel('ghost', { temperature: 1 })).reason).toBe('not-found');
+  });
+
+  // #153 follow-up: a model's reasoning levels + map hot-update like the other
+  // model fields, replaced whole, and are validated before anything is written.
+  it('updateModel sets a model\'s reasoning whole, then replaces it on a later update', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const toggle: ModelReasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
+
+    service.updateModel('big', { reasoning: toggle });
+    expect(config.models!.big.reasoning).toEqual(toggle);
+
+    service.updateModel('big', { reasoning: { levels: [] } });
+    expect(config.models!.big.reasoning).toEqual({ levels: [] });
+    expect(config.models!.big.contextWindowTokens).toBe(200_000); // untouched
+  });
+
+  it('updateModel rejects a broken reasoning declaration and writes nothing', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const payload = rejectionOf(() => service.updateModel('big', { reasoning: { levels: ['low', 'high'], map: { low: { reasoning_effort: 'low' } } } }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('models.big.reasoning: level high has no entry in the reasoning map');
+    expect(config.models!.big).not.toHaveProperty('reasoning');
   });
 });
 

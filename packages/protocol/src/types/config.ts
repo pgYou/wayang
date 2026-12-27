@@ -2,7 +2,7 @@
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
 import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
-import { REASONING_EFFORTS, isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
+import { REASONING_EFFORTS, isReasoningEffort, modelReasoningProblem, type ModelReasoning, type ReasoningEffort } from './reasoning-effort';
 import { requestParamsProblem, type RequestParams } from './request-params';
 
 /**
@@ -37,6 +37,12 @@ export interface ModelConfig {
   maxOutputTokens?: number;
   /** Sampling temperature for this model. Optional. */
   temperature?: number;
+  /**
+   * Reasoning levels this model offers and what each one sends (#153
+   * follow-up). Each half overrides the built-in recommendation independently;
+   * omitted entirely = the recommendation (no levels for an unregistered ID).
+   */
+  reasoning?: ModelReasoning;
 }
 
 /**
@@ -322,12 +328,13 @@ export interface WayangConfig {
      */
     prompt?: string;
     /**
-     * Reasoning effort for the controller's model calls (issue #153): sent as
-     * `reasoning_effort` to OpenAI-compatible endpoints. Role-level, not a
-     * property of the model entry — controller and worker may pick their own
-     * even when bound to the same entry. Unset = not sent. Validated against
-     * the closed enum only; whether the endpoint accepts the value is the
-     * endpoint's call (desktop picks from the built-in model table).
+     * Reasoning level for the controller's model calls (issue #153): what the
+     * bound model sends for that level — `reasoning_effort` for most, a
+     * thinking switch for some (the model's `reasoning`, see `ModelConfig`).
+     * Role-level, not a property of the model entry — controller and worker
+     * may pick their own even when bound to the same entry. Unset = not sent.
+     * Validated against the closed vocabulary only; whether the model offers
+     * the level is the model's call (desktop lists the model's levels).
      */
     reasoningEffort?: ReasoningEffort;
     /**
@@ -597,6 +604,8 @@ export function validateConfig(config: WayangConfig): string | null {
     if (window !== undefined && !(Number.isInteger(window) && window > 0)) {
       return `models.${key}.contextWindowTokens must be a positive integer (got ${JSON.stringify(window)})`;
     }
+    const reasoningProblem = modelReasoningProblem(model.name, model.reasoning, `models.${key}.reasoning`);
+    if (reasoningProblem) return reasoningProblem;
   }
   // String refs must name a `models` entry or be a `"provider/name"`
   // composite; unknown names are rejected here (before any resolution) and
@@ -655,8 +664,8 @@ export function validateConfig(config: WayangConfig): string | null {
   ] as const) {
     const promptProblem = promptTextProblem(section.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
     if (promptProblem) return promptProblem;
-    // Role-level reasoning effort (#153): a closed enum, checked on load and
-    // on every hot-update candidate. `null` is a value too — it fails the guard.
+    // Role-level reasoning effort (#153): a closed vocabulary, checked on load
+    // and on every hot-update candidate. `null` is a value too — it fails the guard.
     if (section.reasoningEffort !== undefined && !isReasoningEffort(section.reasoningEffort)) {
       return `${at}.reasoningEffort must be one of ${REASONING_EFFORTS.join(', ')} (got ${JSON.stringify(section.reasoningEffort)})`;
     }

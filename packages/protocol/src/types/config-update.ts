@@ -12,7 +12,7 @@
 
 import { RpcError, RPC_ERROR } from '../rpc/protocol';
 import type { ModelRef, ToolChoice, WayangConfig } from './config';
-import { isReasoningEffort, type ReasoningEffort } from './reasoning-effort';
+import { isReasoningEffort, type ModelReasoning, type ReasoningEffort } from './reasoning-effort';
 import type { RequestParams } from './request-params';
 
 // --- Request payloads (field whitelists, design 4.1 table) ---
@@ -24,12 +24,13 @@ export interface ProviderPatch {
   type?: 'openai-compatible';
 }
 
-/** `updateModel(name, patch)` — `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?}`. */
+/** `updateModel(name, patch)` — `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`. Replaced whole, never merged. */
 export interface ModelPatch {
   provider?: string;
   contextWindowTokens?: number;
   temperature?: number;
   maxOutputTokens?: number;
+  reasoning?: ModelReasoning;
 }
 
 /** `addProvider(name, def)` — `{type, baseURL, apiKey}`. */
@@ -41,7 +42,7 @@ export interface ProviderDefinition {
 
 /**
  * `addModel(name, def)`. The design table's whitelist is
- * `{provider, contextWindowTokens, temperature?, maxOutputTokens?}`; `name`
+ * `{provider, contextWindowTokens, temperature?, maxOutputTokens?, reasoning?}`; `name`
  * (the model name sent to the provider) is additionally REQUIRED because
  * `validateConfig` rejects a nameless `models.<key>` row — a definition
  * without it could never pass the shared protocol validator.
@@ -53,6 +54,7 @@ export interface ModelDefinition {
   contextWindowTokens: number;
   temperature?: number;
   maxOutputTokens?: number;
+  reasoning?: ModelReasoning;
 }
 
 /**
@@ -215,6 +217,8 @@ const isEffortUpdate = (value: unknown): value is ReasoningEffort | null => valu
 /** Shape only (an object or null); the reserved-key check runs with the config validation. */
 const isRequestParamsUpdate = (value: unknown): value is RequestParams | null =>
   value === null || (typeof value === 'object' && value !== null && !Array.isArray(value));
+/** Shape only (an object); levels, map keys and coverage run with the config validation. */
+const isModelReasoning = (value: unknown): value is ModelReasoning => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isToolChoice = (value: unknown): boolean => value === 'auto' || value === 'required' || value === 'none';
 const isModelRef = (value: unknown): boolean =>
   (typeof value === 'string' && value.length > 0) ||
@@ -243,6 +247,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         contextWindowTokens: isFiniteNumber,
         temperature: isFiniteNumber,
         maxOutputTokens: isFiniteNumber,
+        reasoning: isModelReasoning,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, name: requireString(params, method, 'name'), patch };
@@ -265,6 +270,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         contextWindowTokens: isPositiveInteger,
         temperature: isFiniteNumber,
         maxOutputTokens: isFiniteNumber,
+        reasoning: isModelReasoning,
       });
       for (const key of ['provider', 'name', 'contextWindowTokens'] as const) {
         if (def[key] === undefined) invalid(`${method}: def.${key} is required`);
