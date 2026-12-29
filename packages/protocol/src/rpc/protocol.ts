@@ -46,6 +46,23 @@ export const RPC_ERROR = {
  * JSON-RPC standard slot), e.g. the reference list that blocks a config
  * removal; older clients simply ignore it.
  */
+/** `submit_input` request params. `uuid` is optional (issue #158): legacy callers omit it. */
+export interface SubmitInputParams {
+  text: string;
+  uuid?: string;
+}
+
+/**
+ * `submit_input` response. Legacy calls (no `uuid`) get `{}`. Calls carrying a
+ * UUID get `{ uuid, status }` (issue #158): `accepted` = the unread signal is
+ * durably in `signals.json`; `committed` = a formal user row with that UUID
+ * already exists and matched the text.
+ */
+export interface SubmitInputResult {
+  uuid?: string;
+  status?: 'accepted' | 'committed';
+}
+
 export class RpcError extends Error {
   constructor(
     readonly code: number,
