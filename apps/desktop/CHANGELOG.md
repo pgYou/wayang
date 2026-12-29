@@ -6,6 +6,25 @@
 
 1.2.0 规划九项，scope 已定：发送消息即时回显并按 UUID 去重（#158）；Server 分阶段启动、连接握手和 Skills 查询（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
+### 进度总表
+
+| 事项 | 方案文档 | Issue | 状态 |
+|---|---|---|---|
+| 「最大并发」移入高级页「运行参数」+ 高级页文案整理 | [concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md) | [#163](https://github.com/pgYou/wayang/issues/163) | 方案draft 待批注 |
+| controller 对话页时间线虚拟列表 | [chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md) | [#146](https://github.com/pgYou/wayang/issues/146) | 方案draft 待批注 |
+| Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | 方案Review 待复核 |
+| 发送消息即时回显并按 UUID 去重 | [state-event-coalescing.md](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md) | [#158](https://github.com/pgYou/wayang/issues/158) | 已合入 release（PR #177，72bee44） |
+| 会话里的 Markdown 表格单元格换行（含 host-prompts 顺带） | [markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md) | [#143](https://github.com/pgYou/wayang/issues/143) | 已合入 release（PR #167，5a601e8） |
+| 设置页提示词：弹框草稿共享、关闭不丢稿、保存保尾部换行、弹框留白放宽 | [prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md) | [#161](https://github.com/pgYou/wayang/issues/161) | 已合入 release（PR #168，55a290b） |
+| 对话正文字重 500 / 代码 400 / 标题 700 | [list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md) | — | 已合入 release（PR #166，56b4383） |
+| controller 派工指引补 worktree 场景 | — | — | 已合入 release（671a0df，直合无 PR） |
+| Controller / Puppet 思考强度 | [reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md) | [#153](https://github.com/pgYou/wayang/issues/153) | 已合入 release（PR #165，063625b） |
+| 思考强度支持更多模型 + 额外请求参数 | [reasoning-effort-model-coverage.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md) | [#169](https://github.com/pgYou/wayang/pull/169)（延续 #153） | 已合入 release（PR #169，cc3c00f） |
+| 模型高级配置：推理档位与参数映射按模型设置 | [reasoning-model-settings.md](../../docs/develop/desktop-v1.2.0/reasoning-model-settings.md) | [#170](https://github.com/pgYou/wayang/pull/170)（延续 #153） | 已合入 release（PR #170，5453a8b） |
+| release 包删除 reload / forceReload 菜单项 | [release-shortcut-blocking.md](../../docs/develop/desktop-v1.2.0/release-shortcut-blocking.md) | [#164](https://github.com/pgYou/wayang/issues/164) | 已合入 release（daf6f67，直合无 PR） |
+
+总表与〔进展〕标记同为规划期元数据，收口校准时一并移除；状态变化先改总表。
+
 各条目末尾的〔进展：…〕为规划期元数据，收口校准时统一移除。
 
 ### 桌面端

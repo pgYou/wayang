@@ -38,6 +38,7 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 - 版本范围从 issue 列表出发：规划开始时先通读当前 open issue 列表（`gh issue list`），结合上一版收口情况与遗留事项，向维护者给出建议纳入本版的范围清单（可包含未建 issue 的工作项，以条目形式列出）并说明取舍理由。范围未经维护者确认，不进入方案撰写。
 - 方案按 issue 撰写（方案文档放 `docs/develop/<产品>-vX.Y.Z/`，桌面即 `docs/develop/desktop-vX.Y.Z/`，每个 issue 一份），完成后交维护者 review。方案未经维护者确认，不得开始编码实施。
 - 范围与方案确认后，以 draft 形式把规划写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
+- CHANGELOG 规划草稿在引言段之后放**进度总表**：一行一个事项，列为 事项 / 方案文档 / Issue / 状态；状态词固定五种（已合入 release（PR #n）· PR 待合（#n）· 实施中 · 方案Review 待复核 · 方案draft 待批注），待推进在前、已合入在后。**任何状态变化先改总表再改条目标记**；总表与条目末尾的〔进展〕标记同为规划期元数据，收口时一并移除。
 - 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
 - 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 - CHANGELOG 版本段落内的条目按「问题修复 / 体验优化 / 功能迭代」三类分小节组织，顺序固定为问题修复 → 体验优化 → 功能迭代，桌面与 CLI 同规则：修复错误行为的归「问题修复」，不改行为的显示 / 交互 / 手感改进归「体验优化」，新增能力归「功能迭代」；边界模糊的条目按主语义归类。
