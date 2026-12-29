@@ -265,7 +265,7 @@ export class Supervisor {
     // Issue #158 §4.3: with the session lock held and both files loaded, rule
     // on every UUID-bearing input signal against the formal user rows before
     // the controller loop starts and submits open.
-    this.signalQueue.reconcileUserUuids(readCommittedUserUuids(this.ctx.persistence.controllerConversation.readAll()));
+    this.signalQueue.reconcileUserUuids(readCommittedUuids(this.ctx.persistence.controllerConversation.readAll()));
 
     // Inject the previous-session-tasks signal so the controller can decide
     // whether to re-dispatch. Workers are NOT auto-resumed (recoverCrashedTasks
@@ -367,14 +367,16 @@ export class Supervisor {
 }
 
 /**
- * uuid → text of every formal user row whose UUID is a canonical message UUID
- * (issue #158). Built once at restore from the loaded conversation scan; the
- * queue extends it from `conversation:appended` afterwards.
+ * uuid → text of every formal record whose UUID is a canonical message UUID
+ * (issue #158): user rows carry their text, any other entry type is indexed as
+ * `null` — a submit that hits it conflicts outright (§2 row 2). Built once at
+ * restore from the loaded conversation scan; the queue extends it from
+ * `conversation:appended` afterwards.
  */
-function readCommittedUserUuids(entries: readonly ConversationEntry[]): Map<string, string> {
-  const index = new Map<string, string>();
+function readCommittedUuids(entries: readonly ConversationEntry[]): Map<string, string | null> {
+  const index = new Map<string, string | null>();
   for (const entry of entries) {
-    if (entry.type === 'user' && isMessageUuid(entry.uuid)) index.set(entry.uuid, entry.message.content);
+    if (isMessageUuid(entry.uuid)) index.set(entry.uuid, entry.type === 'user' ? entry.message.content : null);
   }
   return index;
 }

@@ -50,8 +50,12 @@ export class SignalQueue implements Subscribable {
    * still leaves the original input on disk.
    */
   private readonly protectedIds = new Set<string>();
-  /** uuid → text of formal user rows known to be on disk (index built at restore, extended on append). */
-  private readonly committedUserUuids = new Map<string, string>();
+  /**
+   * uuid → text of formal records known to be on disk (index built at restore, extended on
+   * append). `null` marks a non-user record: a UUID that hit another entry type conflicts
+   * outright (issue #158 §2 row 2) — only user rows get the text comparison.
+   */
+  private readonly committedUuids = new Map<string, string | null>();
 
   constructor(ctx: SystemContext) {
     this.ctx = ctx;
@@ -69,7 +73,7 @@ export class SignalQueue implements Subscribable {
     // drop the original input signal.
     this.ctx.hooks.on('conversation:appended', ({ entries }) => {
       for (const entry of entries) {
-        if (entry.type === 'user' && isMessageUuid(entry.uuid)) this.markCommitted(entry.uuid, entry.message.content);
+        if (isMessageUuid(entry.uuid)) this.markCommitted(entry.uuid, entry.type === 'user' ? entry.message.content : null);
       }
     });
   }
@@ -88,12 +92,19 @@ export class SignalQueue implements Subscribable {
     }
 
     // Row 2: a formal record already exists for this UUID in this session.
-    const committedText = this.committedUserUuids.get(uuid);
+    const committedText = this.committedUuids.get(uuid);
     if (committedText !== undefined) {
-      if (committedText !== text) {
+      // Another entry type under this UUID, or a user row with different text.
+      if (committedText === null || committedText !== text) {
         throw new UserInputUuidError('conflict', `submit_input: UUID ${uuid} already committed with different text`);
       }
-      this.suppressResidualUnread(uuid);
+      try {
+        this.suppressResidualUnread(uuid);
+      } catch (err) {
+        // Same as row 5: the residual-unread snapshot write failed and memory was
+        // rolled back — the caller must check before relying on this UUID again.
+        throw new UserInputUuidError('unknown', `submit_input: storage error while discarding residual signals for UUID ${uuid}: ${(err as Error).message}`);
+      }
       return { status: 'committed', duplicate: true };
     }
 
@@ -119,16 +130,16 @@ export class SignalQueue implements Subscribable {
     return { status: 'accepted', duplicate: false };
   }
 
-  /** Record a formal user row on disk: releases the UUID's signals from protection. */
-  markCommitted(uuid: string, text: string): void {
-    this.committedUserUuids.set(uuid, text);
+  /** Record a formal row on disk: releases the UUID's signals from protection. `null` = a non-user record. */
+  markCommitted(uuid: string, text: string | null): void {
+    this.committedUuids.set(uuid, text);
     for (const sig of this.uuidInputSignals(uuid)) this.protectedIds.delete(sig.id);
   }
 
   /**
    * Restart recovery (issue #158 §4 table), run under the session lock after
    * both the signal snapshot and the conversation are loaded. `committed` is
-   * the uuid → text index of formal user rows. Per UUID:
+   * the uuid → text index of formal records (`null` for non-user rows). Per UUID:
    *   - committed → the record wins: any residual unread with that UUID is
    *     discarded (never consumed twice);
    *   - not committed, signal `read` → interrupted between "write read" and
@@ -136,9 +147,9 @@ export class SignalQueue implements Subscribable {
    *   - either way the signal stays protected until the row lands.
    * Writes one corrected snapshot if anything changed.
    */
-  reconcileUserUuids(committed: ReadonlyMap<string, string>): void {
+  reconcileUserUuids(committed: ReadonlyMap<string, string | null>): void {
     let changed = false;
-    for (const [uuid, text] of committed) this.committedUserUuids.set(uuid, text);
+    for (const [uuid, text] of committed) this.committedUuids.set(uuid, text);
     for (const sig of this.state.get<ControllerSignal[]>('signals') ?? []) {
       const uuid = uuidOfInput(sig);
       if (uuid === undefined) continue;
@@ -169,13 +180,17 @@ export class SignalQueue implements Subscribable {
       .filter(sig => sig.source === 'user' && sig.type === 'input' && uuidOfInput(sig) === uuid);
   }
 
-  /** A committed row takes over: residual unread for `uuid` goes to `discarded` in one snapshot write. */
+  /**
+   * A committed row takes over: residual unread for `uuid` goes to `discarded` in one
+   * snapshot write. New array with new objects — the state layer's rollback restores the
+   * *old array reference*, so mutating status in place would defeat it on a failed write.
+   */
   private suppressResidualUnread(uuid: string): void {
-    const residual = this.uuidInputSignals(uuid).filter(sig => sig.status === 'unread');
-    if (residual.length === 0) return;
-    for (const sig of residual) sig.status = 'discarded';
-    this.state.set('signals', [...(this.state.get<ControllerSignal[]>('signals') ?? [])]);
-    for (const sig of residual) this.state.recordTransition(sig.id, 'unread', 'discarded');
+    const residual = new Set(this.uuidInputSignals(uuid).filter(sig => sig.status === 'unread').map(sig => sig.id));
+    if (residual.size === 0) return;
+    const all = this.state.get<ControllerSignal[]>('signals') ?? [];
+    this.state.set('signals', all.map(sig => (residual.has(sig.id) ? { ...sig, status: 'discarded' as const } : sig)));
+    for (const id of residual) this.state.recordTransition(id, 'unread', 'discarded');
   }
 
   // --- Subscribable ---
