@@ -9,7 +9,7 @@ import { ControllerAgentState } from './controller-state';
 import type { TurnEnvelope } from './utils/entry-envelope';
 import { ToolCallRecorder } from './utils/tool-call-recorder';
 import { join } from 'node:path';
-import type { TaskDetail, WayangConfig } from '@wayang-ai/protocol';
+import { isMessageUuid, type TaskDetail, type WayangConfig } from '@wayang-ai/protocol';
 import type { ResolvedModel } from '../config/model-resolution';
 import type { AssistantEntry, ConversationEntry, ConversationIndex, TurnView } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
@@ -167,6 +167,13 @@ export class ControllerAgent extends ControllerTurnRun implements Subscribable {
       controllerRules,
       readBudget,
       titleRepairTracker,
+      // Issue #158: every appended formal record releases its UUID signals
+      // from the queue's protection. Called straight from the turn loop.
+      (entries) => {
+        for (const entry of entries) {
+          if (isMessageUuid(entry.uuid)) signalQueue.markCommitted(entry.uuid, entry.type === 'user' ? entry.message.content : null);
+        }
+      },
     );
   }
 

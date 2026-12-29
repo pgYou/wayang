@@ -82,7 +82,9 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // stamps what is missing.
     const appended = this.state.appendEntries(signals.map((sig) => signalToEntry(sig, ts, this.ctx.sessionId)));
     // Issue #158: the user rows are on disk — the queue may now release their
-    // UUID signals from protection.
+    // UUID signals from protection. A direct call: core flow does not ride on
+    // lifecycle hooks (AGENTS.md). The hook stays as a pure notification.
+    this.onEntriesAppended?.(appended);
     this.ctx.hooks.emit('conversation:appended', { entries: appended });
 
     // Claim the slot of the step being generated. Nothing is shown until its

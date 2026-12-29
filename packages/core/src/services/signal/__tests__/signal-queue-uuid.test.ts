@@ -70,6 +70,19 @@ describe('SignalQueue message-UUID dedup and recovery (issue #158)', () => {
     }
   });
 
+  it('a failed history append after the residual-suppression snapshot write still answers `committed`', () => {
+    sq.submitUserInput({ text: 'hello', uuid: U1 }); // residual unread
+    sq.markCommitted(U1, 'hello'); // the row landed, the unread is still there
+    vi.spyOn(ctx.persistence.signalHistory, 'append').mockImplementation(() => {
+      throw new Error('history down');
+    });
+    // The snapshot write succeeded: the suppression is durable, so the result is `committed`,
+    // not `unknown` (which would make the caller re-check disk for no reason).
+    expect(sq.submitUserInput({ text: 'hello', uuid: U1 })).toEqual({ status: 'committed', duplicate: true });
+    expect(unread(sq)).toHaveLength(0);
+    expect(sq.getSnapshot<ControllerSignal[]>('signals')[0].status).toBe('discarded');
+  });
+
   it('read-but-uncommitted uuid inputs survive trimWindow even with window 0; released once the row lands', () => {
     const zeroCtx = createMockCtx({ sessionDir: tempDir, config: { signalWindowSize: 0 } } as never);
     sq = new SignalQueue(zeroCtx);
@@ -82,6 +95,11 @@ describe('SignalQueue message-UUID dedup and recovery (issue #158)', () => {
 
     sq.markCommitted(U1, 'a');
     expect(sq.trimWindow(all).map((s) => s.id)).toEqual([all[1].id]);
+
+    // Re-submitting the committed uuid answers `committed` (row 2, never row 3's
+    // "pending" reuse) and leaves the released signal out of the window.
+    expect(sq.submitUserInput({ text: 'a', uuid: U1 })).toEqual({ status: 'committed', duplicate: true });
+    expect(sq.trimWindow(sq.getSnapshot<ControllerSignal[]>('signals')).map((s) => s.id)).toEqual([all[1].id]);
   });
 
   it('reconcile on restart: committed → discard residual unread; read without row → back to unread in place', async () => {

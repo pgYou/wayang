@@ -67,15 +67,6 @@ export class SignalQueue implements Subscribable {
     // to the window maximum would let ids be reused after trimming.
     const mark = this.state.getIdHighWaterMark();
     this.counter = Math.max(mark, this.maxIdInWindow());
-
-    // The formal row landing is what releases a UUID signal from protection
-    // (issue #158 §4.2): only after the batch is appended may a later trim
-    // drop the original input signal.
-    this.ctx.hooks.on('conversation:appended', ({ entries }) => {
-      for (const entry of entries) {
-        if (isMessageUuid(entry.uuid)) this.markCommitted(entry.uuid, entry.type === 'user' ? entry.message.content : null);
-      }
-    });
   }
 
   // --- Issue #158: message-UUID dedup and recovery ---
@@ -103,6 +94,8 @@ export class SignalQueue implements Subscribable {
       } catch (err) {
         // Same as row 5: the residual-unread snapshot write failed and memory was
         // rolled back — the caller must check before relying on this UUID again.
+        // (A history-log failure after a successful write is only warned about,
+        // inside suppressResidualUnread.)
         throw new UserInputUuidError('unknown', `submit_input: storage error while discarding residual signals for UUID ${uuid}: ${(err as Error).message}`);
       }
       return { status: 'committed', duplicate: true };
@@ -130,10 +123,15 @@ export class SignalQueue implements Subscribable {
     return { status: 'accepted', duplicate: false };
   }
 
-  /** Record a formal row on disk: releases the UUID's signals from protection. `null` = a non-user record. */
+  /**
+   * Record a formal row on disk: releases the UUID's signals from protection. `null` = a non-user
+   * record. Called by the controller turn loop straight after the append (not via a hook: core flow).
+   */
   markCommitted(uuid: string, text: string | null): void {
     this.committedUuids.set(uuid, text);
-    for (const sig of this.uuidInputSignals(uuid)) this.protectedIds.delete(sig.id);
+    // Protection release covers discarded signals too: reconcile protects every
+    // signal of an uncommitted UUID, whatever its status.
+    for (const sig of this.signalsOfUuid(uuid)) this.protectedIds.delete(sig.id);
   }
 
   /**
@@ -174,8 +172,13 @@ export class SignalQueue implements Subscribable {
     if (changed) this.state.commit();
   }
 
-  /** Unread and read-but-uncommitted user input signals carrying `uuid`. */
+  /** Unread and read-but-uncommitted user input signals carrying `uuid`; a `discarded` one has been superseded by the row. */
   private uuidInputSignals(uuid: string): ControllerSignal[] {
+    return this.signalsOfUuid(uuid).filter(sig => sig.status !== 'discarded');
+  }
+
+  /** Every user input signal carrying `uuid`, whatever its status. */
+  private signalsOfUuid(uuid: string): ControllerSignal[] {
     return (this.state.get<ControllerSignal[]>('signals') ?? [])
       .filter(sig => sig.source === 'user' && sig.type === 'input' && uuidOfInput(sig) === uuid);
   }
@@ -184,13 +187,20 @@ export class SignalQueue implements Subscribable {
    * A committed row takes over: residual unread for `uuid` goes to `discarded` in one
    * snapshot write. New array with new objects — the state layer's rollback restores the
    * *old array reference*, so mutating status in place would defeat it on a failed write.
+   * Only the snapshot write can throw: once it landed the suppression is durable, and a
+   * history-log failure after it is diagnostic only — warned, like `enqueue` does, never
+   * reported back as `unknown`.
    */
   private suppressResidualUnread(uuid: string): void {
     const residual = new Set(this.uuidInputSignals(uuid).filter(sig => sig.status === 'unread').map(sig => sig.id));
     if (residual.size === 0) return;
     const all = this.state.get<ControllerSignal[]>('signals') ?? [];
     this.state.set('signals', all.map(sig => (residual.has(sig.id) ? { ...sig, status: 'discarded' as const } : sig)));
-    for (const id of residual) this.state.recordTransition(id, 'unread', 'discarded');
+    try {
+      for (const id of residual) this.state.recordTransition(id, 'unread', 'discarded');
+    } catch (err) {
+      this.logger.warn({ uuid, error: (err as Error).message }, 'Signal history append failed after residual-suppression snapshot write');
+    }
   }
 
   // --- Subscribable ---

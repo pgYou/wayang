@@ -370,8 +370,9 @@ export class Supervisor {
  * uuid → text of every formal record whose UUID is a canonical message UUID
  * (issue #158): user rows carry their text, any other entry type is indexed as
  * `null` — a submit that hits it conflicts outright (§2 row 2). Built once at
- * restore from the loaded conversation scan; the queue extends it from
- * `conversation:appended` afterwards.
+ * restore from the loaded conversation scan; the controller turn loop extends
+ * it afterwards (ControllerAgent.create → signalQueue.markCommitted, a direct
+ * callback — not the `conversation:appended` hook).
  */
 function readCommittedUuids(entries: readonly ConversationEntry[]): Map<string, string | null> {
   const index = new Map<string, string | null>();
