@@ -6,12 +6,19 @@ import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
 import { EEntryType, type UserEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import { pendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { ChatPage } from '../chat-page';
 import { StoreProvider, createUiStore } from '@/renderer/main-window/stores/ui-store';
-import { editorOf, sendText, type as typeInto } from '../prompt-editor/__tests__/editor-harness';
+import { editorOf, KEY, press, sendText, type as typeInto } from '../prompt-editor/__tests__/editor-harness';
 
 /** A conversation slice value as the server sends it: a tail page (issue 124). */
 const page = (entries: unknown[]): unknown => ({ entries, pending: null, before: null, after: null, found: true });
+
+/** What the fake bridge answers to sendInput; the failure-backfill tests swap it per case. */
+let sendInputResult: unknown = { ok: true, status: 'accepted' };
+let sendInputThrows = false;
+/** While set, sendInput waits on this promise — a failure that lands after the user kept typing. */
+let sendInputGate: Promise<unknown> | null = null;
 
 /**
  * worker 面板在 chat 页上的接线。整页左右两块：左块 = header + 对话区（对话列表 → 卡片面板，
@@ -55,6 +62,10 @@ describe('ChatPage — worker panel', () => {
       abort: idle,
       answerInquiry: idle,
       cancelTask: idle,
+      sendInput: async () => {
+        if (sendInputThrows) throw new Error('bridge down');
+        return sendInputGate ?? sendInputResult;
+      },
       // A worker's conversation is followed by subscription (issue 124): the
       // opening page comes back from subscribe; nothing is ever pushed here.
       subscribeWorkerConversation: async () => ({ key: 'worker::conversation', page: page([]) }),
@@ -286,6 +297,55 @@ describe('ChatPage — worker panel', () => {
     expect(composerText()).toBe('等它问完我接着写');
 
     // 收尾：草稿不留给后面的测试。
+    act(() => uiStore.sessionView.clearComposerDraft());
+  });
+
+  /**
+   * issue #158 审查追加（维护者：「发失败能不能把原文回填回 composer」）：三种失败 reason 和
+   * bridge 抛错都把正文回填 composer，不显示失败行，条目离开待发表；失败落在用户继续打字之后时
+   * 追加而非覆盖。
+   */
+  it('a failed send hands the text back to the composer instead of a failed row — rejected / conflict / unknown / thrown', async () => {
+    const cases: { label: string; arrange: () => void }[] = [
+      { label: 'rejected', arrange: () => { sendInputResult = { ok: false, reason: 'rejected', message: 'x' }; } },
+      { label: 'conflict', arrange: () => { sendInputResult = { ok: false, reason: 'conflict', message: 'x' }; } },
+      { label: 'unknown', arrange: () => { sendInputResult = { ok: false, reason: 'unknown', message: 'x' }; } },
+      { label: 'thrown', arrange: () => { sendInputThrows = true; } },
+    ];
+    for (const c of cases) {
+      sendInputThrows = false;
+      sendInputResult = { ok: true, status: 'accepted' };
+      c.arrange();
+      const text = `发不出去的 ${c.label}`;
+      // Type and Enter in separate acts: in one act the store goes '' → text → '' in a single
+      // React batch, the editor's restore effect sees no change and never clears — a harness
+      // artefact, not how real events interleave.
+      await act(async () => { typeInto(editorOf(container), text); });
+      await act(async () => { await press(editorOf(container), KEY.enter); });
+      expect(sendText(editorOf(container))).toBe(text);
+      expect(queryByTestId('send-failed', container)).toBeNull();
+      expect(queryByTestId('local-pending-item', container)).toBeNull();
+      expect(pendingOutbox.all()).toEqual([]);
+      act(() => uiStore.sessionView.clearComposerDraft());
+    }
+    sendInputThrows = false;
+    sendInputResult = { ok: true, status: 'accepted' };
+  });
+
+  it('a failure that lands while the user is already typing is appended after a blank line, not written over the new text', async () => {
+    let resolveSend: (value: unknown) => void = () => undefined;
+    sendInputGate = new Promise((resolve) => { resolveSend = resolve; });
+    await act(async () => { typeInto(editorOf(container), '第一条发不出去的'); });
+    await act(async () => { await press(editorOf(container), KEY.enter); });
+    // In flight: the row is on screen as sending, the composer is empty.
+    expect(sendText(editorOf(container))).toBe('');
+    expect(pendingOutbox.all()).toMatchObject([{ text: '第一条发不出去的', state: 'sending' }]);
+    await act(async () => { typeInto(editorOf(container), '正在写的新内容'); });
+    await act(async () => { resolveSend({ ok: false, reason: 'rejected', message: 'x' }); });
+    sendInputGate = null;
+    expect(sendText(editorOf(container))).toBe('正在写的新内容\n\n第一条发不出去的');
+    expect(queryByTestId('send-failed', container)).toBeNull();
+    expect(pendingOutbox.all()).toEqual([]);
     act(() => uiStore.sessionView.clearComposerDraft());
   });
 });
