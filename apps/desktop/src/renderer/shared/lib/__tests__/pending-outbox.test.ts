@@ -2,6 +2,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { pendingOutbox, describeSendFailure } from '../pending-outbox';
 
 const U = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
+const U2 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c10';
+const S_A = 'session:s-a';
+const S_B = 'session:s-b';
 
 describe('pendingOutbox (issue #158)', () => {
   beforeEach(() => pendingOutbox.clear());
@@ -9,10 +12,10 @@ describe('pendingOutbox (issue #158)', () => {
   it('adds synchronously in sending state and notifies once per change', () => {
     let n = 0;
     const unsub = pendingOutbox.subscribe(() => { n += 1; });
-    pendingOutbox.add({ uuid: U, text: 'hi', queued: false });
-    expect(pendingOutbox.getSnapshot()).toMatchObject([{ uuid: U, text: 'hi', state: 'sending', queued: false }]);
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
+    expect(pendingOutbox.forScope(S_A)).toMatchObject([{ uuid: U, text: 'hi', state: 'sending', queued: false }]);
     pendingOutbox.markAccepted(U);
-    expect(pendingOutbox.getSnapshot()[0].state).toBe('accepted');
+    expect(pendingOutbox.forScope(S_A)[0].state).toBe('accepted');
     // No-op updates do not notify.
     const before = n;
     pendingOutbox.markAccepted(U);
@@ -22,13 +25,67 @@ describe('pendingOutbox (issue #158)', () => {
   });
 
   it('removing a landed UUID remembers it as committed so an old snapshot cannot revive it', () => {
-    pendingOutbox.add({ uuid: U, text: 'hi', queued: true });
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: true, scope: S_A });
     pendingOutbox.remove(U);
-    expect(pendingOutbox.getSnapshot()).toHaveLength(0);
+    expect(pendingOutbox.forScope(S_A)).toHaveLength(0);
     expect(pendingOutbox.isCommitted(U)).toBe(true);
+    expect([...pendingOutbox.committedUuids()]).toEqual([U]);
     // A fresh deliberate send under the same UUID is a new attempt.
-    pendingOutbox.add({ uuid: U, text: 'again', queued: false });
+    pendingOutbox.add({ uuid: U, text: 'again', queued: false, scope: S_A });
     expect(pendingOutbox.isCommitted(U)).toBe(false);
+    expect(pendingOutbox.committedUuids().size).toBe(0);
+  });
+
+  it('entries belong to a session scope: another session does not see them, coming back does', () => {
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
+    expect(pendingOutbox.forScope(S_B)).toHaveLength(0);
+    expect(pendingOutbox.forScope(S_A)).toMatchObject([{ uuid: U }]);
+    // The RPC result arrives by uuid even after the view moved on.
+    pendingOutbox.markAccepted(U);
+    expect(pendingOutbox.forScope(S_A)[0].state).toBe('accepted');
+    // forScope keeps one reference until the outbox changes (useSyncExternalStore).
+    const snap = pendingOutbox.forScope(S_A);
+    expect(pendingOutbox.forScope(S_A)).toBe(snap);
+    pendingOutbox.markFailed(U, 'boom', false);
+    expect(pendingOutbox.forScope(S_A)).not.toBe(snap);
+    expect(pendingOutbox.forScope(S_B)).toHaveLength(0);
+  });
+
+  it('lazy new session: a local view token until the session exists, then bound to its id', () => {
+    expect(pendingOutbox.scopeFor('s-a')).toBe(S_A);
+    pendingOutbox.beginLocalView();
+    // status.sessionId still reports the old server session — it must not be the identity.
+    const local = pendingOutbox.scopeFor('s-a');
+    expect(local).toMatch(/^local:\d+$/);
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: local });
+    expect(pendingOutbox.forScope(local)).toHaveLength(1);
+    expect(pendingOutbox.forScope(S_A)).toHaveLength(0);
+
+    pendingOutbox.bindLocalView('s-b');
+    expect(pendingOutbox.scopeFor('s-b')).toBe(S_B);
+    expect(pendingOutbox.forScope(local)).toHaveLength(0);
+    expect(pendingOutbox.forScope(S_B)).toMatchObject([{ uuid: U }]);
+    // Binding outside a local view is a no-op.
+    pendingOutbox.bindLocalView('s-c');
+    expect(pendingOutbox.scopeFor('s-b')).toBe(S_B);
+  });
+
+  it('abandoning a local view drops its entries; a later lazy view gets a fresh token', () => {
+    pendingOutbox.add({ uuid: U, text: 'kept', queued: false, scope: S_A });
+    pendingOutbox.beginLocalView();
+    const first = pendingOutbox.scopeFor('s-a');
+    pendingOutbox.add({ uuid: U2, text: 'dropped', queued: true, scope: first });
+    pendingOutbox.abandonLocalView();
+    expect(pendingOutbox.scopeFor('s-a')).toBe(S_A);
+    expect(pendingOutbox.forScope(first)).toHaveLength(0);
+    expect(pendingOutbox.all().map((p) => p.uuid)).toEqual([U]);
+
+    pendingOutbox.beginLocalView();
+    expect(pendingOutbox.scopeFor('s-a')).not.toBe(first);
+    pendingOutbox.abandonLocalView();
+    // Nothing to abandon: the real session's entries stay.
+    pendingOutbox.abandonLocalView();
+    expect(pendingOutbox.forScope(S_A)).toHaveLength(1);
   });
 
   it('maps refusals to user-facing hints; only unknown is retryable', () => {

@@ -26,7 +26,8 @@ import { PendingDivider } from './parts/pending-divider';
 import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
-import { reconcileByUuid } from './uuid-reconcile';
+import { realUnreadUuids, reconcileByUuid } from './uuid-reconcile';
+import { useTakeoverGrace } from './use-takeover-grace';
 import { pendingOutbox, usePendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { StopFollowingProvider } from './use-stop-following';
 import { WorkspaceRootContext } from './rows/tool-renderers';
@@ -99,10 +100,12 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     const item = conversation.pending ? entryToDisplayItem(conversation.pending) : null;
     return item ? [item] : [];
   }, [conversation.pending]);
-  // issue #158 §3：生成展示项之前按消息 UUID 一次性对账。正式记录 > 已读证据 > 未读信号 > 本地待发；
+  // issue #158 §3：生成展示项之前按消息 UUID 一次性对账。正式记录 > 已转正集合 > 未读信号 > 本地待发；
   // 同一 UUID 每帧最多一行。待处理分区 = 带 UUID 的真实未读信号 + 点击时已知 busy 的本地项；
-  // 空闲路径的本地项先作普通尾部行，真实信号持续未读时再移入待处理分区。
-  const pendingInputs = usePendingOutbox();
+  // 空闲路径的本地项先作普通尾部行，真实信号持续未读满宽限期再移入待处理分区。
+  // 本地待发表按视图/会话身份过滤（pending-outbox.scopeFor）：懒创建期是本地视图 id，
+  // 会话创建后是会话 id——切会话后上一场的待发行不渲染到这里。
+  const pendingInputs = usePendingOutbox(pendingOutbox.scopeFor(sessionId));
   const userEntryUuids = useMemo(
     () => new Set(conversation.entries.filter((e) => e.type === 'user').map((e) => e.uuid)),
     [conversation.entries],
@@ -112,13 +115,16 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       if (userEntryUuids.has(p.uuid)) pendingOutbox.remove(p.uuid);
     }
   }, [pendingInputs, userEntryUuids]);
+  const unreadSignals = useMemo(() => (signals ?? []).filter((s) => s.status === 'unread'), [signals]);
+  const realUuids = useMemo(() => realUnreadUuids(unreadSignals), [unreadSignals]);
+  const settled = useTakeoverGrace(pendingInputs, realUuids);
   const { pendingItems: unreadSignalItems, tailItems } = useMemo(
     () => {
-      const done = new Set(userEntryUuids);
-      for (const p of pendingInputs) if (pendingOutbox.isCommitted(p.uuid)) done.add(p.uuid);
-      return reconcileByUuid({ entries: [], unreadSignals: (signals ?? []).filter((s) => s.status === 'unread'), pending: pendingInputs, committed: done });
+      // 已转正的 UUID 直接进 done（remove 时条目已离开待发表，交集本就为空）。
+      const done = new Set([...userEntryUuids, ...pendingOutbox.committedUuids()]);
+      return reconcileByUuid({ entries: [], unreadSignals, pending: pendingInputs, committed: done, settled });
     },
-    [signals, pendingInputs, userEntryUuids],
+    [unreadSignals, pendingInputs, userEntryUuids, settled],
   );
   // 空闲路径防闪现（§3）：「发送中」只在 sending 持续 150ms 后出现，离开状态立即取消计时。
   const idleSending = tailItems.some((t) => t.state === 'sending');

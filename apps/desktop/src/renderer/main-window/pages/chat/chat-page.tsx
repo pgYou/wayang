@@ -95,8 +95,9 @@ export function ChatPage() {
                   onSubmit={(text) => {
                     // issue #158 §2.1：同步生成 UUID 并写入本地待发表——正文在第一次异步等待前上屏；
                     // 点击时的 busy/compacting 只决定这条消息的初始展示（待处理分区还是普通尾部行）。
+                    // 条目归当前视图/会话身份（懒创建期是本地视图 id），ChatArea 按身份过滤。
                     const uuid = crypto.randomUUID();
-                    pendingOutbox.add({ uuid, text, queued: busy || compacting });
+                    pendingOutbox.add({ uuid, text, queued: busy || compacting, scope: pendingOutbox.scopeFor(connection.sessionId) });
                     void submitInput(text, uuid)
                       .then((res) => {
                         if (res.ok) {

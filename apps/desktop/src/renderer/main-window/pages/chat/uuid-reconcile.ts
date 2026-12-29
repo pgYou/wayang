@@ -14,6 +14,11 @@ export interface ReconcileInput {
   pending: readonly PendingInput[];
   /** UUIDs whose formal row was already seen (possibly outside the loaded page). */
   committed: ReadonlySet<string>;
+  /**
+   * 空闲路径的接管宽限：`queued:false` 本地尾行遇到同 U 的真实未读信号时，U 在此集合里
+   * 真实行才接管待处理分区；不在则本地行留在尾部、真实行暂不画（两次推送间分界线不闪）。
+   */
+  settled: ReadonlySet<string>;
 }
 
 export interface LocalTailItem extends DisplayItem {
@@ -25,7 +30,7 @@ export interface LocalTailItem extends DisplayItem {
 export interface Reconciled {
   /** 待处理分区：带 UUID 的真实未读信号 + 点击时已知 busy 的本地待发项。 */
   pendingItems: DisplayItem[];
-  /** 尾部普通正文：空闲路径点击、尚未观察到排队信号的本地待发项。 */
+  /** 尾部普通正文：空闲路径点击、尚未被真实信号接管的本地待发项。 */
   tailItems: LocalTailItem[];
 }
 
@@ -33,7 +38,17 @@ function uuidOf(sig: ControllerSignal): string | undefined {
   return sig.source === 'user' && sig.type === 'input' && isMessageUuid(sig.payload.uuid) ? sig.payload.uuid : undefined;
 }
 
-export function reconcileByUuid({ entries, unreadSignals, pending, committed }: ReconcileInput): Reconciled {
+/** UUIDs of the unread user input signals that carry one. */
+export function realUnreadUuids(unreadSignals: readonly ControllerSignal[]): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const sig of unreadSignals) {
+    const uuid = uuidOf(sig);
+    if (uuid !== undefined) out.add(uuid);
+  }
+  return out;
+}
+
+export function reconcileByUuid({ entries, unreadSignals, pending, committed, settled }: ReconcileInput): Reconciled {
   const done = new Set(committed);
   for (const e of entries) if (e.type === 'user') done.add(e.uuid);
 
@@ -49,10 +64,14 @@ export function reconcileByUuid({ entries, unreadSignals, pending, committed }: 
     uuidSignals.set(uuid, { ...signalToDisplayItem(sig), id: uuid });
   }
 
-  const pendingItems: DisplayItem[] = [...legacyItems, ...uuidSignals.values()];
+  const held = new Set<string>();
+  const pendingItems: DisplayItem[] = [...legacyItems];
   const tailItems: LocalTailItem[] = [];
   for (const p of pending) {
-    if (done.has(p.uuid) || uuidSignals.has(p.uuid)) continue;
+    if (done.has(p.uuid)) continue;
+    const real = uuidSignals.has(p.uuid);
+    // 真实行接管：点击时已知 busy 的本地项立即让位；空闲路径的本地项等宽限计满。
+    if (real && (p.queued || settled.has(p.uuid))) continue;
     const item: LocalTailItem = {
       uuid: p.uuid,
       id: p.uuid,
@@ -66,8 +85,11 @@ export function reconcileByUuid({ entries, unreadSignals, pending, committed }: 
     if (p.queued) {
       pendingItems.push(item);
     } else {
+      // 宽限期内本地行留在尾部，同一 U 的真实行这一帧不画。
+      if (real) held.add(p.uuid);
       tailItems.push(item);
     }
   }
+  for (const [uuid, item] of uuidSignals) if (!held.has(uuid)) pendingItems.push(item);
   return { pendingItems, tailItems };
 }

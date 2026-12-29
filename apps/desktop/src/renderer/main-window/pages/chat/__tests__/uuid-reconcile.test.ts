@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ControllerSignal, UserEntry } from '@wayang-ai/protocol';
-import { reconcileByUuid } from '../uuid-reconcile';
+import { realUnreadUuids, reconcileByUuid } from '../uuid-reconcile';
 import type { PendingInput } from '@/renderer/shared/lib/pending-outbox';
 
 const U1 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
@@ -9,9 +9,9 @@ const sig = (id: string, uuid?: string, text = 'hello'): ControllerSignal =>
   ({ id, status: 'unread', source: 'user', type: 'input', timestamp: 1, payload: uuid ? { text, uuid } : { text } }) as ControllerSignal;
 const user = (uuid: string): UserEntry =>
   ({ type: 'user', uuid, parentUuid: null, sessionId: 's', timestamp: 't', message: { role: 'user', content: 'hello' } } as UserEntry);
-const base = { entries: [], unreadSignals: [], pending: [] as PendingInput[], committed: new Set<string>() };
-const local = (o: Omit<PendingInput, 'createdAt' | 'retryable'> & Partial<Pick<PendingInput, 'createdAt' | 'retryable'>>): PendingInput =>
-  ({ createdAt: 5, retryable: true, ...o } as PendingInput);
+const base = { entries: [], unreadSignals: [], pending: [] as PendingInput[], committed: new Set<string>(), settled: new Set<string>() };
+const local = (o: Omit<PendingInput, 'createdAt' | 'retryable' | 'scope'> & Partial<Pick<PendingInput, 'createdAt' | 'retryable'>>): PendingInput =>
+  ({ createdAt: 5, retryable: true, scope: 'session:s', ...o } as PendingInput);
 
 describe('reconcileByUuid (issue #158)', () => {
   it('idle click: local row at the tail; no pending row', () => {
@@ -33,9 +33,37 @@ describe('reconcileByUuid (issue #158)', () => {
       ...base,
       pending: [local({ uuid: U1, text: 'hi', queued: false, state: 'accepted' })],
       unreadSignals: [sig('sig-7', U1)],
+      settled: new Set([U1]), // the real signal outlived the grace period
     });
     expect(r.tailItems).toHaveLength(0);
     expect(r.pendingItems).toMatchObject([{ id: U1 }]);
+  });
+
+  it('grace period: a fresh real signal does not take an idle local row over yet, and its own row is held meanwhile', () => {
+    const pending = [local({ uuid: U1, text: 'hi', queued: false, state: 'accepted' })];
+    const unreadSignals = [sig('sig-7', U1)];
+    // Within the grace period: the local row stays at the tail, exactly one row for U1.
+    const held = reconcileByUuid({ ...base, pending, unreadSignals });
+    expect(held.tailItems).toMatchObject([{ id: U1, content: 'hi' }]);
+    expect(held.pendingItems).toHaveLength(0);
+    // Once settled the real row takes over the pending partition under the same key.
+    const settled = reconcileByUuid({ ...base, pending, unreadSignals, settled: new Set([U1]) });
+    expect(settled.tailItems).toHaveLength(0);
+    expect(settled.pendingItems).toMatchObject([{ id: U1 }]);
+    // A busy-click local row is taken over immediately, grace or not.
+    const busy = reconcileByUuid({ ...base, pending: [local({ uuid: U1, text: 'hi', queued: true, state: 'accepted' })], unreadSignals });
+    expect(busy.tailItems).toHaveLength(0);
+    expect(busy.pendingItems).toHaveLength(1);
+    // Other real signals are unaffected by a hold.
+    const mixed = reconcileByUuid({ ...base, pending, unreadSignals: [...unreadSignals, sig('sig-8', U2)] });
+    expect(mixed.pendingItems.map((i) => i.id)).toEqual([U2]);
+  });
+
+  it('realUnreadUuids lists only canonical message uuids of unread user input signals', () => {
+    const legacy = { ...sig('sig-1'), payload: { text: 'x' } } as ControllerSignal;
+    const worker = { ...sig('sig-2', U2), source: 'worker', type: 'worker_completed' } as unknown as ControllerSignal;
+    expect([...realUnreadUuids([sig('sig-3', U1), legacy, worker])]).toEqual([U1]);
+    expect(realUnreadUuids([]).size).toBe(0);
   });
 
   it('formal row (also from an earlier page) wins: local and signal rows are suppressed', () => {
