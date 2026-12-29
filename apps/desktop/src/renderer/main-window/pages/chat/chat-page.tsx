@@ -4,6 +4,7 @@ import { useConnectionStatus, useBusy, useCompacting, useCompactionQueued, usePe
 import { router } from '@/renderer/shared/lib/router';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { submitInput } from '@/renderer/shared/lib/session-lazy';
+import { describeSendFailure, pendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { AppHeader } from '@/renderer/shared/components/shared/app-header';
 import { ChatArea } from './chat-area';
 import { useAtBottom } from './use-at-bottom';
@@ -91,7 +92,22 @@ export function ChatPage() {
                   activeWorkers={activeWorkers}
                   tasks={tasks}
                   contextUsage={contextUsage}
-                  onSubmit={(text) => void submitInput(text)}
+                  onSubmit={(text) => {
+                    // issue #158 §2.1：同步生成 UUID 并写入本地待发表——正文在第一次异步等待前上屏；
+                    // 点击时的 busy/compacting 只决定这条消息的初始展示（待处理分区还是普通尾部行）。
+                    const uuid = crypto.randomUUID();
+                    pendingOutbox.add({ uuid, text, queued: busy || compacting });
+                    void submitInput(text, uuid)
+                      .then((res) => {
+                        if (res.ok) {
+                          pendingOutbox.markAccepted(uuid);
+                        } else {
+                          const failure = describeSendFailure(res);
+                          pendingOutbox.markFailed(uuid, failure.error, failure.retryable);
+                        }
+                      })
+                      .catch(() => pendingOutbox.markFailed(uuid, '发送结果未知', true));
+                  }}
                   onAbort={() => void wayang.abort()}
                   overlayTop={
                     // overlayTop 插槽的第一个用户：回底按钮（非底部才挂）。

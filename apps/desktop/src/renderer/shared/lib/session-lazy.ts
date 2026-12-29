@@ -1,5 +1,6 @@
 import { wayang } from './wayang-api';
 import { wayangStore } from './store';
+import type { SendInputResult } from '@/shared/ipc-contract';
 
 /**
  * 新会话懒加载：点「新会话」只重置本地视图（空会话态），真正的 server 会话
@@ -34,8 +35,11 @@ export function cancelLazyNewSession(): void {
   lazyNewPending = false;
 }
 
-/** 用户输入统一入口：懒新会话首条消息先实际创建会话。 */
-export async function submitInput(text: string): Promise<void> {
+/**
+ * 用户输入统一入口：懒新会话首条消息先实际创建会话。
+ * `uuid`（issue #158）由调用方在点击时同步生成，随请求一起发出；返回结构化接收结果。
+ */
+export async function submitInput(text: string, uuid?: string): Promise<SendInputResult> {
   if (lazyNewPending) {
     lazyNewPending = false;
     try {
@@ -47,5 +51,5 @@ export async function submitInput(text: string): Promise<void> {
       throw err;
     }
   }
-  await wayang.sendInput(text);
+  return wayang.sendInput(text, uuid);
 }

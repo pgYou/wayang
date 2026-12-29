@@ -38,8 +38,15 @@ describe('session-lazy (新会话懒加载)', () => {
 
   it('submitInput without pending sends directly', async () => {
     await submitInput('hello');
-    expect(wayang.sendInput).toHaveBeenCalledWith('hello');
+    expect(wayang.sendInput).toHaveBeenCalledWith('hello', undefined);
     expect(wayang.newSession).not.toHaveBeenCalled();
+  });
+
+  it('submitInput forwards the message UUID and returns the structured result (issue #158)', async () => {
+    const uuid = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
+    vi.mocked(wayang.sendInput).mockResolvedValueOnce({ ok: true, status: 'committed' });
+    await expect(submitInput('hello', uuid)).resolves.toEqual({ ok: true, status: 'committed' });
+    expect(wayang.sendInput).toHaveBeenLastCalledWith('hello', uuid);
   });
 
   it('first input after beginNewSession creates the session, rehydrates, then sends', async () => {
@@ -55,7 +62,7 @@ describe('session-lazy (新会话懒加载)', () => {
       vi.mocked(wayang.sendInput).mock.invocationCallOrder[0],
     ];
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(wayang.sendInput).toHaveBeenCalledWith('hello');
+    expect(wayang.sendInput).toHaveBeenCalledWith('hello', undefined);
     expect(isLazyNewPending()).toBe(false);
   });
 

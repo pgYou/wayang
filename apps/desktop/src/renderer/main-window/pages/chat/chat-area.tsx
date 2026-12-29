@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
-  buildUnreadSignalItems,
   useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
@@ -27,6 +26,8 @@ import { PendingDivider } from './parts/pending-divider';
 import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
+import { reconcileByUuid } from './uuid-reconcile';
+import { pendingOutbox, usePendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { StopFollowingProvider } from './use-stop-following';
 import { WorkspaceRootContext } from './rows/tool-renderers';
 
@@ -98,14 +99,42 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     const item = conversation.pending ? entryToDisplayItem(conversation.pending) : null;
     return item ? [item] : [];
   }, [conversation.pending]);
-  const unreadSignalItems = useMemo(
-    () => buildUnreadSignalItems({ [SLICE.signals]: signals }),
-    [signals],
+  // issue #158 §3：生成展示项之前按消息 UUID 一次性对账。正式记录 > 已读证据 > 未读信号 > 本地待发；
+  // 同一 UUID 每帧最多一行。待处理分区 = 带 UUID 的真实未读信号 + 点击时已知 busy 的本地项；
+  // 空闲路径的本地项先作普通尾部行，真实信号持续未读时再移入待处理分区。
+  const pendingInputs = usePendingOutbox();
+  const userEntryUuids = useMemo(
+    () => new Set(conversation.entries.filter((e) => e.type === 'user').map((e) => e.uuid)),
+    [conversation.entries],
   );
+  useEffect(() => {
+    for (const p of pendingInputs) {
+      if (userEntryUuids.has(p.uuid)) pendingOutbox.remove(p.uuid);
+    }
+  }, [pendingInputs, userEntryUuids]);
+  const { pendingItems: unreadSignalItems, tailItems } = useMemo(
+    () => {
+      const done = new Set(userEntryUuids);
+      for (const p of pendingInputs) if (pendingOutbox.isCommitted(p.uuid)) done.add(p.uuid);
+      return reconcileByUuid({ entries: [], unreadSignals: (signals ?? []).filter((s) => s.status === 'unread'), pending: pendingInputs, committed: done });
+    },
+    [signals, pendingInputs, userEntryUuids],
+  );
+  // 空闲路径防闪现（§3）：「发送中」只在 sending 持续 150ms 后出现，离开状态立即取消计时。
+  const idleSending = tailItems.some((t) => t.state === 'sending');
+  const [showSending, setShowSending] = useState(false);
+  useEffect(() => {
+    if (!idleSending) {
+      setShowSending(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSending(true), 150);
+    return () => clearTimeout(timer);
+  }, [idleSending]);
 
   // 拼接序列（conversation → streaming → unread）里最后一条 assistant：其操作行常驻展示。
   const lastAssistantId = useMemo(() => {
-    const seq = [...conversationItems, ...streamingItems, ...unreadSignalItems];
+    const seq = [...conversationItems, ...streamingItems, ...tailItems, ...unreadSignalItems];
     for (let i = seq.length - 1; i >= 0; i -= 1) {
       if (seq[i].role === 'assistant') return seq[i].id;
     }
@@ -186,7 +215,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       if (el.isConnected) settle();
     });
     return () => cancelAnimationFrame(raf);
-  }, [conversationItems, streamingItems, unreadSignalItems, busy, refreshAtBottom]);
+  }, [conversationItems, streamingItems, tailItems, unreadSignalItems, busy, refreshAtBottom]);
 
   // 注册回底动作（useAtBottom 的 scrollToBottom 消费端）：直接把滚动
   // 容器压到底（scrollTop = scrollHeight），不依赖 bottomRef 锚点的
@@ -217,6 +246,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const isEmpty =
     conversationItems.length === 0 &&
     streamingItems.length === 0 &&
+    tailItems.length === 0 &&
     unreadSignalItems.length === 0 &&
     !busy;
 
@@ -275,12 +305,26 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
                     key={`s-${item.id}`}
                     item={item}
                     streaming
-                    showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
+                    showActions={i === arr.length - 1 && (tailItems[0]?.role ?? unreadSignalItems[0]?.role) !== 'assistant'}
                     pinnedActions={item.id === lastAssistantId}
                     pairs={pairs}
                   />
                 ) : null,
               )}
+              {/* 空闲路径的乐观正文（issue #158）：正常不透明度；「发送中」延迟 150ms，失败/结果未知及时展示。 */}
+              {tailItems.map((item) => (
+                <div key={`local-${item.id}`} data-testid="local-pending-item">
+                  {renderRow(item, false, { pairs })}
+                  {item.state === 'sending' && showSending && (
+                    <div data-testid="sending-indicator" className="px-1 pb-1 text-xs text-muted-foreground">发送中…</div>
+                  )}
+                  {item.state === 'failed' && (
+                    <div data-testid="send-failed" className="px-1 pb-1 text-xs text-destructive">
+                      {item.error}
+                    </div>
+                  )}
+                </div>
+              ))}
               {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
                   只跳动圆点，不带文案。 */}
               {/* 压缩生命周期行：等待压缩 / 压缩中，紧跟流式行——标记行落位也在这个位置，由它接管。 */}
