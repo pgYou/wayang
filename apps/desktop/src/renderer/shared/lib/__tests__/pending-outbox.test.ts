@@ -4,6 +4,7 @@ import { pendingOutbox, describeSendFailure } from '../pending-outbox';
 
 const U = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
 const U2 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c10';
+const U3 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c11';
 const S_A = 'session:s-a';
 const S_B = 'session:s-b';
 const KEY = 'wayang.pendingOutbox.v1';
@@ -142,18 +143,19 @@ describe('pendingOutbox (issue #158)', () => {
     pendingOutbox.discard(U);
   });
 
-  it('after a restart the persisted list comes back as failed with the restart error, and is gone from disk', async () => {
+  it('after a restart the unfinished list comes back as failed with the restart error; accepted ones stay dropped; gone from disk', async () => {
     pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
-    pendingOutbox.markAccepted(U);
+    pendingOutbox.markAccepted(U); // durable on the server: a refill would make the user resend it
     pendingOutbox.add({ uuid: U2, text: 'lazy view', queued: true, scope: 'local:1' });
+    pendingOutbox.add({ uuid: U3, text: 'outcome unknown', queued: false, scope: S_B }); // still `sending`
     pendingOutbox.flush();
     // A new process: a fresh module (empty memory), the same localStorage.
     vi.resetModules();
     const { pendingOutbox: fresh } = await import('../pending-outbox');
     expect(fresh.all()).toEqual([]);
     expect(fresh.hydrate()).toMatchObject([
-      { uuid: U, text: 'hi', queued: false, scope: S_A, state: 'failed', error: '应用重启，发送中断', retryable: true },
       { uuid: U2, text: 'lazy view', queued: true, scope: 'local:1', state: 'failed', error: '应用重启，发送中断', retryable: true },
+      { uuid: U3, text: 'outcome unknown', queued: false, scope: S_B, state: 'failed', error: '应用重启，发送中断', retryable: true },
     ]);
     // Read once, invalidated on disk: a second hydrate (StrictMode) restores nothing.
     expect(localStorage.getItem(KEY)).toBeNull();

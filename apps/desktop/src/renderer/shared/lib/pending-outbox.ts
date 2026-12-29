@@ -4,7 +4,8 @@
  *
  * 落盘（审查追加，维护者简化设计）：每次变更写 renderer localStorage（`wayang.pendingOutbox.v1`），
  * 写入防抖 200ms + 退出 flush（见 local-storage.ts）；启动时 `hydrate()` 读回——上次没发完的条目
- * 一律 `failed`、正文回填 composer（服务端是否已收由 Server 去重 / 对账裁决，UI 不猜）。
+ * 一律 `failed`、正文回填 composer（服务端是否已收由 Server 去重 / 对账裁决，UI 不猜）；
+ * `accepted`（服务端已持久化）的条目不回填——重启后必被消费，回填等于让用户重发。
  * `committed` 集合只在内存：重启后对账只凭服务端记录。
  *
  * - `queued`：点击时已知 Controller 在生成或压缩 → 第一帧就进待处理分区。
@@ -62,7 +63,10 @@ function writeNow(): void {
 
 const persist = createDebouncedWrite(writeNow);
 
-/** 盘上那份 → 恢复条目：格式不对的丢，留下的一律 failed。按 createdAt 排序，回填按这个顺序。 */
+/**
+ * 盘上那份 → 恢复条目：格式不对的丢；`accepted`（服务端已持久化，重启后必被消费——回填等于让用户
+ * 重发）也丢；其余（`sending` 结局未知、`queued`、本地视图期 `local:*`）一律 failed。按 createdAt 排序。
+ */
 function parseStored(raw: string): PendingInput[] {
   let parsed: unknown;
   try {
@@ -74,8 +78,9 @@ function parseStored(raw: string): PendingInput[] {
   const kept: PendingInput[] = [];
   for (const p of parsed) {
     if (typeof p !== 'object' || p === null) continue;
-    const { uuid, text, createdAt, queued, scope } = p as Record<string, unknown>;
+    const { uuid, text, createdAt, queued, scope, state } = p as Record<string, unknown>;
     if (typeof uuid !== 'string' || typeof text !== 'string' || typeof createdAt !== 'number' || typeof queued !== 'boolean' || typeof scope !== 'string') continue;
+    if (state === 'accepted') continue;
     kept.push({ uuid, text, createdAt, queued, scope, state: 'failed', error: RESTART_ERROR, retryable: true });
   }
   return kept.sort((a, b) => a.createdAt - b.createdAt);
@@ -169,7 +174,8 @@ export const pendingOutbox = {
   /**
    * 启动时恢复（App 调用一次）：读 localStorage，上次没发完的条目——会话身份的（`session:<id>`）
    * 和本地视图期的（`local:*`，重启后无归属）一视同仁——一律回到 `failed`：error「应用重启，
-   * 发送中断」、retryable true。返回按 createdAt 排序的条目，调用方把正文回填 composer。
+   * 发送中断」、retryable true；`accepted` 的不回填（见 parseStored）。返回按 createdAt 排序的条目，
+   * 调用方把正文回填 composer。
    * 盘上那份读出即作废（同步删键），所以 effect 双调用（StrictMode）不会回填两遍。
    */
   hydrate(): PendingInput[] {

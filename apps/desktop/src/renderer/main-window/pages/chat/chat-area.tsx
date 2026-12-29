@@ -110,8 +110,10 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     () => new Set(conversation.entries.filter((e) => e.type === 'user').map((e) => e.uuid)),
     [conversation.entries],
   );
+  // 扫全表而非当前 scope：`session:none`（会话 id 未知时发出）和其他会话的条目从不在
+  // pendingInputs 里，只按当前 scope 清理会让它们在正式行落地后永远留在表内。
   useEffect(() => {
-    for (const p of pendingInputs) {
+    for (const p of pendingOutbox.all()) {
       if (userEntryUuids.has(p.uuid)) pendingOutbox.remove(p.uuid);
     }
   }, [pendingInputs, userEntryUuids]);

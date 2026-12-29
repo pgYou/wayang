@@ -1053,6 +1053,27 @@ describe('ChatArea local pending rows (issue #158)', () => {
     expect(localRow()?.textContent).toContain('from session A');
   });
 
+  it('a `session:none` orphan is cleaned once its user row lands: the cleanup scans the whole outbox, not the current scope', () => {
+    const orphan = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0e';
+    // Sent before the session id was known: its scope is never the current one, so it is
+    // not among pendingInputs — a per-scope cleanup would leave it in the outbox forever.
+    act(() => {
+      pendingOutbox.add({ uuid: orphan, text: 'orphan', queued: false, scope: pendingOutbox.scopeFor(undefined) });
+    });
+    expect(pendingOutbox.scopeFor(undefined)).toBe('session:none');
+    expect(localRow()).toBeNull();
+    expect(pendingOutbox.all().map((p) => p.uuid)).toEqual([orphan]);
+    try {
+      act(() => {
+        setConversation([{ ...userEntry(1), uuid: orphan }]);
+      });
+      expect(pendingOutbox.all()).toEqual([]);
+    } finally {
+      // The store's conversation outlives the test: do not leak the row into the next one.
+      setConversation([]);
+    }
+  });
+
   it('a landed UUID does not revive as a greyed row under an old unread snapshot', () => {
     act(() => {
       pendingOutbox.add({ uuid: U1, text: 'hello', queued: true, scope: 'session:s-a' });
