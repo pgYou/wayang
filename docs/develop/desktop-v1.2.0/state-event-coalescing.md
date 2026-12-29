@@ -1,6 +1,6 @@
 # #158 发送即显示正文，复用用户消息 UUID
 
-[Issue #158](https://github.com/pgYou/wayang/issues/158) · Desktop 1.2.0 · 已开发完，PR #177 · 基线 `e00b21a`
+[Issue #158](https://github.com/pgYou/wayang/issues/158) · Desktop 1.2.0 · 已合入 release（PR #177） · 基线 `e00b21a`
 
 按下发送时，桌面端在第一次异步等待前把正文插入时间线。Server 后续发来的排队信号、提交确认和正式记录都指向同一条消息。用户看到正文一次，只有排队、失败等状态和消息在会话中的最终位置会更新。
 
