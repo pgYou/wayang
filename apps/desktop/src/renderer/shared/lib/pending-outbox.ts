@@ -1,6 +1,11 @@
 /**
  * 桌面本地待发表（issue #158 §2.1 / §3）：按下发送的同一帧写入，正文立即上屏；
- * 之后按消息 UUID 与服务端的排队信号、正式记录对账。只存在于 Renderer 内存。
+ * 之后按消息 UUID 与服务端的排队信号、正式记录对账。
+ *
+ * 落盘（审查追加，维护者简化设计）：每次变更写 renderer localStorage（`wayang.pendingOutbox.v1`），
+ * 写入防抖 200ms + 退出 flush（见 local-storage.ts）；启动时 `hydrate()` 读回——上次没发完的条目
+ * 一律 `failed`、正文回填 composer（服务端是否已收由 Server 去重 / 对账裁决，UI 不猜）。
+ * `committed` 集合只在内存：重启后对账只凭服务端记录。
  *
  * - `queued`：点击时已知 Controller 在生成或压缩 → 第一帧就进待处理分区。
  * - `state`：`sending`（等待 RPC 结果）→ `accepted`（服务端已接收）| `failed`。
@@ -9,6 +14,8 @@
  *   当前身份取条目——切会话后上一场的待发行不会渲染到新会话的时间线，切回去还在。
  * - 正式记录接管后 `remove`；`committed` 集合记住已转正的 UUID，防止旧快照复活灰行。
  */
+import { browserStorage, createDebouncedWrite } from './local-storage';
+
 export type PendingInputState = 'sending' | 'accepted' | 'failed';
 
 export interface PendingInput {
@@ -25,6 +32,10 @@ export interface PendingInput {
   retryable: boolean;
 }
 
+const STORAGE_KEY = 'wayang.pendingOutbox.v1';
+/** What a restart turns every unfinished entry into. */
+const RESTART_ERROR = '应用重启，发送中断';
+
 const listeners = new Set<() => void>();
 let items: PendingInput[] = [];
 /** Current lazy-new-session local view token; `null` = identity is the server session. */
@@ -37,8 +48,42 @@ const scopeSnapshots = new Map<string, readonly PendingInput[]>();
 /** An empty scope reads as this one reference, so a session switch between two empty scopes changes nothing downstream. */
 const EMPTY: readonly PendingInput[] = [];
 
+/** 落盘：空了就删键。写不进去不抛错——内存里那份照常生效，只是重启后不恢复。 */
+function writeNow(): void {
+  const storage = browserStorage();
+  if (storage === undefined) return;
+  try {
+    if (items.length === 0) storage.removeItem(STORAGE_KEY);
+    else storage.setItem(STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // 配额满、隐私模式之类。
+  }
+}
+
+const persist = createDebouncedWrite(writeNow);
+
+/** 盘上那份 → 恢复条目：格式不对的丢，留下的一律 failed。按 createdAt 排序，回填按这个顺序。 */
+function parseStored(raw: string): PendingInput[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const kept: PendingInput[] = [];
+  for (const p of parsed) {
+    if (typeof p !== 'object' || p === null) continue;
+    const { uuid, text, createdAt, queued, scope } = p as Record<string, unknown>;
+    if (typeof uuid !== 'string' || typeof text !== 'string' || typeof createdAt !== 'number' || typeof queued !== 'boolean' || typeof scope !== 'string') continue;
+    kept.push({ uuid, text, createdAt, queued, scope, state: 'failed', error: RESTART_ERROR, retryable: true });
+  }
+  return kept.sort((a, b) => a.createdAt - b.createdAt);
+}
+
 function emit(): void {
   scopeSnapshots.clear();
+  persist.schedule();
   for (const fn of listeners) fn();
 }
 
@@ -111,6 +156,37 @@ export const pendingOutbox = {
     if (!items.some((p) => p.uuid === uuid)) return;
     items = items.map((p) => (p.uuid === uuid ? { ...p, state: 'failed' as const, error, retryable } : p));
     emit();
+  },
+  /**
+   * 失败条目的正文已回填 composer：离开待发表，不再显示失败行。不记 `committed`——服务端是否
+   * 已收由对账裁决；记了会把真的到了的未读信号 / 正式行也压掉。
+   */
+  discard(uuid: string): void {
+    if (!items.some((p) => p.uuid === uuid)) return;
+    items = items.filter((p) => p.uuid !== uuid);
+    emit();
+  },
+  /**
+   * 启动时恢复（App 调用一次）：读 localStorage，上次没发完的条目——会话身份的（`session:<id>`）
+   * 和本地视图期的（`local:*`，重启后无归属）一视同仁——一律回到 `failed`：error「应用重启，
+   * 发送中断」、retryable true。返回按 createdAt 排序的条目，调用方把正文回填 composer。
+   * 盘上那份读出即作废（同步删键），所以 effect 双调用（StrictMode）不会回填两遍。
+   */
+  hydrate(): PendingInput[] {
+    const storage = browserStorage();
+    if (storage === undefined) return [];
+    let raw: string | null;
+    try {
+      raw = storage.getItem(STORAGE_KEY);
+      if (raw !== null) storage.removeItem(STORAGE_KEY);
+    } catch {
+      return [];
+    }
+    return raw === null ? [] : parseStored(raw);
+  },
+  /** 挂起的落盘立刻写。页面退出时自动调用；这里露出来给测试和显式收尾。 */
+  flush(): void {
+    persist.flush();
   },
   /** The formal user row landed: the local item is done. */
   remove(uuid: string): void {

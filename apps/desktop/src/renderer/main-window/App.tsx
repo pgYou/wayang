@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { WayangConfig } from '@wayang-ai/protocol';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { wayangStore } from '@/renderer/shared/lib/store';
+import { pendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { router, useRoute } from '@/renderer/shared/lib/router';
 import { ChatPage } from './pages/chat/chat-page';
 import { Toaster } from '@/renderer/shared/components/ui/sonner';
@@ -23,6 +24,14 @@ export function App() {
   // 主窗口 UI store：惰性初始化建一次。App 是根、不卸载，实例全程只有这一份
   // （StrictMode 下 initializer 可能跑两遍，React 只保留其中一份结果）。
   const [uiStore] = useState(() => createUiStore());
+
+  // 启动恢复（issue #158 审查追加，维护者简化设计）：草稿从 localStorage 回来；上次没发完的
+  // 待发表按 createdAt 回填到 composer（多条以空行分隔）。两边都幂等——恢复出的待发表读出即作废——
+  // StrictMode 下 effect 双调用不会回填两遍。下面的首次 enterSession 不重置，草稿不会被身份订阅清掉。
+  useEffect(() => {
+    uiStore.sessionView.restoreComposerDraft();
+    for (const p of pendingOutbox.hydrate()) uiStore.sessionView.appendComposerText(p.text);
+  }, [uiStore]);
 
   // 换会话的身份订阅——UI store 与 wayangStore 之间唯一的一处接线：连接状态的 sessionId
   // 交给 sessionView.enterSession，身份与上次不同才整组重置（undefined 表示切换中，不算身份）。

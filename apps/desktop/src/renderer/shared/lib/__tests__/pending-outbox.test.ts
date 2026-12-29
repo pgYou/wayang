@@ -1,13 +1,19 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+// @vitest-environment happy-dom
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { pendingOutbox, describeSendFailure } from '../pending-outbox';
 
 const U = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
 const U2 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c10';
 const S_A = 'session:s-a';
 const S_B = 'session:s-b';
+const KEY = 'wayang.pendingOutbox.v1';
+const stored = (): unknown[] | null => (localStorage.getItem(KEY) === null ? null : (JSON.parse(localStorage.getItem(KEY)!) as unknown[]));
 
 describe('pendingOutbox (issue #158)', () => {
-  beforeEach(() => pendingOutbox.clear());
+  beforeEach(() => {
+    pendingOutbox.clear();
+    pendingOutbox.flush();
+  });
 
   it('adds synchronously in sending state and notifies once per change', () => {
     let n = 0;
@@ -92,5 +98,75 @@ describe('pendingOutbox (issue #158)', () => {
     expect(describeSendFailure({ ok: false, reason: 'rejected', message: 'x' })).toEqual({ error: '发送被拒绝', retryable: false });
     expect(describeSendFailure({ ok: false, reason: 'conflict', message: 'x' }).retryable).toBe(false);
     expect(describeSendFailure({ ok: false, reason: 'unknown', message: 'timeout' })).toEqual({ error: '发送结果未知', retryable: true });
+  });
+
+  /**
+   * 审查追加（维护者定案）：localStorage 落盘——写入防抖 200ms + 退出 flush；启动 hydrate 把上次
+   * 没发完的条目一律回到 failed（含本地视图期的），正文由调用方回填 composer。
+   */
+  it('persists with a trailing debounce: changes in the window write once, pagehide writes at once', () => {
+    vi.useFakeTimers();
+    const setItem = vi.spyOn(localStorage, 'setItem');
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
+    pendingOutbox.markAccepted(U);
+    pendingOutbox.markFailed(U, 'boom', false);
+    expect(setItem).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(stored()).toMatchObject([{ uuid: U, text: 'hi', state: 'failed', error: 'boom', retryable: false }]);
+    // A change right before exit: pagehide flushes it synchronously, not 200ms later.
+    pendingOutbox.add({ uuid: U2, text: 'bye', queued: true, scope: S_B });
+    expect(setItem).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(stored()).toHaveLength(2);
+    // Nothing pending: beforeunload writes nothing.
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(setItem).toHaveBeenCalledTimes(2);
+    // Going empty removes the key.
+    pendingOutbox.discard(U);
+    pendingOutbox.discard(U2);
+    pendingOutbox.flush();
+    expect(localStorage.getItem(KEY)).toBeNull();
+    setItem.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('a discarded entry leaves the outbox without being committed', () => {
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
+    pendingOutbox.markFailed(U, 'boom', false);
+    pendingOutbox.discard(U);
+    expect(pendingOutbox.all()).toEqual([]);
+    expect(pendingOutbox.isCommitted(U)).toBe(false);
+    // Not there: no-op.
+    pendingOutbox.discard(U);
+  });
+
+  it('after a restart the persisted list comes back as failed with the restart error, and is gone from disk', async () => {
+    pendingOutbox.add({ uuid: U, text: 'hi', queued: false, scope: S_A });
+    pendingOutbox.markAccepted(U);
+    pendingOutbox.add({ uuid: U2, text: 'lazy view', queued: true, scope: 'local:1' });
+    pendingOutbox.flush();
+    // A new process: a fresh module (empty memory), the same localStorage.
+    vi.resetModules();
+    const { pendingOutbox: fresh } = await import('../pending-outbox');
+    expect(fresh.all()).toEqual([]);
+    expect(fresh.hydrate()).toMatchObject([
+      { uuid: U, text: 'hi', queued: false, scope: S_A, state: 'failed', error: '应用重启，发送中断', retryable: true },
+      { uuid: U2, text: 'lazy view', queued: true, scope: 'local:1', state: 'failed', error: '应用重启，发送中断', retryable: true },
+    ]);
+    // Read once, invalidated on disk: a second hydrate (StrictMode) restores nothing.
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(fresh.hydrate()).toEqual([]);
+  });
+
+  it('hydrate drops malformed entries and tolerates a broken payload', () => {
+    localStorage.setItem(KEY, JSON.stringify([{ uuid: U, text: 'ok', createdAt: 1, queued: false, scope: S_A }, { uuid: 1 }, 'junk']));
+    expect(pendingOutbox.hydrate()).toMatchObject([{ uuid: U, text: 'ok' }]);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    localStorage.setItem(KEY, '{not json');
+    expect(pendingOutbox.hydrate()).toEqual([]);
+    localStorage.setItem(KEY, JSON.stringify({ not: 'an array' }));
+    expect(pendingOutbox.hydrate()).toEqual([]);
   });
 });

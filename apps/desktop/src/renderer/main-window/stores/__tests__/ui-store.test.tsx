@@ -96,6 +96,9 @@ describe('UiStore — injected through StoreProvider', () => {
     });
     const shown = (): string | null | undefined => byTestId('probe', container).textContent;
     expect(shown()).toBe('');
+    // Enter a session first: the first entry never resets (a restored draft belongs to it);
+    // the switch to s-2 below is what clears.
+    act(() => store.sessionView.enterSession('s-1'));
     act(() => store.sessionView.setComposerDraft({ text: '草稿', state: null }));
     expect(shown()).toBe('草稿');
     act(() => store.sessionView.enterSession('s-2'));
