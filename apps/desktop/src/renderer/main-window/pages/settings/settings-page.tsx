@@ -7,7 +7,6 @@ import { DraftDirtyProvider } from '@/renderer/main-window/components/settings/d
 import { AboutGroup } from './parts/about-group';
 import { AdvancedGroup } from './parts/advanced-group';
 import { ModelsGroup } from '@/renderer/main-window/components/settings/models-group';
-import { PermissionGroup } from './parts/permission-group';
 import { AgentGroup } from '@/renderer/main-window/components/settings/agent-group';
 import { WorkspaceGroup } from './parts/workspace-group';
 import { SettingsNav, type SettingsGroup } from './settings-nav';
@@ -66,7 +65,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                   <>
                     {active === 'models' && <ModelsGroup config={config} commit={commit} />}
                     {active === 'agent' && <AgentGroup config={config} commit={commit} />}
-                    {active === 'permission' && <PermissionGroup config={config} commit={commit} />}
+                    {/* 权限的两节（策略 / 目录）在 WorkspaceGroup 里：原「权限」页整个并进了工作区。 */}
                     {active === 'workspace' && <WorkspaceGroup config={config} desktop={desktop} commit={commit} />}
                     {active === 'advanced' && <AdvancedGroup config={config} commit={commit} />}
                   </>

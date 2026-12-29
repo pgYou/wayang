@@ -10,6 +10,7 @@ import {
   FormField,
   ModelBindingSelect,
   PuppetDefaultsForm,
+  TOOL_CHOICE_LABELS,
   applyPuppetDefaultsForm,
   puppetDefaultsForm,
   puppetDefaultsFormProblem,
@@ -163,22 +164,24 @@ function PuppetSection({
         />
         {showRequestParams && <RequestParamsRow config={config} commit={commit} role="puppet" testId="agent-request-params-puppet" />}
         {/*
-          默认参数三项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
-          表单（与 provider / 模型一致）。
+          默认参数两项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
+          表单（与 provider / 模型一致）。最大并发是全局槽位，在高级页「运行参数」（issue #163）。
         */}
-        <PuppetRow
-          testId="puppet-max-concurrency"
-          label="最大并发"
-          value={worker?.maxConcurrency !== undefined ? String(worker.maxConcurrency) : undefined}
-        />
         <PuppetRow
           testId="puppet-max-turns"
           label="最大轮数"
           restart
+          help="单个任务最多跑多少轮，留空不限。"
           value={worker?.maxTurns !== undefined ? String(worker.maxTurns) : undefined}
           unset="不限"
         />
-        <PuppetRow testId="puppet-tool-choice" label="工具选择" value={worker?.toolChoice} unset="未设置" />
+        <PuppetRow
+          testId="puppet-tool-choice"
+          label="工具选择"
+          help="puppet 每一步是否必须调用工具。"
+          value={worker?.toolChoice !== undefined ? TOOL_CHOICE_LABELS[worker.toolChoice] : undefined}
+          unset="未设置"
+        />
         {showPrompts && <PromptAppendRow config={config} commit={commit} role="puppet" title="Puppet" />}
       </SettingsSection>
 
@@ -187,7 +190,7 @@ function PuppetSection({
         open={editValues !== null}
         onClose={close}
         title="编辑 Puppet 默认参数"
-        description="puppet worker 的并发数、轮数上限与工具调用模式。"
+        description="puppet worker 的轮数上限与工具调用模式。"
         submitLabel="保存"
         onSubmit={save}
         submitDisabled={!dirty || problem !== null}
@@ -265,6 +268,7 @@ function PromptAppendRow({
 
   return (
     <SettingsRow data-testid={`agent-prompt-${role}`}>
+      {/* 不加说明入口：文本域的 placeholder 已经说清了它是干什么的。 */}
       <FieldLabel restart>提示词</FieldLabel>
       <PromptField
         value={section.value}
@@ -288,23 +292,25 @@ function PromptAppendRow({
   );
 }
 
-/** 只读的一行：左边标签（可带重启徽标），右边值；没设置的值显示 `unset`（灰色）。 */
+/** 只读的一行：左边标签（可带说明入口与重启徽标），右边值；没设置的值显示 `unset`（灰色）。 */
 function PuppetRow({
   testId,
   label,
   restart = false,
+  help,
   value,
   unset,
 }: {
   testId: string;
   label: string;
   restart?: boolean;
+  help?: string;
   value: string | undefined;
   unset?: string;
 }) {
   return (
     <SettingsRow data-testid={testId} className="flex-row flex-wrap items-center gap-3">
-      <FieldLabel restart={restart} className="w-36 shrink-0">
+      <FieldLabel restart={restart} help={help} className="w-40 shrink-0">
         {label}
       </FieldLabel>
       <span className={cn('text-base', value === undefined && 'text-muted-foreground')}>{value ?? unset ?? '—'}</span>

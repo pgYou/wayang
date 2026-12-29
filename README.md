@@ -183,7 +183,7 @@ Prerequisites, launch overrides and the permission gate of each type: the “四
 
 Workers act on your machine, so nothing runs unchecked:
 
-- **Inside a task's workspace** (plus `allowedDirs` and `autoAllowRoots`), file reads and writes are allowed.
+- **Inside a task's workspace** (plus the task's `allowedDirs` and the configured `globalAllowedDirs`), file reads and writes are allowed.
 - **Sensitive directories** (`.ssh`, `.aws`, `.gnupg`, … plus your own `sensitiveDirs`) are never silent: `sensitiveMode: "ask"` (default) sends an approval request to the Controller, `"deny"` refuses outright.
 - **bash** is classified before it runs (read / write / inert / exec / network / unknown); anything dynamic, nested or outside the workspace asks first.
 - **Approval memory** (`permission.approvalMemory`, default `"task"`): within one task, the same read path is approved once.

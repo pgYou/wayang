@@ -321,6 +321,57 @@ describe('normalizeConfig (entry keys and bindings)', () => {
   });
 });
 
+describe('normalizeConfig: permission.allowedDirs / autoAllowRoots → globalAllowedDirs (issue #163)', () => {
+  it('folds both retired lists into globalAllowedDirs — current key first, deduped, declared order kept', () => {
+    const { config, notes } = normalizeConfig(
+      pre88({
+        ...canonical,
+        permission: {
+          globalAllowedDirs: ['/keep', '/shared'],
+          allowedDirs: ['/shared', '/a', ''],
+          autoAllowRoots: ['/a', '/codev'],
+          sensitiveDirs: ['/keys'],
+        },
+      }),
+    );
+    expect(config.permission).toStrictEqual({ globalAllowedDirs: ['/keep', '/shared', '/a', '/codev'], sensitiveDirs: ['/keys'] });
+    expect(notes).toStrictEqual(['permission.allowedDirs / autoAllowRoots are deprecated — merged into permission.globalAllowedDirs']);
+    // Canonical afterwards: nothing left to translate, core's intake accepts it.
+    expect(findLegacyConfigKeys(config)).toStrictEqual([]);
+    expect(validateCanonicalConfig(config)).toBeNull();
+    expect(normalizeConfig(config)).toStrictEqual({ config, notes: [] });
+  });
+
+  it('a single retired list is folded on its own, and the note names just that key', () => {
+    const { config, notes } = normalizeConfig(pre88({ ...canonical, permission: { autoAllowRoots: ['/codev'] } }));
+    expect(config.permission).toStrictEqual({ globalAllowedDirs: ['/codev'] });
+    expect(notes).toStrictEqual(['permission.autoAllowRoots is deprecated — merged into permission.globalAllowedDirs']);
+  });
+
+  it('lists that fold to nothing remove the key, and an emptied section is dropped', () => {
+    expect(normalizeConfig(pre88({ ...canonical, permission: { allowedDirs: [], autoAllowRoots: [''] } })).config.permission).toBeUndefined();
+    const { config } = normalizeConfig(pre88({ ...canonical, permission: { allowedDirs: [], sensitiveMode: 'deny' } }));
+    expect(config.permission).toStrictEqual({ sensitiveMode: 'deny' });
+  });
+
+  it('never drops a malformed entry silently: validateConfig reports it under the current key', () => {
+    // A non-string inside a list is kept for the validator (it rejected the retired key before the rename).
+    const { config: withBadEntry } = normalizeConfig(pre88({ ...canonical, permission: { allowedDirs: ['/a', 7] } }));
+    expect(withBadEntry.permission).toStrictEqual({ globalAllowedDirs: ['/a', 7] } as unknown as WayangConfig['permission']);
+    expect(validateConfig(withBadEntry)).toMatch(/permission\.globalAllowedDirs must be an array of strings/);
+    // A retired value that is not a list moves under the current key when that key is free.
+    const { config: notAList } = normalizeConfig(pre88({ ...canonical, permission: { autoAllowRoots: '/codev' } }));
+    expect(notAList.permission).toStrictEqual({ globalAllowedDirs: '/codev' } as unknown as WayangConfig['permission']);
+    expect(validateConfig(notAList)).toMatch(/permission\.globalAllowedDirs must be an array of strings/);
+  });
+
+  it('findLegacyConfigKeys lists both retired keys; validateCanonicalConfig refuses a config still carrying one', () => {
+    const stale = pre88({ ...canonical, permission: { allowedDirs: ['/a'], autoAllowRoots: ['/b'] } });
+    expect(findLegacyConfigKeys(stale)).toStrictEqual(['permission.allowedDirs', 'permission.autoAllowRoots']);
+    expect(validateCanonicalConfig(stale)).toMatch(/deprecated keys \(permission\.allowedDirs, permission\.autoAllowRoots\)/);
+  });
+});
+
 describe('normalizeConfig (robustness)', () => {
   it('passes malformed shapes through for validateConfig to report — never throws', () => {
     const malformed = pre88({

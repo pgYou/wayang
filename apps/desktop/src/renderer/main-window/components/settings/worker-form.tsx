@@ -49,7 +49,7 @@ export function WorkerBaseFields({ value, onChange, disabled = false }: WorkerFi
           </Select>
         )}
       </FormField>
-      <FormField label="能力标签">
+      <FormField label="能力标签" help="标明这个 worker 擅长什么，controller 据此挑选 worker。">
         {(id) => (
           <Input id={id} allowClear value={value.capabilities} disabled={disabled} placeholder="逗号分隔，如 coding, review" onChange={(e) => set({ capabilities: e.target.value })} />
         )}

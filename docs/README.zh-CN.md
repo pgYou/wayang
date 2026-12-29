@@ -183,7 +183,7 @@ Controller 在启用着的 Worker 里挑，依据是各自的 `description` 和 
 
 Worker 会在你的机器上动手，所以没有一样是不经检查就跑的：
 
-- **任务工作区之内**（加上 `allowedDirs` 和 `autoAllowRoots`），文件的读写放行。
+- **任务工作区之内**（加上任务自己的 `allowedDirs` 和配置里的 `globalAllowedDirs`），文件的读写放行。
 - **敏感目录**（`.ssh`、`.aws`、`.gnupg`……加上你自己的 `sensitiveDirs`）绝不静默处理：`sensitiveMode: "ask"`（默认）向 Controller 发审批请求，`"deny"` 直接拒绝。
 - **bash** 先分类再执行（read / write / inert / exec / network / unknown）；动态构造、带内层命令、出工作区的一律先问。
 - **审批记忆**（`permission.approvalMemory`，默认 `"task"`）：同一个任务内，同一条读路径只批一次。

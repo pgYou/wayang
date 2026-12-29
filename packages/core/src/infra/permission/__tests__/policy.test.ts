@@ -148,15 +148,14 @@ describe('isDenied / isPathWithin: segment boundaries', () => {
 });
 
 describe('decideAccess: the sensitive list wins over every allow rule', () => {
-  it('asks (never allows) a READ that is also inside configAllowedDirs, autoAllowRoots and the workspace', () => {
+  it('asks (never allows) a READ that is also inside globalAllowedDirs, task allowedDirs and the workspace', () => {
     const result = decideAccess({
       path: join(home, '.ssh', 'id_rsa'),
       access: 'read',
       userHome: home,
       taskWorkspace: home,
       taskAllowedDirs: [home],
-      configAllowedDirs: [home],
-      autoAllowRoots: [home],
+      globalAllowedDirs: [home],
     });
     expect(result).toEqual({
       decision: 'ask',
@@ -256,7 +255,7 @@ describe('decideAccess: read vs write scope', () => {
   it('sets withinReadScope only for the read-inside-home allow', () => {
     // Explicit allow roots are NOT read-scope-only narrowing targets.
     expect(
-      decideAccess({ path: join(home, 'documents'), access: 'read', userHome: home, configAllowedDirs: [join(home, 'documents')] })
+      decideAccess({ path: join(home, 'documents'), access: 'read', userHome: home, globalAllowedDirs: [join(home, 'documents')] })
         .withinReadScope,
     ).toBeFalsy();
     expect(
@@ -303,33 +302,16 @@ describe('decideAccess: read vs write scope', () => {
 });
 
 describe('decideAccess: configured allow rules', () => {
-  it('allows via configAllowedDirs for both read and write', () => {
-    const read = decideAccess({ path: outside, access: 'read', userHome: home, configAllowedDirs: [outside] });
+  it('allows via globalAllowedDirs for both read and write, whatever sits inside (the whole subtree)', () => {
+    const read = decideAccess({ path: outside, access: 'read', userHome: home, globalAllowedDirs: [outside] });
     expect(read.matchedRule).toBe('config-allowed');
-    const write = decideAccess({ path: join(outside, 'f.txt'), access: 'write', userHome: home, configAllowedDirs: [outside] });
+    const write = decideAccess({ path: join(outside, 'f.txt'), access: 'write', userHome: home, globalAllowedDirs: [outside] });
     expect(write.decision).toBe('allow');
     expect(write.matchedRule).toBe('config-allowed');
   });
 
-  it('allows via autoAllowRoots', () => {
-    const result = decideAccess({ path: join(outside, 'f.txt'), access: 'read', userHome: home, autoAllowRoots: [outside] });
-    expect(result.decision).toBe('allow');
-    expect(result.matchedRule).toBe('auto-allow-root');
-  });
-
-  it('prefers configAllowedDirs over autoAllowRoots when both match', () => {
-    const result = decideAccess({
-      path: outside,
-      access: 'read',
-      userHome: home,
-      configAllowedDirs: [outside],
-      autoAllowRoots: [outside],
-    });
-    expect(result.matchedRule).toBe('config-allowed');
-  });
-
   it('respects segment boundaries for configured dirs', () => {
-    const result = decideAccess({ path: `${outside}-other`, access: 'read', userHome: home, autoAllowRoots: [outside] });
+    const result = decideAccess({ path: `${outside}-other`, access: 'read', userHome: home, globalAllowedDirs: [outside] });
     expect(result.decision).toBe('ask');
   });
 });
@@ -494,13 +476,12 @@ describe('decideAccess: anchor-independent sensitive segments', () => {
     }
   });
 
-  it('outranks every allow rule: config allowedDirs, autoAllowRoots, task allowedDirs and the workspace', () => {
+  it('outranks every allow rule: globalAllowedDirs, task allowedDirs and the workspace', () => {
     const result = decideAccess({
       path: join(outside, '.ssh', 'id_rsa'),
       access: 'read',
       userHome: home,
-      configAllowedDirs: [outside],
-      autoAllowRoots: [outside],
+      globalAllowedDirs: [outside],
       taskWorkspace: outside,
       taskAllowedDirs: [outside],
     });
@@ -607,12 +588,12 @@ describe("decideAccess: wayang's own paths are released (0.8.3)", () => {
     expect(result.sensitive).toBeUndefined();
   });
 
-  it('the release is not overridable-by-accident: configAllowedDirs covering it still allows', () => {
+  it('the release is not overridable-by-accident: globalAllowedDirs covering it still allows', () => {
     const result = decideAccess({
       path: join(home, '.wayang', 'tmp', 'a.txt'),
       access: 'write',
       userHome: home,
-      configAllowedDirs: [join(home, '.wayang')],
+      globalAllowedDirs: [join(home, '.wayang')],
     });
     expect(result.decision).toBe('allow');
     expect(result.matchedRule).toBe('config-allowed');
@@ -725,8 +706,7 @@ describe('decideAccess: sensitiveMode', () => {
       userHome: home,
       taskWorkspace: home,
       taskAllowedDirs: [home],
-      configAllowedDirs: [home],
-      autoAllowRoots: [home],
+      globalAllowedDirs: [home],
     };
     for (const mode of ['ask', 'deny'] as const) {
       for (const access of ['read', 'write'] as const) {
@@ -799,21 +779,22 @@ describe('allowReadWithinHome', () => {
       path: join(home, 'docs'),
       access: 'read',
       userHome: home,
-      configAllowedDirs: [join(home, 'docs')],
+      globalAllowedDirs: [join(home, 'docs')],
       allowReadWithinHome: false,
     });
     expect(inAllowed.decision).toBe('allow');
     expect(inAllowed.matchedRule).toBe('config-allowed');
 
+    // A configured dir OUTSIDE home is just as silent.
     const inRoot = decideAccess({
       path: outside,
       access: 'read',
       userHome: home,
-      autoAllowRoots: [outside],
+      globalAllowedDirs: [outside],
       allowReadWithinHome: false,
     });
     expect(inRoot.decision).toBe('allow');
-    expect(inRoot.matchedRule).toBe('auto-allow-root');
+    expect(inRoot.matchedRule).toBe('config-allowed');
   });
 
   it('false: a read outside home is the ordinary outside-all ask either way', () => {

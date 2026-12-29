@@ -69,6 +69,7 @@ vi.mock('lucide-react', () => ({
   EyeOffIcon: () => <span data-icon="eye-off" />,
   Maximize2Icon: () => <span data-icon="maximize" />,
   ChevronRightIcon: () => <span data-icon="chevron" />,
+  CircleHelpIcon: () => <span data-icon="circle-help" />,
 }));
 
 import { utf8ByteLength, type ReasoningEffort } from '@wayang-ai/protocol';
@@ -398,20 +399,20 @@ describe('puppet defaults form values', () => {
     worker: { maxConcurrency: 3, maxTurns: 12, toolChoice: 'auto' },
   };
 
-  it('round-trips worker defaults; empty maxTurns / unset toolChoice are removed', () => {
-    expect(puppetDefaultsForm(config.worker)).toEqual({ maxConcurrency: '3', maxTurns: '12', toolChoice: 'auto' });
-    const next = applyPuppetDefaultsForm(config, { maxConcurrency: '5', maxTurns: '', toolChoice: '__unset__' });
-    expect(next.worker).toEqual({ maxConcurrency: 5, maxTurns: undefined, toolChoice: undefined });
-    expect(JSON.parse(JSON.stringify(next.worker))).toEqual({ maxConcurrency: 5 });
-    expect(puppetDefaultsForm(undefined)).toEqual({ maxConcurrency: '', maxTurns: '', toolChoice: '__unset__' });
+  it('round-trips worker defaults; empty maxTurns / unset toolChoice are removed; maxConcurrency is left alone', () => {
+    // 最大并发不归这张表（issue #163：它是全局槽位，在高级页改）——表单看不到它，也不碰它。
+    expect(puppetDefaultsForm(config.worker)).toEqual({ maxTurns: '12', toolChoice: 'auto' });
+    const next = applyPuppetDefaultsForm(config, { maxTurns: '', toolChoice: '__unset__' });
+    expect(next.worker).toEqual({ maxConcurrency: 3, maxTurns: undefined, toolChoice: undefined });
+    expect(JSON.parse(JSON.stringify(next.worker))).toEqual({ maxConcurrency: 3 });
+    expect(puppetDefaultsForm(undefined)).toEqual({ maxTurns: '', toolChoice: '__unset__' });
   });
 
-  it('validates both numbers', () => {
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '', toolChoice: 'auto' })).toBeNull();
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '2.5', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
-    expect(() => applyPuppetDefaultsForm(config, { maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toThrow(/最大并发/);
+  it('validates the number it still owns', () => {
+    expect(puppetDefaultsFormProblem({ maxTurns: '', toolChoice: 'auto' })).toBeNull();
+    expect(puppetDefaultsFormProblem({ maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
+    expect(puppetDefaultsFormProblem({ maxTurns: '2.5', toolChoice: 'auto' })).toMatch(/最大轮数/);
+    expect(() => applyPuppetDefaultsForm(config, { maxTurns: '0', toolChoice: 'auto' })).toThrow(/最大轮数/);
   });
 });
 
@@ -623,15 +624,15 @@ describe('WorkerForm', () => {
 });
 
 describe('PuppetDefaultsForm', () => {
-  it('renders the three defaults and reports edits', () => {
+  it('renders the two defaults and reports edits', () => {
     const onChange = vi.fn();
-    render(<PuppetDefaultsForm value={{ maxConcurrency: '3', maxTurns: '', toolChoice: '__unset__' }} onChange={onChange} />);
-    expect(labels()).toEqual(['最大并发', '最大轮数', '工具选择']);
-    expect(inputFor('最大并发').value).toBe('3');
-    typeInto(inputFor('最大并发'), '6');
-    expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '6', maxTurns: '', toolChoice: '__unset__' });
+    render(<PuppetDefaultsForm value={{ maxTurns: '12', toolChoice: '__unset__' }} onChange={onChange} />);
+    expect(labels()).toEqual(['最大轮数', '工具选择']);
+    expect(inputFor('最大轮数').value).toBe('12');
+    typeInto(inputFor('最大轮数'), '6');
+    expect(onChange).toHaveBeenCalledWith({ maxTurns: '6', toolChoice: '__unset__' });
     choose(selectFor('工具选择'), 'required');
-    expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '3', maxTurns: '', toolChoice: 'required' });
+    expect(onChange).toHaveBeenCalledWith({ maxTurns: '12', toolChoice: 'required' });
   });
 });
 

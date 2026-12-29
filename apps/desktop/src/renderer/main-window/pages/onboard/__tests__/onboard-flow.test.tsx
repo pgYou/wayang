@@ -63,6 +63,7 @@ vi.mock('lucide-react', () => {
     PlusIcon: Icon,
     Trash2Icon: Icon,
     LoaderIcon: Icon,
+    CircleHelpIcon: Icon,
   };
 });
 

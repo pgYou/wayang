@@ -138,8 +138,8 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
           <Input id={id} allowClear value={value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false} onChange={(e) => set({ name: e.target.value })} />
         )}
       </FormField>
-      {/* 三个数字字段各占一行；上下文窗口带常用档位的快捷选项。 */}
-      <FormField label="上下文窗口（tokens）" hint="留空按 256K">
+      {/* 三个数字字段各占一行；上下文窗口带常用档位的快捷选项。「是什么」放标签旁的说明入口，控件下只留「怎么填」。 */}
+      <FormField label="上下文窗口（tokens）" help="模型一次最多能处理多少内容，含对话和工具输出。" hint="留空按 256K">
         {(id) => (
           <div className="flex flex-wrap items-center gap-2">
             <Input id={id} fieldSize="sm" inputMode="numeric" value={value.contextWindowTokens} disabled={disabled} onChange={(e) => set({ contextWindowTokens: e.target.value })} />
@@ -158,7 +158,7 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
           </div>
         )}
       </FormField>
-      <FormField label="最大输出 tokens">
+      <FormField label="最大输出 tokens" help="单次回复的长度上限，留空由模型服务决定。">
         {(id) => <Input id={id} fieldSize="sm" inputMode="numeric" value={value.maxOutputTokens} disabled={disabled} onChange={(e) => set({ maxOutputTokens: e.target.value })} />}
       </FormField>
       {/* 温度不填时 core 不会把它发给模型服务——用哪家的默认值由服务端定，所以只能手输。 */}

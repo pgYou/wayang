@@ -46,7 +46,7 @@ export function RequestParamsRow({ config, commit, role, label = '额外请求�
 
   return (
     <SettingsRow data-testid={testId}>
-      <FormField label={label} hint="原样发给厂商的 JSON 对象，留空不发送。各家思考开关的写法见配置指南。">
+      <FormField label={label} help="原样并入发给模型服务的请求体，留空不发送；同名参数以这里为准。">
         {(id) => (
           <Textarea
             id={id}

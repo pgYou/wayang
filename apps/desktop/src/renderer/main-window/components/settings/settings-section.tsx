@@ -2,7 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { Card } from '@/renderer/shared/components/ui/card';
 import { Label } from '@/renderer/shared/components/ui/label';
 import { cn } from '@/renderer/shared/lib/cn';
-import { RestartBadge } from './field-controls';
+import { HelpHint, RestartBadge } from './field-controls';
 
 /**
  * 分区大标题：设置页每一节的标题都用它——字号 / 字重 / 行高 / 左右留白只在
@@ -72,11 +72,12 @@ export function SettingsRow({ className, ...props }: HTMLAttributes<HTMLDivEleme
   return <div className={cn('flex flex-col gap-3 p-4', className)} {...props} />;
 }
 
-/** 行内字段标签（可选重启徽标）。 */
-export function FieldLabel({ children, restart, className }: { children: ReactNode; restart?: boolean; className?: string }) {
+/** 行内字段标签（可选说明入口与重启徽标）。 */
+export function FieldLabel({ children, restart, help, className }: { children: ReactNode; restart?: boolean; help?: ReactNode; className?: string }) {
   return (
     <div className={cn('flex items-center gap-2', className)}>
       <Label>{children}</Label>
+      {help !== undefined && <HelpHint content={help} />}
       {restart && <RestartBadge />}
     </div>
   );

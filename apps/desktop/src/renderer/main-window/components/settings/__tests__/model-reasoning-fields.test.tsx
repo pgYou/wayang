@@ -23,6 +23,7 @@ vi.mock('@/renderer/shared/components/ui/button', () => ({
 
 vi.mock('lucide-react', () => ({
   ChevronRightIcon: () => <span data-icon="chevron" />,
+  CircleHelpIcon: () => <span data-icon="circle-help" />,
 }));
 
 import { ModelReasoningFields } from '../model-reasoning-fields';

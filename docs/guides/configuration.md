@@ -207,18 +207,17 @@ wayang 启动时按下面的顺序找配置：
 
 `permission` 子字段（全部可选，相对路径以你的 home 目录解析）：
 
-- `allowedDirs: string[]`：读写都始终允许的目录。
-- `autoAllowRoots: string[]`：额外免审批放行的根目录。
+- `globalAllowedDirs: string[]`：所有 worker、所有任务读写都免审批的目录（桌面设置页「权限 → 共享访问目录」）。只是路径维的放行——命令本身做什么（跑解释器、联网、危险命令）照常审批，和工作区一样。它是 add_task `allowedDirs` 的全局版：那个只给单个任务。由等价的旧键 `allowedDirs` / `autoAllowRoots` 合并而来（issue #163）：两个旧键在加载时自动折叠进这个键，配置文件不必手改。
 - `sensitiveDirs: string[]`：追加到内置敏感目录列表（内置项不可移除），命中时按 `sensitiveMode` 处理。
 - `sensitiveMode`：`'ask'`（默认，命中即请求 controller 审批）或 `'deny'`（直接拒绝，从不询问）。
 - `approvalMemory`：`'task'`（默认，同一任务内已批准的读路径不再重复询问）或 `'off'`。
 - `extraWorkspaceRoots: string[]`：add_task 声明的工作区（`workspace` 参数）允许落在 home 之外的根目录，默认空（仅 home 内）。给仓库统一放在 home 之外的部署用（如 `/codev`）。生效时启动会提示一次，且每次经由它放行的工作区都会写入会话审计日志（`audit: "workspace"`）；敏感目录列表仍优先生效。
 
-`workspace` 与 `allowedDirs` 的校验差异（两者都只收 home 内路径，`extraWorkspaceRoots` 是共同的例外出口）：
+`workspace` 与任务级 `allowedDirs`（add_task 参数，不是上面的 `globalAllowedDirs`）的校验差异（两者都只收 home 内路径，`extraWorkspaceRoots` 是共同的例外出口）：
 
 - `workspace` 是任务的执行根：归一化（含软链解析）后必须位于 home 内或某个 `extraWorkspaceRoots` 根下，且不得命中敏感目录列表；不在范围内时直接拒绝创建任务，也不会创建目录。任务工作区内的读写按"工作区内"放行。
-- `allowedDirs` 是任务工作区之外的补充授权：逐条校验（home 内、不碰敏感列表），一条非法即整单拒绝；授予的目录享受与工作区同级的放行，但敏感目录列表同样优先。
-- 需要让任务访问工作区以外的目录，用 `allowedDirs`，不要试图把工作区指到别处。
+- 任务级 `allowedDirs` 是任务工作区之外的补充授权，只给这一个任务：逐条校验（home 内、不碰敏感列表），一条非法即整单拒绝；授予的目录享受与工作区同级的放行，但敏感目录列表同样优先。
+- 需要让某一个任务访问工作区以外的目录，用 add_task 的 `allowedDirs`，不要试图把工作区指到别处；要让所有任务都放行，配 `permission.globalAllowedDirs`。
 
 ### logging
 
@@ -357,7 +356,7 @@ controller 与 puppet worker 共用同一套上下文压缩（0.9.9 的 #90 / #9
 
 - 定并发数：`worker.maxConcurrency` 是全局上限——最多同时跑几个 worker，与 worker 个数无关。受机器与 provider 限流约束，建议从 3 起，看到限流报错再调。
 - 给 worker 加能力：把标签写进 `capabilities`（如 `"test"`、`"docs"`），并在 `description` 里说清楚，controller 按这些信息决定把任务分给谁。
-- 限制可见目录：用 `permission.allowedDirs`（始终允许）与 `permission.sensitiveDirs`（命中需审批）。敏感目录列表优先级高于一切 allow 规则，只能选"问"或"拒"（`sensitiveMode`）。
+- 限制可见目录：用 `permission.globalAllowedDirs`（所有任务读写免审批）与 `permission.sensitiveDirs`（命中需审批）。敏感目录列表优先级高于一切 allow 规则，只能选"问"或"拒"（`sensitiveMode`）。只给单个任务放行用 add_task 的 `allowedDirs`。
 - 让 add_task 的工作区落在 home 外：`permission.extraWorkspaceRoots` 列出根目录（如 `/codev`），声明的 `workspace` 指向其内路径才放行；默认一律拒绝并提示改用 `allowedDirs`。
 - controller 与 worker 用不同模型：定义两个 provider 与两个 `models` 条目，分别用 `controller.model` 与 `worker.model` 引用：
 

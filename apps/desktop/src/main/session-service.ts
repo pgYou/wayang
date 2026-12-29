@@ -275,7 +275,7 @@ export class SessionService {
     if (!running) {
       // First boot (onboard) or a dead server: boot with the new config.
       if (host && host.currentPhase !== 'fatal' && host.currentPhase !== 'stopped') {
-        throw new Error(`server 正在自愈（phase: ${host.currentPhase}），请稍候再保存`);
+        throw new Error(`应用内核正在自愈（phase: ${host.currentPhase}），请稍候再保存`);
       }
       const bootOptions = { ...this.hostOptions() };
       if (host?.currentSessionId) bootOptions.session = `resume:${host.currentSessionId}`;

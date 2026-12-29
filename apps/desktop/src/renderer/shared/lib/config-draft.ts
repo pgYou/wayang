@@ -260,7 +260,7 @@ export function setWorkerEntryEnabled(config: WayangConfig, id: string, enable: 
 
 /* ------------------------------ 权限 ------------------------------ */
 
-type PermissionListKey = 'allowedDirs' | 'autoAllowRoots' | 'sensitiveDirs' | 'extraWorkspaceRoots';
+type PermissionListKey = 'globalAllowedDirs' | 'sensitiveDirs' | 'extraWorkspaceRoots';
 
 /** 权限配置里字符串数组类字段的统一 setter（允许传入的目录文本已按行拆分）。 */
 export function setPermissionList(config: WayangConfig, key: PermissionListKey, dirs: string[]): WayangConfig {
@@ -298,6 +298,14 @@ export function setSkillsDirs(config: WayangConfig, skillsDirs: string[]): Wayan
   if (skillsDirs.length === 0) delete next.skillsDirs;
   else next.skillsDirs = skillsDirs;
   return next;
+}
+
+/**
+ * 最大并发（`worker.maxConcurrency`，issue #163）：所有 worker 类型共用的全局并发槽位，
+ * 所以在高级页「运行参数」里改，不在 Puppet 卡上。热生效——走 update_worker_settings。
+ */
+export function setWorkerMaxConcurrency(config: WayangConfig, maxConcurrency: number): WayangConfig {
+  return { ...config, worker: { ...config.worker, maxConcurrency } };
 }
 
 export function setIdleTimeoutMs(config: WayangConfig, idleTimeoutMs: number | undefined): WayangConfig {
