@@ -6,7 +6,7 @@
  * subscribers.
  */
 
-import type { TaskDetail, ControllerSignal } from '@wayang-ai/protocol';
+import type { TaskDetail, ControllerSignal, ConversationEntry } from '@wayang-ai/protocol';
 
 // ---------------------------------------------------------------------------
 // Hook declarations
@@ -36,6 +36,10 @@ export interface HookMap {
 
   // --- Signal lifecycle ---
   'signal:enqueued': { signal: ControllerSignal };
+
+  // --- Conversation lifecycle ---
+  /** Formal entries just appended to a conversation list (issue #158 protection release). */
+  'conversation:appended': { entries: ConversationEntry[] };
 }
 
 // ---------------------------------------------------------------------------

@@ -9,7 +9,8 @@ import { resolveSkillDirs } from './skills/skill-dir';
 import { readSessionUnfinishedTasks } from '../infra/session-helpers';
 import { SessionLock } from '../infra/session-lock';
 import { join } from 'node:path';
-import type { ConversationIndex, TurnView, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import type { ConversationIndex, ConversationEntry, TurnView, StoragePaths, WayangConfig, WorkspacePolicy } from '@wayang-ai/protocol';
+import { isMessageUuid } from '@wayang-ai/protocol';
 import type { ControllerReadLimit } from './agents/utils/turn-read-budget';
 
 /** Parameters for Supervisor initialization. */
@@ -261,6 +262,11 @@ export class Supervisor {
       this.signalQueue.restore(),
     ]);
 
+    // Issue #158 §4.3: with the session lock held and both files loaded, rule
+    // on every UUID-bearing input signal against the formal user rows before
+    // the controller loop starts and submits open.
+    this.signalQueue.reconcileUserUuids(readCommittedUserUuids(this.ctx.persistence.controllerConversation.readAll()));
+
     // Inject the previous-session-tasks signal so the controller can decide
     // whether to re-dispatch. Workers are NOT auto-resumed (recoverCrashedTasks
     // already marked running tasks as failed).
@@ -358,4 +364,17 @@ export class Supervisor {
     // no-op error listeners instead of crashing the exit flow.
     await this.ctx.closeLogger();
   }
+}
+
+/**
+ * uuid → text of every formal user row whose UUID is a canonical message UUID
+ * (issue #158). Built once at restore from the loaded conversation scan; the
+ * queue extends it from `conversation:appended` afterwards.
+ */
+function readCommittedUserUuids(entries: readonly ConversationEntry[]): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.type === 'user' && isMessageUuid(entry.uuid)) index.set(entry.uuid, entry.message.content);
+  }
+  return index;
 }
