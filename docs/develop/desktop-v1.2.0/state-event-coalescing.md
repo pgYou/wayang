@@ -1,234 +1,118 @@
-# 方案设计：#158 发送消息「待处理→转正」闪现 —— STATE_EVENT 扇出合并
+# #158 发送即显示正文，复用用户消息 UUID
 
-- 基线：`main @ b20c5ec`（release/desktop/1.2.0 线）
-- issue：#158「desktop 发送消息必现『待处理→转正』闪现：STATE_EVENT 逐条扇出无合并」（OPEN，无评论）
-- 性质：只读调查 + 方案设计；未改任何产品文件。所有 file:line 均在基线上核对。
-- 硬约束遵守：未做负载实验、未切分支、未 commit。
+[Issue #158](https://github.com/pgYou/wayang/issues/158) · Desktop 1.2.0 · 方案待复核 · 基线 `e00b21a`
 
----
+按下发送时，桌面端在第一次异步等待前把正文插入时间线。Server 后续发来的排队信号、提交确认和正式记录都指向同一条消息。用户看到正文一次，只有排队、失败等状态和消息在会话中的最终位置会更新。
 
-## 0. 结论摘要
+## 1. 一条消息的身份
 
-1. **成因核实**：发送一条消息，server 在**同一个同步段**（一个宏任务 + 其微任务链）内连续发出 4 条 `STATE_EVENT`：`signals=[unread]` → `signals=[read]` → `busy=true` → `conversation.appended`。三层（server→main→renderer）逐条转发、零合并，renderer 每条 IPC 各自 `applyState`→`notifySlice`→React 同步重渲染，因此「待处理行出现 → 消失 → 正式行出现」确定性跨帧闪现。
-2. **推荐方案 A：server 扇出层（`wayang-server.ts` SUBSCRIBE 回调处）做「同一事件循环 turn 内」的 coalescing**：快照字段按 `subscriptionId` last-write-wins，列表字段 delta 只延后、**绝不合并/丢弃**，flush 用 `setImmediate`。一处改动（core），desktop main / renderer / protocol / CLI 零改动。idle 发送时 `unread` 中间态在被发出前就被 `read` 覆盖 → 待处理行**根本不会被渲染**。
-3. 改动面预估：core 1 个文件 + 1 个小 helper（约 60–80 行）+ 单测 1 个文件；renderer 0 行。
-4. 残余：合并后 renderer 仍可能把同一批 3 条 IPC 分帧处理，中间帧为「无待处理 + busy 圆点」（与 TUI 行为一致，非回归）。彻底单帧需 renderer 侧帧级微批（方案 B），建议与 #146 一并评估，**本期不做**。
+例如，用户在会话 S 发送「帮我检查这个方案」。桌面生成消息 UUID U，Server 给信号分配 `sig-42`。下表用 U 代替完整 UUID。
 
----
-
-## 1. 原始诉求（issue #158 摘要）
-
-- 现象：发送任意消息，列表先渲染半透明「待处理」行，随后消失、正式行出现；空闲时必现、肉眼可见。
-- 根因（1.1.1 调查）：「待处理」行是 server `signalQueue` 中 unread signal 的投影，不是乐观渲染；入队同一同步点就发出 unread `STATE_EVENT`；read/append 两条要等轮次初始化完成才发；三层逐条转发零合并。
-- 建议修法：server 扇出层对同一 `(target, path)` 的 `STATE_EVENT` 按宏任务合并、只发最新快照；忙碌排队语义不变。**不建议**入队即 append user 行（破坏 turn 身份盖章与「一次唤醒=一轮」读预算不变量）；不建议 renderer 乐观回显 + 去重。
-- 关联：#146（列表虚拟化/卡顿）互补。
-
----
-
-## 2. 链路核查（基线 b20c5ec）
-
-### 2.1 发送侧（renderer → main → server）
-
-| 步骤 | 位置 | 说明 |
+| 阶段 | 数据 | 用途 |
 |---|---|---|
-| composer 提交 | `apps/desktop/src/renderer/main-window/pages/chat/parts/composer.tsx:100-105` | `submit` 只做 `clearComposerDraft()` + `onSubmit(text)`；**无乐观回显**，列表完全由 STATE_EVENT 驱动 |
-| server 命令入口 | `packages/core/src/server/wayang-server.ts:245-250` | `SUBMIT_INPUT` → `supervisor.signalQueue.enqueue({source:'user', type:'input'})` → `sessionManager.onUserInput(text)`，全同步 |
+| 本地回显 | 会话 S、`uuid=U`、正文 | 立即显示，记录发送顺序和本次尝试 |
+| 现有 `sendInput` → `submit_input` | `{ text, uuid?: U }` | 传递正式用户行将使用的 UUID |
+| 用户输入信号 | `id=sig-42`，`payload={text, uuid: U}` | 队列用信号 ID 管理生命周期，桌面用 U 匹配排队状态 |
+| 用户正式行 | `UserEntry.uuid=U` | 会话追加、分页、重放和界面去重共用已有字段 |
 
-### 2.2 server 发射点：4 条 STATE_EVENT 在同一同步段连发（已核）
+- 桌面用 `crypto.randomUUID()` 生成 UUID v4。Server 对显式传入的值校验规范格式和长度，空值、非法值明确拒绝。旧调用省略时沿用当前 `generateId('u')` 回退路径。历史 UUID 保持可读。
+- 对账键为 **当前会话 + UUID**。两次主动发送相同正文生成两个 UUID。重试携带原 UUID 和原提交正文。冲突校验比较提交时已确定的文本，保留空白与换行语义。
+- 沿用现有会话连接确定 RPC 的目标会话。桌面 IPC 在请求时附带预期会话身份，主进程核对后固定连接，重试也只能发回原会话。懒创建期间先用本地视图身份归组，创建成功再整体绑定实际会话。
+- `InputSignalPayload` 新增可选 `uuid`。用户输入转换时沿用 `payload.uuid`，缺省时再生成。队列的递增信号 ID、每轮共用的 `turnId` 和 `causationId` 分别用于信号与轮次追踪。一个消费批次里的多条用户消息各有自己的 UUID。
 
-```
-SUBMIT_INPUT handler（宏任务）
-└ enqueue()                               signal-queue.ts:50-99
-   ├ state.append('signals', full)         signal-queue.ts:87  → base-state.ts:106,108 notify('append')
-   │                                                        → wayang-server.ts:209-211 rpc.notify  【#1 signals=[…unread]】
-   ├ resolveWait()                          signal-queue.ts:92-95   ← 把 loop 的 await 续体排入微任务
-   └ hooks.emit('signal:enqueued')          signal-queue.ts:98
-（handler 返回；微任务）
-loop 续体（无 await 直至 dequeue）           controller-loop.ts:148 → :81 while → :98 compaction gate（同步判断）→ :123
-└ dequeueUnread()                          signal-queue.ts:101-119
-   ├ sig.status = 'read'                   signal-queue.ts:108-110
-   └ state.set('signals', trimWindow(all)) signal-queue.ts:113  → base-state.ts:75-80 notify('set')
-                                                          → wayang-server.ts:210 rpc.notify        【#2 signals=[…read]】
-└ controllerAgent.run(signals)             controller-loop.ts:136 → turn-run.ts:26-44
-   ├ state.set('dynamicState.busy', true)  turn-run.ts:39                                        【#3 busy=true】
-   └ _run(): beginTurn → appendEntries     turn-run.ts:64-83 → agent-state.ts:113-125
-     └ emitList(CONVERSATION_PATH, {appended}) agent-state.ts:123 → wayang-server.ts:201    【#4 conversation.appended=[user]】
-```
+相关代码见 [输入信号](../../../packages/protocol/src/types/signal.ts)、[UserEntry](../../../packages/protocol/src/types/conversation.ts)、[转换器](../../../packages/core/src/services/agents/utils/signal-to-entry.ts) 和 [轮次执行](../../../packages/core/src/services/agents/controller-agent/turn-run.ts)。
 
-关键事实：
-- `enqueue` 内 `resolveWait()` 是**同步**调用（`signal-queue.ts:92-95`），loop 的 `await signalQueue.waitForSignal()`（`controller-loop.ts:148`）续体是微任务；从续体到 `dequeueUnread()` 之间没有真实 `await`（`controller-loop.ts:98-123` 只做同步判断，已核）。因此 #1 与 #2/#3/#4 **处于同一宏任务的微任务链内**。
-- `dequeueUnread` 的注释明说「Trim and status change land in ONE snapshot write」（`signal-queue.ts:112-113`）——server 内部已把 unread→read 合成一次写，但 unread 那次写（`:87`）已经单独扇出。
-- 这 4 条的 payload：#1/#2 目标 `signalQueue:signals`（快照字段，整体覆盖）；#3 `controllerAgent:dynamicState.busy`（快照字段）；#4 `controllerAgent:conversation`（**列表字段，delta**，`{appended:[…]}`）。
+## 2. 发送与入队前去重
 
-### 2.3 扇出三层逐条转发（已核）
+### 桌面端
 
-| 层 | 位置 | 行为 |
-|---|---|---|
-| server RPC | `packages/protocol/src/rpc/rpc-server.ts:33-35` → `transport.ts:155-162` | `notify` = 一次 `writable.write(LineCodec.encode(msg))`，每条一行、各自独立写出 |
-| main 接收 | `packages/protocol/src/rpc/transport.ts:135-137` | stdout `data` chunk 内按行**同步逐条** `onMessage`（同 chunk 则同 tick，但 chunk 边界不受控，**不能依赖**） |
-| main 分发 | `packages/protocol/src/rpc/rpc-client.ts:147-153` | `rpc.on(STATE_EVENT)` → `entry.data = params.data` → 逐 listener 同步回调 |
-| main → renderer | `apps/desktop/src/main/server-process-host.ts:485-489`（快照切片）、`:313-319`（worker 会话） → `session-service.ts:372-374` `webContents.send(IPC_SUBSCRIBE.state, payload)` | **每条事件一次 `webContents.send`**，无合并 |
-| renderer | `apps/desktop/src/preload/index.ts:54,60-61` → `store.ts:187-190` `bridge.onState → applyState` → `store.ts:95-105` 写 slice + `notifySlice` → `store.ts:218-223` `useSyncExternalStore` | **每条 IPC = 一次 `applyState` = 一次 React 同步重渲染** |
+1. **同步**取出实际发送的文本，生成 U，保存本地待发项并清空输入框。桌面如果已知 Controller 正在生成或压缩，这一项从第一帧就按本地待处理信号投影，放入待处理分区。首页空态判断、贴底滚动、排队计数都使用合成后的时间线。
+2. **异步**进入 [submitInput](../../../apps/desktop/src/renderer/shared/lib/session-lazy.ts)。同一懒新会话的连续输入共享一次建会话与初始化，按点击顺序派送。切换会话后，异步完成回调只更新原视图对应的待发项。
+3. 主进程等待真实的 `submit_input` RPC，并把接收结果或错误传回 Renderer。当前 [IPC 入口](../../../apps/desktop/src/main/session-service.ts) 调用的 [远端 enqueue](../../../packages/core/src/client/remote-supervisor.ts) 会丢弃 Promise，实施时给桌面提供可等待的调用路径。仍使用同一个 RPC 方法。
+4. 为支持桌面进程重启，首次发 RPC 前由主进程按会话原子保存待发项（U、原文、顺序）。写失败时保留本地失败行。确认正式记录后清理。重启时从原会话恢复并先对账。建会话完成前关闭窗口的输入按本地草稿处理，恢复时需要确定目标会话。
 
-> 与 1.1.1 调查的差异：`store.ts` 已从聚合 `useState` 改为 `useSyncExternalStore` 分片订阅（`store.ts:1-17` 类注释），但「逐条 apply、各自 commit」的语义未变（`:95-105`, `:203-205`）。
+### Server 接收
 
-### 2.4 renderer 两次渲染的精确成因（已核）
+在 [SUBMIT_INPUT](../../../packages/core/src/server/wayang-server.ts) 校验完成之后、调用 [SignalQueue.enqueue](../../../packages/core/src/services/signal/signal-queue.ts) 之前查重。整个查重和写入过程受单会话写入锁保护，进程内同步完成检查与占位。若引入异步 I/O，同键并发请求共享第一笔未完成的提交，正文冲突直接拒绝。
 
-- 待处理行渲染：`store.ts:366-374` `buildUnreadSignalItems` 过滤 `status==='unread'` → `chat-area.tsx:101-103` `useMemo` → `chat-area.tsx:295-304`（`PendingDivider` `:297`、`data-testid="pending-item"` `:299`，`opacity-60`）。
-- 正式行渲染：`SLICE.conversation` 的 `appended` 经 `applyConversationEvent`（`packages/shared/src/conversation-stream.ts:59-62`，按 uuid 去重接尾）→ `chat-area.tsx:64-67` `buildConversationItems`。
-- 两者订阅**不同 slice**（`signals` vs `conversation`），各自被不同 IPC 触发：收到 #1 → 待处理行出现（帧 n）；收到 #2 → 待处理行消失（帧 n+1）；收到 #4 → 正式行出现（帧 n+2）。#1→#4 之间隔着 2 次 IPC 跳 + 3 条消息各自独立派发，极易跨帧，故「必现」。
-- busy 圆点（`chat-area.tsx:215`，`showBusy = (busy || compacting) && !liveHasOutput && !compaction`）在 #3 后出现，不影响闪现分析。
-
----
-
-## 3. 方案设计
-
-### 3.1 候选方案对比
-
-| 方案 | 位置 | 能否确定性消除闪现 | 改动面 | 主要问题 |
-|---|---|---|---|---|
-| **A. server 扇出层 coalescing（推荐）** | `wayang-server.ts:196-211, 226-241` + 小 helper | **是**：idle 发送时 unread 在发出前被 read 覆盖 | core 1 文件 + helper ≈60-80 行 + 单测 | 引入 ≤1 个事件循环 turn 的扇出延迟；需保证 flush 不早于 SUBSCRIBE 响应 |
-| B. renderer store 帧级微批（rAF 合并 `notifySlice`） | `store.ts:95-105, 203-205` | 部分：能合并同帧内到达的多条 IPC，但 IPC 到达时刻不受 renderer 控制 | renderer 1 文件，但 `store.test.ts`/`store-render.test.tsx` 的同步断言需改 | 所有状态更新（含 streaming）多一帧延迟；不解决「server 本就不该发 unread 中间态」 |
-| C. main 侧合并（`RemoteStateStore` listener → `sendState`） | `server-process-host.ts:485-489` | **否**：取决于 4 行是否落在同一 stdout chunk（`transport.ts:135-137`），不可控 | 与 A 相当 | 不确定性，否决 |
-| D. 入队即 append user 行 / renderer 乐观回显 | — | 是 | 大 | issue 已否决：破坏 `turn-run.ts:57-83` turn 身份盖章与 `:75-77` 读预算不变量；回显需去重 |
-
-### 3.2 方案 A 详细设计
-
-**合并器 `StateEventFanout`**（建议新文件 `packages/core/src/server/state-event-fanout.ts`，或内联在 `wayang-server.ts`）：
-
-```ts
-// 伪代码
-type Pending = { subscriptionId: string; payload: Record<string, unknown>; coalescable: boolean };
-class StateEventFanout {
-  private queue: Pending[] = [];          // 保序列表
-  private index = new Map<string, Pending>(); // 仅 coalescable 项入索引
-  private scheduled = false;
-  constructor(private readonly notify: (p: Record<string, unknown>) => void) {}
-
-  push(subscriptionId: string, payload: Record<string, unknown>, coalescable: boolean): void {
-    if (coalescable) {
-      const prev = this.index.get(subscriptionId);
-      if (prev) { prev.payload = payload; return; }   // last-write-wins，位置保持在首次插入处
-    }
-    const item = { subscriptionId, payload, coalescable };
-    this.queue.push(item);
-    if (coalescable) this.index.set(subscriptionId, item);
-    if (!this.schedule) { this.scheduled = true; setImmediate(() => this.flush()); }
-  }
-  private flush(): void {
-    this.scheduled = false;
-    const batch = this.queue; this.queue = []; this.index.clear();
-    for (const item of batch) this.notify(item.payload);
-  }
-}
-```
-
-**接入点（`wayang-server.ts`）**：
-- `:196-202` list 订阅回调：`opening` 逻辑不变；后续事件 `fanout.push(subscriptionId, params, /* coalescable */ false)`。
-- `:209-211` 快照订阅回调：`fanout.push(subscriptionId, params, /* coalescable */ true)`。
-- `:231-239` `worker:removed` closing 事件：`fanout.push(id, params, false)` —— **必须走同一队列**，否则 closing 会抢在尚未 flush 的 delta 之前发出，破坏「closing 在最后」的顺序（`wayang-server.ts:223-225` 注释里的契约）。
-- 其它直接 `rpc.notify` 的非 STATE_EVENT 通知不受影响（本方案只处理 STATE_EVENT）。
-
-**为什么 flush 必须是 `setImmediate`（或 `setTimeout(0)`）而不是 `queueMicrotask`**：
-- `enqueue` 内 `resolveWait()` 已把 loop 续体排入微任务队列（`signal-queue.ts:92-95`）。若 flush 用微任务，它会在 `enqueue` 返回时立刻执行（早于 loop 续体），此时 #2 还未产生 → 合并失效，unread 照样发出。
-- `setImmediate` 在 check 阶段执行，晚于本轮全部微任务 → #1~#4 均已入队，#1 被 #2 覆盖。
-- 同时 `setImmediate` **晚于** `rpc-server.handleRequest` 的响应写出（`:36-54`，`await handler` 后在微任务内 `transport.send(response)`），因此 SUBSCRIBE 响应必然先于首批 flush 到达；客户端 `rpc-client.ts:188-193` 收到响应后才建立 `byId` 映射，`:148-149` 对未知 `subscriptionId` 直接丢弃 —— **若 flush 早于响应，事件会被静默丢弃**。这是选 `setImmediate` 的第二个硬理由，必须有用例覆盖。
-- server 运行于 Electron `utilityProcess.fork`（`server-process-host.ts:389`，Node 环境）→ `setImmediate` 可用；若将来换运行时，退化为 `setTimeout(0)` 语义等价。
-
-**顺序与幂等保证**：
-- 同一 flush 批内按首次入队顺序发出：`[signals=read, busy=true, conversation.appended]`。不同 slice 在 renderer 互相独立 set，跨 slice 顺序不影响终态；但「待处理消失」先于「正式行出现」保证了不会出现「同一消息灰/正常两行并存」的中间帧。
-- 快照字段（`signals`/`busy`/`compactionQueued`/`tasks.*`）last-write-wins 后 payload 即当前值 → renderer `this.slices.set(key, update.data)`（`store.ts:102`）幂等。
-- 列表字段 delta 一律不合并：`appended`/`committed`/`pending` 保序逐条到达；renderer `applyConversationEvent` 按 uuid 去重（`conversation-stream.ts:59-62`）、`pending` 整体覆盖（`:73`）→ 幂等。
-- GET_SNAPSHOT 响应与 flush 的竞态：快照字段 flush 的值恒等于当前值（所有写路径都经队列），响应先到也是同值；列表 delta 依靠 uuid 去重 → 无「旧覆盖新」。
-
-### 3.3 与手动压缩排队、压缩生命周期临时行的交互（已核，不破坏）
-
-- `dynamicState.compactionQueued` 是快照字段（`ipc-contract.ts:59-61`），写入点 `agent-base.ts:283`（排队）/`:319`/`:331`（settle/fail），彼此相隔真实异步（轮次结束）→ 不同 turn，不会被合并；即便同 turn 合并也只是省掉一次中间态。
-- 循环门控 `hasCompactionQueued()`（`controller-loop.ts:98,146`）读进程内 state，不经扇出 → 合并不影响「本轮结束后压缩」语义。
-- 压缩标记行 `context-manager.ts:421 appendEntries([marker])` → 列表 delta → 不合并、只延后一 tick。
-- renderer 的 `useCompactionLifecycle`（`chat-area.tsx:16,135-137`，注释「ephemeral 层的一行：只由切片派生，不进 conversation」）由 `conversation.entries` + `compactionQueued` 切片派生 → 两个来源都在同一批保序到达，生命周期行最多晚一 tick 出现，状态机不变。
-- `busy` 的 `finally { set(false) }`（`turn-run.ts:45-48`）与 `set(true)`（`:39`）相隔整轮 → 不同 turn。
-
----
-
-## 4. 边界情况
-
-| 场景 | 事件序列（合并后） | 结果 |
-|---|---|---|
-| **空闲发送一条** | turn T：`#1 unread` 入队 → 微任务链产生 `#2 read`、`#3 busy`、`#4 appended` → setImmediate flush 发 `[read, busy, appended]` | 待处理行**不出现**；可能一帧「busy 圆点」后正式行出现（与 TUI 一致） |
-| **忙碌时发送**（controller 在跑） | `enqueue` 无 `resolveWait` 可触发（`signal-queue.ts:92` 条件不成立）→ 只 `#1 unread` → flush 发出 | 待处理行**正常显示**（排队语义保留）；轮次结束后 loop 继续 → `read` + `appended` 同 turn 合并 → 转正 |
-| **快速连续发送两条** | 若第二条在第一轮进行中到达（两次 IPC = 两个宏任务）：同「忙碌时发送」，正确排队；若极端同宏任务（测试才能构造）：unread 直接被 read 覆盖，直接转正，也不丢消息（`dequeueUnread` 一次取全部 unread，`signal-queue.ts:103`；`appendEntries` 一次写全部，`turn-run.ts:83`） | 无丢失、无重复 |
-| **任务取消 / 轮次失败** | `finally busy=false`（`turn-run.ts:45-48`）；loop 捕获错误（`controller-loop.ts:149-158`）。此时 `read` 已发、user 行已 `appended` → 终态一致 | 快照合并不丢任何 delta；abort 后 shutdown 时队列残留可丢弃（客户端已断） |
-| **压缩期间发送** | 冷启动/按钮压缩在门控处 `await performCompaction()`（`controller-loop.ts:113`），期间 `enqueue` 只发 `unread` → 待处理行显示（正确：controller 在忙）；压缩结束 `dequeueUnread` → `read` + `appended` 同 turn | 不破坏「压缩期间消息排队」语义 |
-| **worker 会话订阅** | `wayang-server.ts:196-202` list 字段 → `coalescable=false`，worker 的 `{pending}` patch（`agent-state.ts:155`）也只是延后一 tick | 行为零变化 |
-| **worker 移除** | closing 走队列尾部 → 在该订阅所有 delta 之后发出 | 保序 |
-| **SUBSCRIBE 后立刻变更** | 快照在 `subscribe()` 内同步取走（`wayang-server.ts:196-200`），后续事件入队；响应在微任务写出，flush 在 check 阶段 | 响应先于事件，无丢失 |
-
----
-
-## 5. 风险清单
-
-| # | 风险 | 影响 | 缓解 |
-|---|---|---|---|
-| R1 | flush 时机选错（微任务）→ 合并失效 **且** 事件早于 SUBSCRIBE 响应被客户端丢弃 | 高 | 强制 `setImmediate`；单测覆盖「SUBSCRIBE 响应先于首个事件」 |
-| R2 | 列表 delta 被误合并 | 高：丢消息/丢 committed | `coalescable` 由 `list` 标志决定，代码上不提供合并列表项的路径；单测覆盖「同 tick 内 appended+committed 两条都到达」 |
-| R3 | 现有测试假设 notify 同步到达 | 中 | 已核 `wayang-server.test.ts:152` 用 `waitFor` 轮询，容忍一 tick；其余 server 测试实现时逐个跑 |
-| R4 | 所有 STATE_EVENT 多 ≤1 个事件循环 turn 延迟（含 streaming 首字） | 低（<1ms 量级） | 不做负载实验（硬约束）；以现有 e2e/手动验收观察 |
-| R5 | renderer 仍可能把同批 3 条 IPC 分帧，出现一帧「无待处理 + busy 圆点」 | 低：与 TUI 发送后行为一致，不是「待处理→转正」闪现 | 文档化为预期；彻底单帧属方案 B，与 #146 合并评估 |
-| R6 | `index` 在 flush 中途抛异常导致 `scheduled`/`index` 状态不一致 | 低 | flush 先清状态再逐条 notify；单测覆盖 |
-| R7 | GET_SNAPSHOT/replay（`server-process-host.ts:496-501`）与 flush 竞态 | 低：快照同值、列表 uuid 去重 | 依赖既有幂等，不额外处理 |
-| R8 | `setImmediate` 依赖 Node 运行时 | 低 | server 为 utilityProcess（Node）；helper 内集中封装以便替换 |
-
----
-
-## 6. 测试计划
-
-> 硬约束：禁止编造极端场景做负载实验；以下仅功能/顺序验证。
-
-**单测（新增 `packages/core/src/server/__tests__/state-event-fanout.test.ts`）**——对 helper 直接测，不依赖真 server：
-1. 同一 tick 内同 `subscriptionId` 两条 coalescable → `notify` 只调用 1 次且 payload 为后者。
-2. 同一 tick 内不同 `subscriptionId` → 按首次入队顺序各发 1 次。
-3. 同一 tick 内同 `subscriptionId` 两条 **非** coalescable（列表 delta）→ 两条都发、保序。
-4. coalescable 先入队、其后被覆盖 → 位置仍在首次处（不被挤到列表项之后）。
-5. closing（非 coalescable）在同订阅的 delta 之后入队 → 发出顺序在其后。
-6. 第一个 `setImmediate` flush 后再入队 → 进入下一批（跨 turn 不合并）。
-7. flush 前同步抛错的 listener 不影响下一次 flush（`scheduled` 复位）。
-
-**集成（扩展 `packages/core/src/server/__tests__/wayang-server.test.ts`，复用现有 bootServer/provider 夹具 `:108-160`）**：
-8. `SUBSCRIBE signals` + `SUBSCRIBE conversation` → `SUBMIT_INPUT` → 收集 `signalQueue` 通知：idle 发送时序列中**不含** `status:'unread'` 的 user input；最终 `signals` 中该 signal 为 `read`。
-9. 同一用例断言 `conversation` 收到 `{appended:[user]}`，且到达顺序不早于 `signals=read`。
-10. 回归：现有 `:108` 用例（streams subscription events）与 `wayang-server-list.test.ts`、`rpc-client.test.ts:172-196`（RemoteStateStore）不变通过。
-
-**renderer**：无改动，`store.test.ts` / `store-render.test.tsx` 不动。
-
-**e2e**：仓库内未发现 desktop Playwright 目录（已查 `apps/desktop` 两层），不新增 e2e 框架；用手动验收清单替代：
-- 空闲发送一条：无「待处理」灰行；正式行出现。
-- busy（上一轮生成中）发送：灰行出现，轮次结束后转正。
-- 连续快速发两条：第二条排队，均不丢。
-- 压缩中（按钮触发）发送：灰行出现，压缩结束后转正；生命周期行正常。
-- 轮次失败/取消：`busy` 复位，user 行留存。
-
----
-
-## 7. 预估改动面
-
-| 文件 | 改动 |
+| 按顺序检查 | Server 行为 |
 |---|---|
-| `packages/core/src/server/state-event-fanout.ts`（新） | 合并器 ≈40 行 |
-| `packages/core/src/server/wayang-server.ts:196-211, 226-241` | 3 处 `rpc.notify` 改走 `fanout.push`；构造处传入 `rpc.notify` ≈10 行 |
-| `packages/core/src/server/__tests__/state-event-fanout.test.ts`（新） | ≈80 行 |
-| `packages/core/src/server/__tests__/wayang-server.test.ts` | +1 用例 ≈30 行 |
-| desktop main / renderer / preload / protocol / CLI / TUI | **0 行**（`apps/cli/src/client/connect.ts` 走同一 RPC，自然受益） |
+| UUID 格式错误、目标会话不符 | 明确拒绝，界面定位原行 |
+| 已有正式记录 | 核对是本会话的用户行且正文一致，返回已转正。UUID 撞到其他类型或正文不同，返回冲突 |
+| 有同 UUID 的待处理输入 | 同正文返回已有接收结果，复用原信号。不同正文返回冲突 |
+| 两处均无，恢复已完成且数据完整 | 首次接收，分配一个信号 ID，持久化带 U 的未读信号，成功后通知订阅者并唤醒 Controller |
+| 存储出错或恢复结果不确定 | 明确返回结果未知，暂停该键的重新入队，先核对磁盘 |
 
----
+**接收成功的界线是未读信号与高水位一起原子写入 `signals.json`。** 先准备下一份快照，写成功后再发布内存状态。现有状态写入会先改内存，需做写失败回滚或改为先持久化再发布。若写入结果不确定，阻止后续写入覆盖证据，重新加载后裁决。历史日志、会话标题或通知出错时，已持久化输入仍算已接收，补偿唤醒和必要的元数据，避免同键再次入队。
 
-## 8. 与 issue 原始建议的对齐与修正
+建议给带 U 的调用返回 `{ uuid, status: 'accepted' | 'committed' }`。已接收包括排队和已读待追加。ACK 只说明服务端已接收。重复命中跳过信号分配、唤醒和 `onUserInput`。未带 UUID 的旧调用保留原响应。IPC 以结构化结果区分明确拒绝、冲突和结果未知。
 
-- issue 建议「对同一 `(target, path)` 的 STATE_EVENT 按宏任务合并、只发最新快照」——**采纳**，但修正两点：(a) 合并键用 `subscriptionId`（已包含 target+path+workerId，`wayang-server.ts:189`），语义等价且更精确；(b) **列表字段（conversation）的 delta 不能合并**，只能延后并保序，否则丢消息；且必须与快照字段共用同一 flush 队列，否则会出现「正式行出现但待处理行仍在」的重复帧。
-- issue 提到「按宏任务合并」——实现上等价于「同一事件循环 turn（宏任务 + 其微任务链）」，因为 unread→read 恰好跨越 `resolveWait` 触发的微任务续体；flush 必须用 `setImmediate` 而非微任务，理由见 §3.2。
+## 3. 排队行如何接上正式行
 
----
+当前灰行来自未读信号，正式行来自会话增量。两路跨进程独立送达，RPC 回复也可能晚于事件。改为在 [ChatArea](../../../apps/desktop/src/renderer/main-window/pages/chat/chat-area.tsx) 生成展示项之前一次性按 U 对账，再决定每段的行和计数。保留原始服务端切片，临时正文只存在于桌面待发状态。
 
-## 9. 建议 CHANGELOG 条目草稿
+| 事件 | 这个 UUID 在时间线中的表现 |
+|---|---|
+| 已知正在生成或压缩时点击发送 | 立即显示一条本地待处理信号行，正文和「待处理」提示一起出现，分隔线计数加一 |
+| 空闲或状态未明时点击发送 | 尾部立即显示普通正文。快速成功时省去短暂状态文字 |
+| `signals(unread)` | 按 UUID 将真实信号合入原行。已经显示为待处理时，正文、提示和计数保持一致。空闲路径若持续未读，再将原行移入待处理分区 |
+| `accepted` 回复 | 确认接收，已有排队标记保留。回复早于信号也可对账 |
+| `signals(read)` 或未读从快照消失 | 清除排队提示，保留正文等正式记录。仅从窗口消失时只知道当前未观察到排队 |
+| `conversation.appended(user)` 或历史页命中 | 同一次渲染中由正式记录接管，按会话顺序显示，抑制同 U 的本地与信号行。随后清理待发记录 |
+| `committed` 回复先到，正式增量缺失 | 保留正文，按 UUID 补读。找到记录后再交接 |
+| 迟到的未读、错误或旧尝试的 ACK | 正式记录优先。已读证据优先于旧未读。失败只作用于当前尝试，已确认接收后忽略传输错误 |
 
-> **fix(core): 发送消息不再闪现「待处理」占位行** —— server 扇出层对同一事件循环内、同一订阅的快照类 `STATE_EVENT`（signals / busy / compactionQueued 等）做 last-write-wins 合并，`setImmediate` 统一 flush；会话列表 delta 只延后不合并、严格保序。空闲发送时 unread 中间态在发出前即被 read 覆盖，桌面端「待处理→转正」闪现消除；忙碌/压缩期间排队语义不变。desktop/CLI 渲染端零改动。（#158）
+点击发送时，从当前会话的最新状态读取 `busy || compacting`。它只决定这条消息的初始展示。乐观待处理项存在于桌面本地待发表，按未读用户输入投影。服务端随后分配 `sig-N`。收到带相同 UUID 的真实信号时，在待处理分区沿用同一个 key 和位置。即使 `busy` 或 `compacting` 先变回 false，仍由这条消息自己的接收结果、已读或正式行事件推进状态。若先收到正式行或失败，直接结束该 UUID 的待处理显示。正式行与尾部属于不同 React 子树，依靠一次合成保证交接，跨树的相同 key 本身无法去重。重连时先从待发缓存或带 U 的未读信号建立投影，随后按正式记录清理。仅有排队信号时也保留转正前的正文。分页外已确认的 UUID 在会话内保留已完成标记，防止旧快照复活灰行。历史记录、无 U 的旧信号及 worker 按原有路径处理。
+
+**防止空闲路径的状态闪现。** 空闲或状态未明时，建议仅在相应状态持续 150 ms 后显示「发送中」或「待处理」标记，离开状态时立即取消计时。已知正在生成或压缩时，正文和「待处理」提示同步显示。150 ms 是空闲路径待体验确认的建议值。失败和结果未知及时展示。桌面直接消费 Server 发出的正常事件，按消息 UUID 合成时间线。
+
+### 空闲发送的执行边界
+
+```text
+Renderer 同步      生成 U → 插入本地正文 → 清空输入框
+  ↓ 异步 IPC       主进程保存待发项 → 提交 RPC
+Server 同一调用栈  查重 → 未读信号落盘 → 发 unread → resolveWait()
+  ↓ 微任务         Controller 从 await waitForSignal() 恢复
+同一微任务内同步   取出整批 → 写 read → busy=true → 追加正式用户行 U
+  ↓ 后续异步       模型生成
+```
+
+上面的每条 Server 通知都经 MessagePort 到主进程，再经 IPC 到 Renderer，接收与绘制独立调度。若上一轮或压缩仍在进行，消费要等对应 Promise 完成。界面依据 UUID 与已收到的事件更新，适应任意 ACK 到达顺序。
+
+## 4. 重启后怎样安全重试
+
+### 用现有两份文件衔接
+
+[信号快照](../../../packages/core/src/services/signal/signal-state.ts) 保存未读及最近处理过的信号。当前 `dequeueUnread()` 先写 `read` 并裁剪窗口，[Controller](../../../packages/core/src/services/controller-loop.ts) 随后才追加正式记录。两个文件之间存在进程退出窗口。
+
+设计约束为 **从接收成功起，磁盘上始终有原输入信号或同 UUID 的正式用户行，交接时允许两者同时存在**。
+
+1. 在 `signals.json` 内保留每个带 UUID、尚未正式落盘的原输入信号，包括已读项。采用内存集合保护这些信号，入队即保护，`trimWindow` 始终跳过它们，窗口设成 0 也适用。重启时由下表重新推导保护集合。
+2. 正式用户行沿用 U。确认该批次已完整追加并达到持久化要求后，才允许后续快照裁剪对应信号。当前 [JSONL 列表](../../../packages/core/src/infra/persistence/jsonl-append-only-list.ts) 采用 `appendFileSync`，需为这次交接补足同步刷盘与写入错误处理。快照采用[原子替换](../../../packages/core/src/infra/persistence/json-mutable-object.ts)。本方案以进程退出和重启为恢复场景。
+3. 会话恢复时在 [SessionLock](../../../packages/core/src/services/supervisor.ts) 下加载信号与完整 Controller 会话，构建 UUID 到正式记录位置的索引，命中时读取正文核对。复用加载扫描并在追加后更新索引，避免每次发送扫描历史。按 UUID 逐条裁决后，持久化修正的信号快照，再启动 Controller 循环和开放提交。
+4. 现有 JSONL 读取会跳过坏行。恢复要能识别不完整读取，遇到无法判断的数据损坏、缺失文件或索引构建失败时，阻止「查无即新建」。信号历史 `signals.jsonl` 单独追加，可辅助诊断，无法单独证明请求从未接收。
+
+| 重启后查到的证据 | 原 UUID 再次提交时如何处理 |
+|---|---|
+| 正式记录存在，正文一致 | 正式记录优先。消除残留的同 U 未读，返回 `committed`。客户端按已有 `list_locate(id=U)` 和 `list_read(from=cursor)` 补读核对，按会话顺序合并 |
+| 只有未读信号 | 继续消费原信号，返回 `accepted`。重复提交不追加信号 |
+| 只有已读信号，完整会话中确定没有正式行 | 说明在写 read 和追加之间中断。恢复阶段将原信号原位恢复为未读，保留信号 ID、UUID、正文和顺序，先写回再唤醒。再次重启可重复裁决 |
+| 同一批只写完部分完整记录 | 已落盘的逐条接管，剩余输入按上一行处理。遇到无法确认的残行时进入结果未知 |
+| 两处均无，且原会话恢复完整、可确认此前未接收 | 允许用户点击重试，复用原 U 接收一次 |
+| 同 U 正文冲突、历史损坏、会话身份或接收证据不确定 | 显示冲突或「发送结果未知」，保留原文，禁止自动重发或换 U 重发 |
+
+正式行写入先于模型调用。正式行存在就完成这次用户输入的对账。若响应生成随后中断，按轮次中断处理；重试提交只恢复消息接收与展示。该保证限定在用户输入入队和正式行去重，模型请求与工具副作用另有生命周期。
+
+### 桌面端操作
+
+- **明确失败**（建会话失败、发送前校验失败等）保留原文和失败原因。可恢复故障允许原 UUID 重试。正文编辑后作为新消息提交。UUID 冲突需明确展示并停止原请求。
+- **结果未知**（超时、断线、进程退出）先恢复原会话并对账。读取会话尾页和信号热窗口仅能提供命中证据。连接就绪且 Server 已完成可靠恢复后，可点「重试」将原 U 和原文发回同一 `submit_input`，由 Server 做最后裁决。重试期间合并连续点击。
+- **桌面重启**先加载本地待发项，再与原会话快照、分页和后续事件合成。已经提交的记录接管后清理本地缓存。展示结果未知时保留复制正文的入口。
+
+## 5. 验收
+
+- 暂停 IPC、延迟建会话，点击后第一次渲染已有正文。相同文本连续主动发送两次得到两个 UUID，同一轮批量消费后各有一条正式记录。
+- 模拟生成中和压缩中发送。暂停 IPC 时第一帧已有一条本地待处理信号，计数为一。真实信号到达后原行与计数保持一致。分别验证已读、直接收到正式行、失败及迟到事件。同一 UUID 每帧最多一行。空闲快速消费时，灰行与待处理徽标均不闪现。验证切会话、重新订阅、翻页和空态。
+- 并发同 U 同文、ACK 丢失后重试、同 U 异文、与非用户记录撞 ID。断言每个成功 U 只分配一次信号、只追加一次正式用户行。旧调用省略 UUID 正常运行。
+- 在写未读前后、写已读后、正式行追加后、清理待发项前分别终止进程，用原目录和会话重启。覆盖零窗口、历史页外记录、同批部分写入、再次重启、损坏文件和写失败。断言命中即对账、缺正式行时续接原信号、证据不足时保留未知。
+- 校验 Desktop 重启后可恢复待发正文，懒创建连续输入只创建一个会话，迟到的失败不会覆盖新尝试或写入另一个会话。

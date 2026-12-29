@@ -4,7 +4,7 @@
 
 ## v1.2.0 (未发布)
 
-1.2.0 规划九项，scope 已定：修复发送消息时「待处理→转正」占位行闪现（#158，core 扇出合并）；server 启动分阶段、skill 列表改走 RPC（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
+1.2.0 规划九项，scope 已定：发送消息即时回显并按 UUID 去重（#158）；server 启动分阶段、skill 列表改走 RPC（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
 各条目末尾的〔进展：…〕为规划期元数据，收口校准时统一移除。
 
@@ -12,7 +12,7 @@
 
 #### 问题修复
 
-- **发送消息不再闪现「待处理」占位行**：server 扇出层对同一事件循环内、同一订阅的快照类 `STATE_EVENT`（signals / busy / compactionQueued 等）做 last-write-wins 合并，`setImmediate` 统一 flush；会话列表 delta 只延后不合并、严格保序。空闲发送时 unread 中间态在发出前即被 read 覆盖，「待处理→转正」闪现消除；忙碌 / 压缩期间排队语义不变。desktop / CLI 渲染端零改动，此为 core 行为、随桌面包内联生效（方案：[docs/develop/desktop-v1.2.0/state-event-coalescing.md](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)；#158）〔进展：方案Review（已确认，待开发）〕
+- **发送后立即显示消息正文**。桌面端提前生成消息 UUID，排队和正式入库时更新同一行。Server 在入队前按会话和 UUID 去重，断线或重启后先核对已接收的消息，再用原 UUID 重试。详见 [#158 方案](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)〔进展：方案Review（待复核）〕
 - **会话里的 Markdown 表格不再截断**：assistant 正文（含 ask 面板）的表格长单元格改为换行完整显示，表格宽度仍封顶在正文列、装不下时横向滚动；短单元格外观不变。宿主提示词同步把「小表格」列进允许的基础 Markdown 语法（方案：[docs/develop/desktop-v1.2.0/markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md)；#143）〔进展：已完成合入release〕
 - **提示词放大编辑与输入框共享草稿，关闭弹框不再丢失未保存内容**：设置页 Controller / Puppet 卡与第三方 worker 表单的「提示词」放大弹框，此前「取消」、右上角 ×、Esc、点遮罩关闭都会把文字回滚到打开时的样子，弹框里改的内容随之丢失；现在弹框与输入框编辑的是同一份草稿，关闭只是关闭，改动原样留在输入框里（保存条随之出现）。「保存」仍提交到配置并在成功后自动关窗，失败时错误留在弹框、草稿不丢；弹框主按钮旁的「取消」改名为「关闭」（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
 - **提示词末尾可以回车，保存不再去掉首尾换行**：设置页 Controller / Puppet 的提示词，此前在末尾敲的空行一敲就被还原（草稿与已保存值只差首尾空白时会被立刻对齐回去），保存时还会去掉首尾空白，所以底部加不了空行；现在所见即所存，首尾换行按得出来、留得住，原样写入配置，只含空白的提示词仍等于清空（恢复默认）。模型实际收到的注入文本不变（Wayang 在注入时仍会去掉首尾空白）；已保存的旧提示词不受影响（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
