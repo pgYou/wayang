@@ -1,8 +1,8 @@
 # 方案：controller 对话页时间线虚拟列表（desktop v1.2.0，issue #146）
 
-> 状态：方案草稿 r2（review 修订稿，**待 review**；未改任何产品代码）。r1 → r2 改了什么见 §9。
-> 基线：`release/desktop/1.2.0` @ `59e9399`（= `main` @ `b20c5ec` + 版本号/CHANGELOG 骨架提交；调查开始时工作区在 main，期间被外部切到 1.2.0 线，本任务未执行任何 checkout）。`git diff b20c5ec HEAD -- apps/desktop/src/renderer/main-window/pages/chat` 为空，本文所有 file:line 在两处均成立。
-> 并行需求：#158（`feat/message-uuid-echo`，PR 中）给 `chat-area.tsx` 加了约 64 行和 `tailItems`（乐观回显的本地用户行，渲染在虚拟外尾部）。本稿已把它纳入尾部结构；实施前以 #158 合入后的 `chat-area.tsx` 重新核对 file:line 与行数（§7）。
+> 状态：方案草稿 r2.1（review 修订稿，**待 review**；未改任何产品代码）。r1 → r2 改了什么见 §9。
+> 基线：`release/desktop/1.2.0` @ `b3afce1`。r2.1 把 `chat-area.tsx` 的 file:line 按 #177（#158）合入后的版本（370 行）重新核对；其他被引用的文件 #177 未触及，file:line 沿用 r1 调查。
+> 并行需求：#158 已合入 release（PR #177）。它给 `chat-area.tsx` 加了 `tailItems`（乐观回显的本地用户行，渲染在虚拟外尾部）以及 `reconcileByUuid` / `useTakeoverGrace` 两段派生；本稿已把 `tailItems` 纳入尾部结构。
 > 依赖版本（已核对 node_modules）：`react@19.3.1`、`@tanstack/react-virtual@3.14.28` → `@tanstack/virtual-core@3.19.13`。
 > 关联：#124（分页加载）、`docs/develop/desktop-v1.1.1/conversation-window-fill.md` §3.6（1.1.1 明确把虚拟化推后）、1.1.1 合并线 `7a03a5c ← 73ba7c2`（窗口扩容）。
 
@@ -14,8 +14,8 @@
 | --- | --- |
 | 做不做 | 做。1.1.1 的「性能门禁 + 第二阶梯 `content-visibility`」（conversation-window-fill.md:189-204）不满足 #146 的验收——它只跳过布局/绘制，DOM 与 React 更新成本仍是 O(n)；#146 要求「视口外的不挂 DOM」（issue 验收第 1 条）。 |
 | 怎么做 | **引库**：`@tanstack/react-virtual`（已是依赖，`apps/desktop/package.json:36`；`parts/turn-nav.tsx:63` 已有生产用法）。不自己写 windowing。用到的选项：`getItemKey: blockKey`、`gap: 12`（还原块间的 `gap-3`）、`scrollPaddingStart: 48`（跳转留白）、`directDomUpdates: true`（容器高度与行位移由库在布局效应里直写，JSX 不留内联样式）、`initialMeasurementsCache`（重挂时按 key 播种高度缓存）。 |
-| 虚拟单位 | 沿用现有 **块**（`TimelineBlock`：一条消息或一组连续信号），不按 ZCode 的「轮」。块序列已经是 `buildSignalGroups` 的产物（`chat-area.tsx:132`），`TimelineBlock` 已 memo（`parts/timeline-block.tsx:38`）。 |
-| 尾部不进虚拟 | 流式行、#158 的 `tailItems`、压缩生命周期行、进行中圆点、待处理段（`chat-area.tsx:272-304`）继续在虚拟容器**之外**按文档流渲染，对应 ZCode「最后一轮永远在虚拟列表外面」。 |
+| 虚拟单位 | 沿用现有 **块**（`TimelineBlock`：一条消息或一组连续信号），不按 ZCode 的「轮」。块序列已经是 `buildSignalGroups` 的产物（`chat-area.tsx:169`），`TimelineBlock` 已 memo（`parts/timeline-block.tsx:38`）。 |
+| 尾部不进虚拟 | 流式行、#158 的 `tailItems`、压缩生命周期行、进行中圆点、待处理段（`chat-area.tsx:310-356`）继续在虚拟容器**之外**按文档流渲染，对应 ZCode「最后一轮永远在虚拟列表外面」。 |
 | 滚动锚定 | **贴底** = 现有吸底 effect + virtualizer `onChange` 里按 `pinnedRef` 重压：列表内块的尺寸变化（尾部 live 组增长、流式行转正为末块的首量）经 ResizeObserver 异步落地，现有 effect 感知不到（§4.3 行 2）。**前插** = `usePrependAnchor` 的差值补偿不变，但要求撑高层高度先于它落到 DOM（`directDomUpdates` + hook 调用顺序，§4.3 行 3）。**不采用** `anchorTo: 'end'`：尾部在虚拟外，库的 `isAtEnd` 永远不成立；硬调阈值又会与 `useScrollLock` 的意图锁冲突。 |
 | 占位高度 | 三级：**块的真实高度缓存 → 同类块的中位数 → 种子值**。不照搬 ZCode 的「一屏」（issue 自己已否决）。 |
 | 与 1.1.1 分批的关系 | 分批逻辑（`use-background-fill.ts`、`use-prepend-anchor.ts`）**不改**，但「`scrollHeight` 在同一 commit 内同步变大」有前提：撑高层高度必须在 `usePrependAnchor` 的布局效应之前落到 DOM。由 `directDomUpdates` 保证，并要求 `useTimelineVirtualizer` 在 ChatArea 里先于 `usePrependAnchor` 调用（§4.3、R11）。`CONVERSATION_FILL_TARGET=1000` 1.2.0 不动。 |
@@ -43,12 +43,12 @@
 | --- | --- | --- |
 | 窗口来源 | `use-conversation-stream.ts:8,15` | 尾页 200（`CONVERSATION_PAGE_LIMIT`），后台分批补到 1000（`CONVERSATION_FILL_TARGET`）；`pending` 是正在输出的那一行，不在 `entries` 里。 |
 | 后台补批 | `use-background-fill.ts:31-95` | 尾页落地 300ms 起每 200ms 一批，走带锚的 `loadEarlierAnchored`；到 1000 / 到头 / 封顶 8 批 / 批失败即停。 |
-| 整份转 DisplayItem | `chat-area.tsx:90-94` | `entriesToDisplayItems(conversation.entries)`，O(n)，每次 entries 变化重跑。 |
-| 分组 | `chat-area.tsx:132` → `signal-groups.ts:49-60` | `buildSignalGroups`：锚点行（user / 有正文 assistant / 错误与提示 system / 压缩标记，`signal-groups.ts:30-42`）独占一块；其余连续 ≥2 条收成 `group`。 |
-| 渲染 | `chat-area.tsx:260-271` | **`blocks.map` 全量挂载**，每块一个 `TimelineBlock`，key = `blockKey`（`timeline-block.tsx:9-11`）。 |
+| 整份转 DisplayItem | `chat-area.tsx:92-96` | `entriesToDisplayItems(conversation.entries)`，O(n)，每次 entries 变化重跑。 |
+| 分组 | `chat-area.tsx:169` → `signal-groups.ts:49-60` | `buildSignalGroups`：锚点行（user / 有正文 assistant / 错误与提示 system / 压缩标记，`signal-groups.ts:30-42`）独占一块；其余连续 ≥2 条收成 `group`。 |
+| 渲染 | `chat-area.tsx:298-309` | **`blocks.map` 全量挂载**，每块一个 `TimelineBlock`，key = `blockKey`（`timeline-block.tsx:9-11`）。 |
 | 行 memo | `timeline-block.tsx:32-38` | 块 props 稳定时整条时间线只有变化的块重渲染——这是现状能在 1000 条下撑住的主要理由，但它只省 React 重渲染，**不省 DOM 与布局/绘制**。 |
 
-### 2.2 DOM 结构（`chat-area.tsx:226-308`）
+### 2.2 DOM 结构（`chat-area.tsx:265-360`）
 
 ```
 div.h-full.overflow-y-auto.py-6  [chat-scroller]        ← 唯一滚动容器（scrollRef）
@@ -76,7 +76,7 @@ TurnNav(scrollContainer=scrollEl)                             ← 在滚动容�
 
 | 路径 | 位置 | 为什么仍成立 |
 | --- | --- | --- |
-| 吸底跟随 | `chat-area.tsx:174-189` | `scrollTop = scrollHeight`。数据变化驱动的压底不变；但列表内块的首量 / 重量经 ResizeObserver 异步落地，effect 感知不到，要补一路 `onChange` 重压（§4.3 行 2）。 |
+| 吸底跟随 | `chat-area.tsx:211-226` | `scrollTop = scrollHeight`。数据变化驱动的压底不变；但列表内块的首量 / 重量经 ResizeObserver 异步落地，effect 感知不到，要补一路 `onChange` 重压（§4.3 行 2）。 |
 | 前插锚点 | `use-prepend-anchor.ts:17-29` | 取页前记 `scrollHeight/scrollTop`，`firstKey` 变化后在 `useLayoutEffect` 里补差值。前插的 200 条全是未量块，`estimateSize` 同步给出估计值；撑高层高度由库在布局效应里直写，**只要 virtualizer hook 先于本 hook 调用**，同一 commit 的布局阶段差值就 = 新块的估计高度之和 + 「加载更早」按钮高度（§4.3 行 5、R11）。 |
 | 跟随锁 / 回底判定 | `use-scroll-lock.ts:76-118` | 只读 `scrollTop/scrollHeight/clientHeight` 与输入事件；`distanceToBottom`（`:18`）不受布局方式影响。 |
 
@@ -123,10 +123,10 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
     div [bottomRef]
 ```
 
-- **单位与选项**：`count = blocks.length`、`getItemKey = blockKey`、`gap: 12`、`overscan: 8`（§4.3）、`scrollPaddingStart: 48`。`gap: 12` 不能省：行改成 absolute 之后阅读栏的 `flex-col gap-3`（`chat-area.tsx:245`）不再作用于块与块之间，不补就贴在一起、总高少 12px × n、量到的高度与槽位对不上；库按 `runningStart += size + gap` 累加（`index.js:851`），末块不带尾隙，与现状一致。
+- **单位与选项**：`count = blocks.length`、`getItemKey = blockKey`、`gap: 12`、`overscan: 8`（§4.3）、`scrollPaddingStart: 48`。`gap: 12` 不能省：行改成 absolute 之后阅读栏的 `flex-col gap-3`（`chat-area.tsx:283`）不再作用于块与块之间，不补就贴在一起、总高少 12px × n、量到的高度与槽位对不上；库按 `runningStart += size + gap` 累加（`index.js:851`），末块不带尾隙，与现状一致。
 - **UI 纪律与写入时机**：撑高层高度、行的 translateY 由库直写（`directDomUpdates: true`，容器挂 `virtualizer.containerRef`，行元素 `position: absolute; top: 0; left: 0` 且不自行设 transform），JSX 不留内联样式，满足 `turn-nav.tsx:34-35` 的纪律。但**不能照搬 `RailSpacer` 的 `useEffect` 注入**（`turn-nav.tsx:185-189`）：被动效应在布局效应之后，`usePrependAnchor` 的 `useLayoutEffect`（`use-prepend-anchor.ts:17-23`）会先读到**旧的** `scrollHeight`，差值 ≈ 0，前插后视口直接跳走。库的直写发生在 `useVirtualizer` 的布局效应里（`applyContainerSize` → `_willUpdate`），与同一 commit 同步。
 - `scrollMargin` = 撑高层相对滚动内容原点的偏移 = 「加载更早」容器高度 + 滚动容器 `py-6` 的上内边距 24px。按钮随 `hasEarlier` 出现/消失，`scrollMargin` 要跟着变：在 `useLayoutEffect` 里用 `virtualRef.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop` 量出来写进 virtualizer 选项（ZCode 同样做法）。它改一次 `getMeasurements` 全量重建一次，但只在按钮出现/消失时发生。
-- **尾部按 issue 要求始终渲染**：pending 转正时流式行从虚拟外进入虚拟内（key `s-${id}` → `${id}`，`chat-area.tsx:275` / `render-row.tsx:42`），现状也是重挂，不是回归。贴底时它在可视窗口内；离底阅读时它在窗口外不挂——与现状「挂在屏外」等效。#158 的 `tailItems` 同属尾部（转正时同样从虚拟外进入虚拟内），吸底 effect 的依赖里也要有它（#158 分支已加）。
+- **尾部按 issue 要求始终渲染**：pending 转正时流式行从虚拟外进入虚拟内（key `s-${id}` → `${id}`，`chat-area.tsx:313` / `render-row.tsx:42`），现状也是重挂，不是回归。贴底时它在可视窗口内；离底阅读时它在窗口外不挂——与现状「挂在屏外」等效。#158 的 `tailItems` 同属尾部（转正时同样从虚拟外进入虚拟内），吸底 effect 的依赖里也要有它（#158 分支已加）。
 - **浏览器 scroll anchoring 关掉**：滚动容器加 `overflow-anchor: none`。现状宽度变化靠浏览器 anchoring 保位置；虚拟化后位置补偿由库负责（§4.3 行 5），两套机制叠加会出现互相补偿的跳动。库按 transform 摆行，本就不触发 anchoring；关掉是为了去掉尾部（文档流）那一半的不确定性。
 - **会话切换重挂**（R7）：虚拟列表子树以 `sessionId` 为 key 重挂，`initialOffset: () => Number.MAX_SAFE_INTEGER`。不重挂的话，切换后库的 `scrollOffset` 停在旧值，首帧按旧偏移挂出任意一段；吸底 effect 压到底时末尾块还没挂，画出来的是撑高层的空白尾部，下一帧 scroll 事件才换窗口。重挂后 `calculateRange` 把大数钳到末尾（`index.js:946-950`）、`_willUpdate` 挂载时直接 `scrollTo` 到位（`:631`），首帧就在尾部。库缓存随重挂丢失，由模块级高度缓存经 `initialMeasurementsCache` 播种（§4.2）。
 
@@ -156,7 +156,7 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
 
 | 场景 | 现状机制 | 虚拟化后 | 额外代码 |
 | --- | --- | --- | --- |
-| **贴底跟随（数据变化）** | `chat-area.tsx:174-189` 在 `conversationItems/streamingItems/unreadSignalItems/busy` 变化时 `scrollTop = scrollHeight`，rAF 再压一次。 | 流式行、#158 `tailItems`、待处理段都在虚拟外，它们的增长照旧由这个 effect 压底。 | 不改。 |
+| **贴底跟随（数据变化）** | `chat-area.tsx:211-226` 在 `conversationItems/streamingItems/unreadSignalItems/busy` 变化时 `scrollTop = scrollHeight`，rAF 再压一次。 | 流式行、#158 `tailItems`、待处理段都在虚拟外，它们的增长照旧由这个 effect 压底。 | 不改。 |
 | **贴底跟随（列表内块的尺寸变化）** | 无此问题：全量 DOM，commit 即最终高度。 | 尺寸变化走 ResizeObserver → `resizeItem` → `onChange` → `applyDirectStyles`，比 effect 晚一帧以上；开了 `directDomUpdates` 后纯尺寸变化**不触发 React 重渲染**，effect 永远不知道。两条真实路径：尾部 live 组增长（`use-live-group-id.ts`：controller 派工 / worker 进度 commit 进组）；流式行转正为末块的首量（估计 320 → 真实高度）。结果是视口离底差着这一拍的增量，下一拍数据到来才被压回。ZCode 的做法是每个测量批次都重新确认跟随权再吸底。 | **要**：virtualizer `onChange` 回调里 `if (pinnedRef.current) { el.scrollTop = el.scrollHeight; refreshAtBottom(); }`。RO 路径下 `applyDirectStyles` 先于回调执行（`react-virtual index.js:65-85`），重压在绘制前落地；ref 挂上那一刻触发的 `onChange` 容器高度还没写，由紧随其后的现有 effect + rAF 兜住。锁着的时候 `pinnedRef` 已被手势同步置 false，不会误压。 |
 | **为什么不用 `anchorTo: 'end'`** | — | 它的「贴底吸底」`wasAtEnd`（`index.js:1084`）判的是列表自身的虚拟末尾（`getVirtualDistanceFromEnd() <= scrollEndThreshold`，默认 1px）。我们尾部（流式行 + `pb-(--chat-bottom)`）在虚拟外，贴着真底时这个距离恒 > 1px，永不成立；把阈值调大到吞下尾部，又会和 `useScrollLock` 的意图锁冲突——用户上滚 30px 锁住了，库却认为还在底部继续拽。 | 不用。 |
 | **离底阅读时上方块换真实高度**（上滚进入未量区） | 无（全量 DOM，没有「未量」）。 | 上滚时视口上方的 overscan 块先挂，ref 挂上即首量，走**首量**规则：行顶在视口上方就补 `scrollTop`，不分方向（`index.js:1088-1092`），读者脚下不动。r1 这里按重量支推理，结论碰巧成立。 | 不加自定义谓词；真机仍见跳动再加 ZCode 的 `shouldAdjustScrollPositionOnItemSizeChange = pinned ? false : default`。 |
@@ -170,7 +170,7 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
 ### 4.4 行数上限的交互
 
 - `CONVERSATION_FILL_TARGET = 1000`（`use-conversation-stream.ts:15`）**1.2.0 不动**。1.1.1 选 1000 的理由 ③「渲染侧无虚拟化，1000 是 profiling 能验证的上限」（conversation-window-fill.md:112）在虚拟化后消失，但理由 ①②（server 单页上限、样本分布）仍是数据侧约束。
-- 虚拟化只解决 DOM/布局/绘制。仍是 O(n) 的数据派生：`entriesToDisplayItems`（`chat-area.tsx:90-94`）、`buildSignalGroups`（:132）、`buildTurnDirectory`（:124-127）、`usePairLookups`（:118）——它们只在 `entries` 变化（提交、补批）时重跑，流式期间不跑。补批时 `buildSignalGroups` 重建全部块对象 → 可视窗口内 `TimelineBlock` 的 memo 失效一次（现状同样全量重渲染，只是规模从 1000 降到可视窗口）。
+- 虚拟化只解决 DOM/布局/绘制。仍是 O(n) 的数据派生：`entriesToDisplayItems`（`chat-area.tsx:92-96`）、`buildSignalGroups`（:169）、`buildTurnDirectory`（:161-164）、`usePairLookups`（:155）——它们只在 `entries` 变化（提交、补批）时重跑，流式期间不跑。补批时 `buildSignalGroups` 重建全部块对象 → 可视窗口内 `TimelineBlock` 的 memo 失效一次（现状同样全量重渲染，只是规模从 1000 降到可视窗口）。
 - **结论**：渲染侧不再是 `FILL_TARGET` 的约束；将来要调到 2000 以上是数据派生成本的决定，另议。
 - 用户触顶继续加载仍无上限（`hasEarlier`），虚拟化后 DOM 恒定，但 `estimateSize` 的前缀和随块数线性增长——react-virtual 的 `getMeasurements` 是 memo 的，只在 deps 变化时重算；每次重建从 `pendingMin` 起对未量块逐个调 `estimateSize`，所以它必须 O(1)（§4.2）。
 
@@ -178,16 +178,16 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
 
 | 对象 | 规则 | 理由 |
 | --- | --- | --- |
-| 块级高度缓存 | 模块级 `Map<sessionId, LRU<blockKey, {size,width}>>`；单会话上限 4000 条（同 ZCode），超过淘汰最久未写的；最多保留 4 个会话桶。`sessionId` 变化时切桶，不清空（切回来还命中）。挂载时经 `initialMeasurementsCache` 播种（§4.2）。 | ZCode 在 StrictMode 重挂 / 错误页回来时丢库内缓存的教训。ChatArea 自身不随切换重挂（`chat-area.tsx:155-157`），但虚拟列表子树按 `sessionId` 重挂（§4.1），库缓存随之丢失——这份模块级缓存是跨切换保留真实高度的唯一载体，不只是保险。 |
+| 块级高度缓存 | 模块级 `Map<sessionId, LRU<blockKey, {size,width}>>`；单会话上限 4000 条（同 ZCode），超过淘汰最久未写的；最多保留 4 个会话桶。`sessionId` 变化时切桶，不清空（切回来还命中）。挂载时经 `initialMeasurementsCache` 播种（§4.2）。 | ZCode 在 StrictMode 重挂 / 错误页回来时丢库内缓存的教训。ChatArea 自身不随切换重挂（`chat-area.tsx:192-194`），但虚拟列表子树按 `sessionId` 重挂（§4.1），库缓存随之丢失——这份模块级缓存是跨切换保留真实高度的唯一载体，不只是保险。 |
 | 同类中位数样本 | 每类最近 64 个样本，随会话桶走。 | 收敛快、不敏感于离群长文。 |
 | 宽度变化 | 监听滚动容器 ResizeObserver 的**宽度**变化（高度变化忽略）；宽度稳定 150ms 后三步：① 清空当前会话桶的 `size`（保留样本统计）；② `virtualizer.measure()`（清库的 `itemSizeCache`，`index.js:1462-1468`）；③ 对 `virtualizer.elementsCache` 里仍挂载的行逐个 `virtualizer.measureElement(el)` 重量。 | 只清自己的桶不够：库的 `itemSizeCache` 按 key 存着旧宽度的尺寸，上滚重量走重量规则不补偿，拖宽窗口后往上滚每一行到脚下都跳；清掉之后它们重新变成首量，不分方向都补偿。③ 不能省：`measure()` 只清缓存并通知，不会触发重量，而行的尺寸没变 ResizeObserver 也不会回调，已挂载的行会一直停在估计值直到重挂。代价：离屏块退回中位数，读者位置按「上方所有块的累计误差」一次性变化——发生在松手之后，比逐行跳可接受。这是「宽度变化不抖」验收的关键配套。 |
-| `openGroups` | 不变（`chat-area.tsx:138`，按组 id 记，id 是 uuid 不会撞）。 | 虚拟行卸载后展开状态仍在，滚回来恢复展开。 |
+| `openGroups` | 不变（`chat-area.tsx:175`，按组 id 记，id 是 uuid 不会撞）。 | 虚拟行卸载后展开状态仍在，滚回来恢复展开。 |
 | 虚拟行内部状态 | 行卸载即丢：已点开的工具卡、成对事件卡滚出 overscan 再回来会收起（现状因为常驻 DOM 不会）。 | **行为变化**，列入风险 R5；首版接受，overscan 8 让「刚滚出去就回来」不丢。 |
 
 ### 4.6 §2.3 三条 DOM 耦合路径的改法
 
 统一入口：ChatArea 提供 `revealItem(itemId, align: 'start' | 'center', behavior?): Promise<boolean>`（放进一个 Context，与 `StopFollowingProvider` 同层，`use-stop-following.ts`）：
-1. 由 `blocks` 派生 `Map<itemId, blockIndex>`（`useMemo`，`chat-area.tsx:132` 旁）。目标不在索引里（被上下文压缩掉）→ 返回 `false`，**不置锁、不滚**，保持现状「找不到就整条 no-op」的语义；
+1. 由 `blocks` 派生 `Map<itemId, blockIndex>`（`useMemo`，`chat-area.tsx:169` 旁）。目标不在索引里（被上下文压缩掉）→ 返回 `false`，**不置锁、不滚**，保持现状「找不到就整条 no-op」的语义；
 2. 在索引里 → `stopFollowing()` → `virtualizer.scrollToIndex(blockIndex, { align, behavior })`。48px 留白交给 `scrollPaddingStart: 48`（§4.1），`align: 'start'` 即把块顶放在视口顶下 48px；**不要**手算 `scrollToOffset(item.start - scrollMargin - 48)`——`item.start` 已含 `scrollMargin`（§3.3 坐标系），再减一次会多退约 70px（24px 内边距 + 按钮高度 + 间距）。跨过大量未量块时落点按估计值算，但这个版本的 `scrollToIndex` 以 index 为目标持续 reconcile（`reconcileScroll`，`index.js:1521-1560`，最长 5s），随测量自我修正；
 3. 目标块挂上后 resolve `true`：订阅 virtualizer `onChange`，回调里 `virtualizer.range` 覆盖 `blockIndex` 且 `document.querySelector` 找得到目标行即 resolve；超时（1s）兜底 resolve，避免库的 reconcile 被用户滚动打断后调用方永远挂着。之后成对回跳照旧走 `revealGroupOf` → `scrollIntoView({block:'center'})`（组展开动画改变高度，最终居中仍由它做）；轮次跳转到此结束，**不再**叠一层 smooth `scrollIntoView`——会和库的 reconcile 互抢。
 
@@ -265,7 +265,7 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
 
 | 文件 | 改动 | 估行 |
 | --- | --- | --- |
-| `pages/chat/chat-area.tsx`（318；#158 合入后 ≈ 380） | `conversationItems` / `blocks` 上移到 `usePrependAnchor` 之前；virtualizer 接线；`onChange` 重压；`scrollMargin` 量取；`revealItem` Context；`data-rendered-block-count`；`blocks.map` 替换；虚拟外尾部抽成 `TimelineTail` | +70 / −30（抽出后 ≈ 330） |
+| `pages/chat/chat-area.tsx`（370） | `conversationItems` / `blocks` 上移到 `usePrependAnchor` 之前；virtualizer 接线；`onChange` 重压；`scrollMargin` 量取；`revealItem` Context；`data-rendered-block-count`；`blocks.map` 替换；虚拟外尾部抽成 `TimelineTail` | +70 / −30（抽出 `TimelineTail` 后 ≈ 350） |
 | `pages/chat/parts/timeline-tail.tsx`（新） | 流式行、#158 `tailItems`、压缩行、圆点、待处理段——按现状搬移，只改 import | ~60（搬移） |
 | `pages/chat/use-block-heights.ts`（新） | 块级缓存 + 同类中位数 + `initialMeasurementsCache` 播种 + 宽度变化清理 | ~110 |
 | `pages/chat/use-timeline-virtualizer.ts`（新） | `useVirtualizer` 与全部选项（`directDomUpdates`、`gap`、`scrollPaddingStart`、`initialOffset`、`initialMeasurementsCache`、`onChange`）、`estimateSize`、`measureElement`、`scrollMargin` 量取收在一处 | ~90 |
@@ -313,6 +313,7 @@ div [chat-scroller]（不变，仍是 scrollRef；加 overflow-anchor: none，�
 | P1 | 基线未含 #158；`chat-area.tsx` 逼近 500 行上限 | 头部「并行需求」、§7：纳入 `tailItems`，抽 `TimelineTail` |
 | P2 | 默认补偿规则只引了重量支 | §3.3、§4.3 行 4：补首量支 |
 | — | 漏掉的库选项 | §0 / §3.3：`directDomUpdates`、`gap`、`scrollPaddingStart`、`initialRect`、`initialMeasurementsCache`；`anchorTo` 评估后不采用 |
+| — | r2.1：#177（#158）合入后 `chat-area.tsx` 行号整体偏移（中段 +37、尾部 +52） | 头部基线改为 `b3afce1`；§2 / §4 / §7 里全部 `chat-area.tsx:` 引用按 370 行版本重定；§7 行数与抽出后估算更新。设计内容不变 |
 
 ---
 
