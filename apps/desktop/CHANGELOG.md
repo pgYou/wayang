@@ -4,7 +4,7 @@
 
 ## v1.2.0 (未发布)
 
-1.2.0 规划九项，scope 已定：发送消息即时回显并按 UUID 去重（#158）；server 启动分阶段、skill 列表改走 RPC（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
+1.2.0 规划九项，scope 已定：发送消息即时回显并按 UUID 去重（#158）；Server 分阶段启动、连接握手和 Skills 查询（#145）；controller 对话页时间线虚拟列表（#146）。规划方案见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)；本段为规划草稿，收口时按实际交付校准。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
 各条目末尾的〔进展：…〕为规划期元数据，收口校准时统一移除。
 
@@ -12,7 +12,7 @@
 
 #### 问题修复
 
-- **发送后立即显示消息正文**。桌面端提前生成消息 UUID，排队和正式入库时更新同一行。Server 在入队前按会话和 UUID 去重，断线或重启后先核对已接收的消息，再用原 UUID 重试。详见 [#158 方案](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)〔进展：方案Review（待复核）〕
+- **发送后立即显示消息正文**。桌面端提前生成消息 UUID，排队和正式入库时更新同一行。Server 在入队前按会话和 UUID 去重，断线或重启后先核对已接收的消息，再用原 UUID 重试。详见 [#158 方案](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)〔进展：已开发完PR中〕
 - **会话里的 Markdown 表格不再截断**：assistant 正文（含 ask 面板）的表格长单元格改为换行完整显示，表格宽度仍封顶在正文列、装不下时横向滚动；短单元格外观不变。宿主提示词同步把「小表格」列进允许的基础 Markdown 语法（方案：[docs/develop/desktop-v1.2.0/markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md)；#143）〔进展：已完成合入release〕
 - **提示词放大编辑与输入框共享草稿，关闭弹框不再丢失未保存内容**：设置页 Controller / Puppet 卡与第三方 worker 表单的「提示词」放大弹框，此前「取消」、右上角 ×、Esc、点遮罩关闭都会把文字回滚到打开时的样子，弹框里改的内容随之丢失；现在弹框与输入框编辑的是同一份草稿，关闭只是关闭，改动原样留在输入框里（保存条随之出现）。「保存」仍提交到配置并在成功后自动关窗，失败时错误留在弹框、草稿不丢；弹框主按钮旁的「取消」改名为「关闭」（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
 - **提示词末尾可以回车，保存不再去掉首尾换行**：设置页 Controller / Puppet 的提示词，此前在末尾敲的空行一敲就被还原（草稿与已保存值只差首尾空白时会被立刻对齐回去），保存时还会去掉首尾空白，所以底部加不了空行；现在所见即所存，首尾换行按得出来、留得住，原样写入配置，只含空白的提示词仍等于清空（恢复默认）。模型实际收到的注入文本不变（Wayang 在注入时仍会去掉首尾空白）；已保存的旧提示词不受影响（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
@@ -21,12 +21,12 @@
 
 - **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：已完成合入release〕
 - **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG〔进展：已完成合入release〕
-- **设置页「最大并发」明示为全局上限**：该项一直写在 Puppet 卡与「编辑 Puppet 默认参数」弹窗里，但它实际是所有 worker 类型（含第三方 worker）共用的并发槽位数，idle worker 也占坑；此前的弹窗描述「puppet worker 的并发数」是错的。现在 Puppet 卡该行、弹窗描述与表单字段说明都标明「所有 worker 共用」，第三方 Worker 列表标题下也加了一句指引；保存仍走 `update_worker_settings` 热更，运行中的 worker 不受影响、下次派发按新值生效。仅文案改动，配置键与行为不变（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：方案draft〕
+- **设置页「最大并发」移入高级页「运行参数」，高级页文案整理**：「最大并发」从 Puppet 卡与「编辑 Puppet 默认参数」弹窗移到设置「高级」→「运行参数」（它是所有 worker 类型共用的全局并发槽位，保存即热生效，下次派发按新值）；高级页的「网页搜索 API Key」（原 Tavily API Key）、「空闲超时」「信号窗口大小」「日志滚动」去掉 label 里的代码字段名，改为旁加 help 图标、悬停出解释。需重启生效的 toast 改为「「{label}」修改已保存，需要重启应用内核生效。」并在描述里列出配置项字段名（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：方案draft〕
 - **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
 
 #### 功能迭代
 
-- **server 启动分阶段，skill 列表改走 RPC**：server 启动改成 `initiated → configLoaded → sessionStarted` 三阶段，每个 RPC 方法按「最低可用阶段」登记：配置热更与新加的 `list_skills` 在会话起来之前就能调，会话方法在阶段未到时返回结构化错误（`-32003`）而不是让进程不应答；就绪通知带 `stage`，一次启动发两次（`configLoaded`、`sessionStarted`），桌面与 CLI 的 client 都等到 `sessionStarted` 才接会话。会话起不来（会话不存在、被其他进程锁住）时先发一帧结构化失败再退出，退出码与 stderr 不变。桌面主进程不再直接 import core 的 `SkillRegistry` / `resolveSkillDirs`，composer 的 skill 候选面板改走 `list_skills`，切换 / 自愈期间的行为不变。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)；#145）〔进展：方案draft〕
+- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。会话恢复完成后才开放消息和订阅，启动失败时提供具体阶段和原因。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)〔进展：方案Review（待复核）〕
 - **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）〔进展：方案draft〕
 - **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「默认（不发送）」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到别的型号时，思考强度换成那个型号上次的设置（见下一条）。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）〔进展：已完成合入release〕
 - **思考强度支持更多模型，没登记的模型可以自己写参数**：内置型号表新增 Kimi K3 系、MiniMax M3.1 / M4 系、阶跃 Step 5 系、xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系，这些模型可以直接在 Controller / Puppet 卡上下拉选思考强度。同时两张卡各新增「额外请求参数」：一段 JSON，原样发给厂商，两个角色绑同一个模型也可以各带各的参数，内置推荐覆盖不到的参数用它自己写。额外请求参数与温度、最大输出、思考强度重名时，以额外请求参数为准，设置页会提示哪些项被覆盖。角色换绑模型时，这两项不再沿用到新型号，改为恢复新型号上次用的设置，没有则清空，切回原型号自动还原；改绑不再弹确认框。此为 core / protocol 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md)；延续 #153）〔进展：已完成合入release〕
