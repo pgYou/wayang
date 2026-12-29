@@ -10,9 +10,9 @@
 
 | 事项 | 方案文档 | Issue | 状态 |
 |---|---|---|---|
-| 「最大并发」移入高级页「运行参数」+ 高级页文案整理 | [concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md) | [#163](https://github.com/pgYou/wayang/issues/163) | 实施中 |
 | controller 对话页时间线虚拟列表 | [chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md) | [#146](https://github.com/pgYou/wayang/issues/146) | 方案draft 待批注 |
 | Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | 方案Review 待复核 |
+| 「最大并发」移入高级页「运行参数」+ 高级页文案整理 | [concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md) | [#163](https://github.com/pgYou/wayang/issues/163) | 已合入 release（PR #182，8f8e9f1） |
 | 发送消息即时回显并按 UUID 去重 | [state-event-coalescing.md](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md) | [#158](https://github.com/pgYou/wayang/issues/158) | 已合入 release（PR #177，72bee44） |
 | 会话里的 Markdown 表格单元格换行（含 host-prompts 顺带） | [markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md) | [#143](https://github.com/pgYou/wayang/issues/143) | 已合入 release（PR #167，5a601e8） |
 | 设置页提示词：弹框草稿共享、关闭不丢稿、保存保尾部换行、弹框留白放宽 | [prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md) | [#161](https://github.com/pgYou/wayang/issues/161) | 已合入 release（PR #168，55a290b） |
@@ -40,8 +40,8 @@
 
 - **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）〔进展：已完成合入release〕
 - **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG〔进展：已完成合入release〕
-- **设置页「最大并发」移入高级页「运行参数」，各面板 label 与说明整理**：「最大并发」从 Puppet 卡与「编辑 Puppet 默认参数」弹窗移到设置「高级」→「运行参数」（它是所有 worker 类型共用的全局并发槽位，保存即热生效，下次派发按新值）；高级页的「Tavily API Key」改名「网页搜索 API Key」；各面板 label 不再缀代码字段名（权限页「始终允许（allowedDirs）」等、下拉项「询问（ask）」等），下拉项改为人话（工具选择、权限模式、敏感目录策略、审批记忆）；不好懂的字段旁加 help 图标、悬停出一两句解释（高级页五个、思考强度、额外请求参数、最大轮数、工具选择、能力标签、权限模式、审批记忆与目录、模型弹窗的上下文窗口 / 最大输出 / 推理档位 / 推理参数映射），自解释的（模型、名称、API Key、提示词——placeholder 已说明）和分区标题不加。设置页重组：原「权限」页整个并入「工作区」页（导航去掉「权限」）——「默认工作区」一节改名「工作区」，里面是带标签的「默认工作区」与「额外可用工作区」；「共享访问目录」「敏感目录」「敏感目录策略」「Skills 目录」同在「目录」一节（策略紧跟敏感目录、中间无分割线，两项不加说明）；「策略」（审批记忆）挪到「高级」页最顶端；返回按钮改「返回应用」。需重启生效的 toast 改为「「{label}」修改已保存，需要重启应用内核生效。」并在描述里列出配置项字段名（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：实施中〕
-- **权限配置 `allowedDirs` / `autoAllowRoots` 合并为 `globalAllowedDirs`**：两个键在 core 里是同一条规则（同一种包含判断、读写都放行），合并成一个；设置页由「始终允许」「自动允许根目录」两行合为「共享访问目录」一行。protocol / core 同步：旧键由 `normalizeConfig` 在配置入口折叠进新键，core 只认新键；桌面 ≤1.1 自己写下的旧键在读取时自动迁移并写回，CLI 配置文件不必手改（#163）〔进展：实施中〕
+- **设置页「最大并发」移入高级页「运行参数」，各面板 label 与说明整理**：「最大并发」从 Puppet 卡与「编辑 Puppet 默认参数」弹窗移到设置「高级」→「运行参数」（它是所有 worker 类型共用的全局并发槽位，保存即热生效，下次派发按新值）；高级页的「Tavily API Key」改名「网页搜索 API Key」；各面板 label 不再缀代码字段名（权限页「始终允许（allowedDirs）」等、下拉项「询问（ask）」等），下拉项改为人话（工具选择、权限模式、敏感目录策略、审批记忆）；不好懂的字段旁加 help 图标、悬停出一两句解释（高级页五个、思考强度、额外请求参数、最大轮数、工具选择、能力标签、权限模式、审批记忆与目录、模型弹窗的上下文窗口 / 最大输出 / 推理档位 / 推理参数映射），自解释的（模型、名称、API Key、提示词——placeholder 已说明）和分区标题不加。设置页重组：原「权限」页整个并入「工作区」页（导航去掉「权限」）——「默认工作区」一节改名「工作区」，里面是带标签的「默认工作区」与「额外可用工作区」；「共享访问目录」「敏感目录」「敏感目录策略」「Skills 目录」同在「目录」一节（策略紧跟敏感目录、中间无分割线，两项不加说明）；「策略」（审批记忆）挪到「高级」页最顶端；返回按钮改「返回应用」。需重启生效的 toast 改为「「{label}」修改已保存，需要重启应用内核生效。」并在描述里列出配置项字段名（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）〔进展：已完成合入release〕
+- **权限配置 `allowedDirs` / `autoAllowRoots` 合并为 `globalAllowedDirs`**：两个键在 core 里是同一条规则（同一种包含判断、读写都放行），合并成一个；设置页由「始终允许」「自动允许根目录」两行合为「共享访问目录」一行。protocol / core 同步：旧键由 `normalizeConfig` 在配置入口折叠进新键，core 只认新键；桌面 ≤1.1 自己写下的旧键在读取时自动迁移并写回，CLI 配置文件不必手改（#163）〔进展：已完成合入release〕
 - **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）〔进展：已完成合入release〕
 
 #### 功能迭代

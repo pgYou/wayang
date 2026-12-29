@@ -1,6 +1,6 @@
 # #163 「最大并发」移入高级页 · 运行参数，高级页文案整理
 
-Issue #163 · Desktop 1.2.0 · 已实现（feat/163-concurrency-form，待合入 release）· 基线 6ccc2a0
+Issue #163 · Desktop 1.2.0 · 已合入 release（PR #182，8f8e9f1）· 基线 6ccc2a0
 
 路径缩写：`R/` = `apps/desktop/src/renderer/main-window`，`S/` = `apps/desktop/src/shared`。
 
