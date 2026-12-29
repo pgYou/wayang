@@ -108,7 +108,7 @@ export type {
   MessageUndeliveredSignalPayload,
   PreviousSessionTasksSignalPayload,
 } from './signal';
-export { getSignalField } from './signal';
+export { getSignalField, isMessageUuid, MESSAGE_UUID_PATTERN } from './signal';
 
 export type { StateEvent } from './state';
 

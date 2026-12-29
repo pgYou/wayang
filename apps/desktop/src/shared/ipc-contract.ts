@@ -315,6 +315,16 @@ export interface ListSkillsResult {
  */
 export type WindowControlAction = 'minimize' | 'toggleZoom' | 'close';
 
+/**
+ * Structured outcome of `sendInput` (issue #158 §2): `ok` carries the server's
+ * acceptance (`accepted` = durably queued, `committed` = formal row exists);
+ * failures name their kind so the renderer can tell a definite refusal
+ * (`rejected` / `conflict`) from an undetermined result (`unknown`).
+ */
+export type SendInputResult =
+  | { ok: true; status: 'accepted' | 'committed' }
+  | { ok: false; reason: 'rejected' | 'conflict' | 'unknown'; message: string };
+
 /** Envelope every typed invoke resolves/rejects through (§2.2 typedHandle/typedInvoke). */
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -323,7 +333,8 @@ export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
  * ------------------------------------------------------------------ */
 
 export interface IpcInvokeContract {
-  [IPC.sendInput]: { args: [text: string]; result: void };
+  /** `uuid` optional (issue #158): a canonical message UUID chosen by the renderer. */
+  [IPC.sendInput]: { args: [text: string, uuid?: string]; result: SendInputResult };
   [IPC.abort]: { args: []; result: void };
   [IPC.answerInquiry]: { args: [answer: string]; result: void };
   [IPC.respondPermission]: {
@@ -413,8 +424,13 @@ const validateListRef = (value: unknown, channel: string): string | null => {
 
 export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>> = {
   [IPC.sendInput]: (args) => {
-    if (args.length !== 1) return 'sendInput takes exactly one argument';
-    return requireString(args[0], 'sendInput text');
+    if (args.length !== 1 && args.length !== 2) return 'sendInput takes one or two arguments';
+    const text = requireString(args[0], 'sendInput text');
+    if (text !== null) return text;
+    if (args.length === 2 && args[1] !== undefined && args[1] !== null && typeof args[1] !== 'string') {
+      return 'sendInput uuid must be a string when given';
+    }
+    return null;
   },
   [IPC.abort]: (args) => (args.length === 0 ? null : 'abort takes no arguments'),
   [IPC.answerInquiry]: (args) => {

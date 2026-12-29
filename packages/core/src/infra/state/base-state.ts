@@ -76,7 +76,14 @@ export abstract class BaseWayangState<Data extends object = AnyData> {
     this.rejectListField(path, 'set');
     const prev = get(this.data, path);
     set(this.data, path, value);
-    this.persist(path);
+    try {
+      this.persist(path);
+    } catch (err) {
+      // Persist-then-publish: a failed write leaves memory as it was on disk
+      // (issue #158 §2), so a retry sees the pre-write state.
+      set(this.data, path, prev);
+      throw err;
+    }
     this.notify(path, 'set', prev);
   }
 
@@ -101,10 +108,17 @@ export abstract class BaseWayangState<Data extends object = AnyData> {
     if (!Array.isArray(arr)) {
       throw new Error(`State.append: path "${path}" is not an array`);
     }
-    arr.push(entry);
-    // Replace with new array reference so React detects the change
-    set(this.data, path, [...arr]);
-    this.persist(path);
+    // New array reference so React detects the change; `prev` stays the
+    // untouched old array so a failed write can restore it as-is.
+    const prev = arr;
+    const next = [...arr, entry];
+    set(this.data, path, next);
+    try {
+      this.persist(path);
+    } catch (err) {
+      set(this.data, path, prev);
+      throw err;
+    }
     this.notify(path, 'append', undefined);
   }
 

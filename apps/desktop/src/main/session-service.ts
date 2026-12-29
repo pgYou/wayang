@@ -18,7 +18,7 @@ import { dialog, type BrowserWindow, type WebContents } from 'electron';
 import { stat } from 'node:fs/promises';
 import type { WayangConfig } from '@wayang-ai/protocol';
 import { parseConfigUpdateRequest, type ConfigUpdateResult } from '@wayang-ai/protocol';
-import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
+import { METHOD, type SubmitInputResult } from '@wayang-ai/protocol/rpc/protocol';
 import type { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import type { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import { listSessions, getSession, sessionDisplayTitle, type SessionMeta } from '@wayang-ai/core/infra/session-helpers';
@@ -392,8 +392,23 @@ export class SessionService {
     this.ipcRegistered = true;
     const router: IpcRouterDeps = { isTrustedSender: this.deps.isTrustedSender };
 
-    typedHandle(IPC.sendInput, router, ([text]) => {
-      this.requireSupervisor().signalQueue.enqueue({ source: 'user', type: 'input', payload: { text } });
+    // issue #158 §2.3: wait for the real `submit_input` RPC and hand the
+    // structured outcome (or refusal kind) back to the renderer. Same RPC
+    // method as every other client.
+    typedHandle(IPC.sendInput, router, async ([text, uuid]) => {
+      const rpc = this.requireRpc();
+      if (uuid === undefined) {
+        await rpc.request(METHOD.SUBMIT_INPUT, { text });
+        return { ok: true as const, status: 'accepted' as const };
+      }
+      try {
+        const res = (await rpc.request(METHOD.SUBMIT_INPUT, { text, uuid })) as SubmitInputResult;
+        return { ok: true as const, status: res?.status ?? 'accepted' as const };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const reason = rpcRefusalReason(err);
+        return { ok: false as const, reason, message };
+      }
     });
     typedHandle(IPC.abort, router, () => {
       this.requireSupervisor().controllerAgent.abort();
@@ -484,4 +499,10 @@ export class SessionService {
     if (!sessionId) throw new Error('no live session id after boot');
     return sessionId;
   }
+}
+
+/** Map an RPC failure of `submit_input` to its refusal kind (issue #158 §2); anything else is `unknown`. */
+function rpcRefusalReason(err: unknown): 'rejected' | 'conflict' | 'unknown' {
+  const reason = (err as { error?: { data?: { reason?: unknown } } })?.error?.data?.reason;
+  return reason === 'rejected' || reason === 'conflict' ? reason : 'unknown';
 }

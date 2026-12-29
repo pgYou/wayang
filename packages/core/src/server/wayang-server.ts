@@ -10,7 +10,9 @@ import { Supervisor } from '../services/supervisor';
 import { getSession } from '../infra/session-helpers';
 import { RpcServer } from '@wayang-ai/protocol/rpc/rpc-server';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
-import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget } from '@wayang-ai/protocol/rpc/protocol';
+import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget, type SubmitInputResult } from '@wayang-ai/protocol/rpc/protocol';
+import { isMessageUuid } from '@wayang-ai/protocol';
+import { UserInputUuidError, type UserInputAcceptance } from '../services/signal/signal-queue';
 import type { ConversationEntry, ListPage } from '@wayang-ai/protocol';
 import {
   DEFAULT_PAGE_LIMIT,
@@ -242,11 +244,32 @@ export async function runWayangServer(
 
   // --- Commands ---
 
-  rpc.register(METHOD.SUBMIT_INPUT, (params) => {
+  rpc.register(METHOD.SUBMIT_INPUT, (params): SubmitInputResult => {
     const text = requiredString(params, 'text');
-    supervisor.signalQueue.enqueue({ source: 'user', type: 'input', payload: { text } });
-    supervisor.sessionManager.onUserInput(text);
-    return {};
+    const uuid = optionalMessageUuid(params);
+    if (uuid === undefined) {
+      // Legacy call (no UUID): unchanged behaviour and response.
+      supervisor.signalQueue.enqueue({ source: 'user', type: 'input', payload: { text } });
+      supervisor.sessionManager.onUserInput(text);
+      return {};
+    }
+    // Issue #158 §2: dedup after validation, before enqueue — one synchronous
+    // call stack owns check + placeholder + durable unread write.
+    let outcome: UserInputAcceptance;
+    try {
+      outcome = supervisor.signalQueue.submitUserInput({ text, uuid });
+    } catch (err) {
+      if (err instanceof UserInputUuidError) {
+        const code = err.kind === 'rejected' ? RPC_ERROR.INVALID_PARAMS
+          : err.kind === 'conflict' ? RPC_ERROR.INVALID_PARAMS
+          : RPC_ERROR.INTERNAL;
+        throw new RpcError(code, err.message, { uuid, reason: err.kind });
+      }
+      throw err;
+    }
+    // A duplicate hit skips signal allocation, wake-up and onUserInput.
+    if (!outcome.duplicate) supervisor.sessionManager.onUserInput(text);
+    return { uuid, status: outcome.status };
   });
 
   rpc.register(METHOD.RESOLVE_INQUIRY, (params) => {
@@ -454,6 +477,16 @@ export async function runWayangServer(
   };
   process.on('SIGTERM', onSignal);
   process.on('SIGINT', onSignal);
+}
+
+/** Optional `uuid` param (issue #158): undefined when absent, else it must be a canonical message UUID. */
+function optionalMessageUuid(params: Record<string, unknown>): string | undefined {
+  const value = params.uuid;
+  if (value === undefined || value === null) return undefined;
+  if (!isMessageUuid(value)) {
+    throw new RpcError(RPC_ERROR.INVALID_PARAMS, 'Param uuid must be a canonical UUID v4 string', { uuid: value, reason: 'rejected' });
+  }
+  return value;
 }
 
 function requiredString(params: Record<string, unknown>, key: string): string {

@@ -1,6 +1,6 @@
 # #158 发送即显示正文，复用用户消息 UUID
 
-[Issue #158](https://github.com/pgYou/wayang/issues/158) · Desktop 1.2.0 · 方案待复核 · 基线 `e00b21a`
+[Issue #158](https://github.com/pgYou/wayang/issues/158) · Desktop 1.2.0 · 已开发完，PR #177 · 基线 `e00b21a`
 
 按下发送时，桌面端在第一次异步等待前把正文插入时间线。Server 后续发来的排队信号、提交确认和正式记录都指向同一条消息。用户看到正文一次，只有排队、失败等状态和消息在会话中的最终位置会更新。
 
@@ -17,7 +17,7 @@
 
 - 桌面用 `crypto.randomUUID()` 生成 UUID v4。Server 对显式传入的值校验规范格式和长度，空值、非法值明确拒绝。旧调用省略时沿用当前 `generateId('u')` 回退路径。历史 UUID 保持可读。
 - 对账键为 **当前会话 + UUID**。两次主动发送相同正文生成两个 UUID。重试携带原 UUID 和原提交正文。冲突校验比较提交时已确定的文本，保留空白与换行语义。
-- 沿用现有会话连接确定 RPC 的目标会话。桌面 IPC 在请求时附带预期会话身份，主进程核对后固定连接，重试也只能发回原会话。懒创建期间先用本地视图身份归组，创建成功再整体绑定实际会话。
+- 沿用现有会话连接确定 RPC 的目标会话。IPC 不附带预期会话身份、主进程不做核对（本轮不做）。懒创建期间先用本地视图身份归组，创建成功再整体绑定实际会话。
 - `InputSignalPayload` 新增可选 `uuid`。用户输入转换时沿用 `payload.uuid`，缺省时再生成。队列的递增信号 ID、每轮共用的 `turnId` 和 `causationId` 分别用于信号与轮次追踪。一个消费批次里的多条用户消息各有自己的 UUID。
 
 相关代码见 [输入信号](../../../packages/protocol/src/types/signal.ts)、[UserEntry](../../../packages/protocol/src/types/conversation.ts)、[转换器](../../../packages/core/src/services/agents/utils/signal-to-entry.ts) 和 [轮次执行](../../../packages/core/src/services/agents/controller-agent/turn-run.ts)。
@@ -29,7 +29,7 @@
 1. **同步**取出实际发送的文本，生成 U，保存本地待发项并清空输入框。桌面如果已知 Controller 正在生成或压缩，这一项从第一帧就按本地待处理信号投影，放入待处理分区。首页空态判断、贴底滚动、排队计数都使用合成后的时间线。
 2. **异步**进入 [submitInput](../../../apps/desktop/src/renderer/shared/lib/session-lazy.ts)。同一懒新会话的连续输入共享一次建会话与初始化，按点击顺序派送。切换会话后，异步完成回调只更新原视图对应的待发项。
 3. 主进程等待真实的 `submit_input` RPC，并把接收结果或错误传回 Renderer。当前 [IPC 入口](../../../apps/desktop/src/main/session-service.ts) 调用的 [远端 enqueue](../../../packages/core/src/client/remote-supervisor.ts) 会丢弃 Promise，实施时给桌面提供可等待的调用路径。仍使用同一个 RPC 方法。
-4. 为支持桌面进程重启，首次发 RPC 前由主进程按会话原子保存待发项（U、原文、顺序）。写失败时保留本地失败行。确认正式记录后清理。重启时从原会话恢复并先对账。建会话完成前关闭窗口的输入按本地草稿处理，恢复时需要确定目标会话。
+4. 为支持桌面进程重启，待发项由 Renderer 写 localStorage（[pending-outbox](../../../apps/desktop/src/renderer/shared/lib/pending-outbox.ts)，200 ms 防抖 + 退出 flush），不经主进程。写失败只是重启后不恢复。确认正式记录后清理。重启 `hydrate()`：未发完的（`sending`、点击时已知 busy 的、本地视图期的）一律 `failed`、正文回填 composer；`accepted` 的丢弃（服务端已持久化，回填等于让用户重发）。
 
 ### Server 接收
 
@@ -37,7 +37,7 @@
 
 | 按顺序检查 | Server 行为 |
 |---|---|
-| UUID 格式错误、目标会话不符 | 明确拒绝，界面定位原行 |
+| UUID 格式错误 | 明确拒绝，界面定位原行 |
 | 已有正式记录 | 核对是本会话的用户行且正文一致，返回已转正。UUID 撞到其他类型或正文不同，返回冲突 |
 | 有同 UUID 的待处理输入 | 同正文返回已有接收结果，复用原信号。不同正文返回冲突 |
 | 两处均无，恢复已完成且数据完整 | 首次接收，分配一个信号 ID，持久化带 U 的未读信号，成功后通知订阅者并唤醒 Controller |
@@ -70,7 +70,7 @@
 
 ```text
 Renderer 同步      生成 U → 插入本地正文 → 清空输入框
-  ↓ 异步 IPC       主进程保存待发项 → 提交 RPC
+  ↓ 异步 IPC       Renderer 待发表落盘（防抖）→ 提交 RPC
 Server 同一调用栈  查重 → 未读信号落盘 → 发 unread → resolveWait()
   ↓ 微任务         Controller 从 await waitForSignal() 恢复
 同一微任务内同步   取出整批 → 写 read → busy=true → 追加正式用户行 U
@@ -89,7 +89,7 @@ Server 同一调用栈  查重 → 未读信号落盘 → 发 unread → resolve
 
 1. 在 `signals.json` 内保留每个带 UUID、尚未正式落盘的原输入信号，包括已读项。采用内存集合保护这些信号，入队即保护，`trimWindow` 始终跳过它们，窗口设成 0 也适用。重启时由下表重新推导保护集合。
 2. 正式用户行沿用 U。确认该批次已完整追加并达到持久化要求后，才允许后续快照裁剪对应信号。当前 [JSONL 列表](../../../packages/core/src/infra/persistence/jsonl-append-only-list.ts) 采用 `appendFileSync`，需为这次交接补足同步刷盘与写入错误处理。快照采用[原子替换](../../../packages/core/src/infra/persistence/json-mutable-object.ts)。本方案以进程退出和重启为恢复场景。
-3. 会话恢复时在 [SessionLock](../../../packages/core/src/services/supervisor.ts) 下加载信号与完整 Controller 会话，构建 UUID 到正式记录位置的索引，命中时读取正文核对。复用加载扫描并在追加后更新索引，避免每次发送扫描历史。按 UUID 逐条裁决后，持久化修正的信号快照，再启动 Controller 循环和开放提交。
+3. 会话恢复时在 [SessionLock](../../../packages/core/src/services/supervisor.ts) 下加载信号与完整 Controller 会话，构建 UUID 到正式记录位置的索引，命中时读取正文核对。复用加载扫描；追加后由 Controller 轮次循环直调 `SignalQueue.markCommitted` 更新索引（`ControllerAgent.create` 注入回调，不走 `conversation:appended` hook——AGENTS.md：hook 只承载非核心副作用），避免每次发送扫描历史。按 UUID 逐条裁决后，持久化修正的信号快照，再启动 Controller 循环和开放提交。
 4. 现有 JSONL 读取会跳过坏行。恢复要能识别不完整读取，遇到无法判断的数据损坏、缺失文件或索引构建失败时，阻止「查无即新建」。信号历史 `signals.jsonl` 单独追加，可辅助诊断，无法单独证明请求从未接收。
 
 | 重启后查到的证据 | 原 UUID 再次提交时如何处理 |
@@ -98,16 +98,16 @@ Server 同一调用栈  查重 → 未读信号落盘 → 发 unread → resolve
 | 只有未读信号 | 继续消费原信号，返回 `accepted`。重复提交不追加信号 |
 | 只有已读信号，完整会话中确定没有正式行 | 说明在写 read 和追加之间中断。恢复阶段将原信号原位恢复为未读，保留信号 ID、UUID、正文和顺序，先写回再唤醒。再次重启可重复裁决 |
 | 同一批只写完部分完整记录 | 已落盘的逐条接管，剩余输入按上一行处理。遇到无法确认的残行时进入结果未知 |
-| 两处均无，且原会话恢复完整、可确认此前未接收 | 允许用户点击重试，复用原 U 接收一次 |
-| 同 U 正文冲突、历史损坏、会话身份或接收证据不确定 | 显示冲突或「发送结果未知」，保留原文，禁止自动重发或换 U 重发 |
+| 两处均无，且原会话恢复完整、可确认此前未接收 | 正文已回填 composer，由用户重新发送（新 U）。不做重试按钮 |
+| 同 U 正文冲突、历史损坏、会话身份或接收证据不确定 | 显示冲突或「发送结果未知」，正文回填 composer，不自动重发 |
 
 正式行写入先于模型调用。正式行存在就完成这次用户输入的对账。若响应生成随后中断，按轮次中断处理；重试提交只恢复消息接收与展示。该保证限定在用户输入入队和正式行去重，模型请求与工具副作用另有生命周期。
 
 ### 桌面端操作
 
-- **明确失败**（建会话失败、发送前校验失败等）保留原文和失败原因。可恢复故障允许原 UUID 重试。正文编辑后作为新消息提交。UUID 冲突需明确展示并停止原请求。
-- **结果未知**（超时、断线、进程退出）先恢复原会话并对账。读取会话尾页和信号热窗口仅能提供命中证据。连接就绪且 Server 已完成可靠恢复后，可点「重试」将原 U 和原文发回同一 `submit_input`，由 Server 做最后裁决。重试期间合并连续点击。
-- **桌面重启**先加载本地待发项，再与原会话快照、分页和后续事件合成。已经提交的记录接管后清理本地缓存。展示结果未知时保留复制正文的入口。
+- **明确失败**（建会话失败、发送前校验失败等）正文回填 composer，行内给出原因。不提供重试按钮。UUID 冲突需明确展示并停止原请求。
+- **结果未知**（超时、断线、进程退出）同样回填 composer：用户重发会换新 U，若原提交其实已落盘则出现双发——**此风险由维护者接受**，不做对账补读。
+- **桌面重启**`hydrate()` 读回本地待发项：未发完的回填 composer，`accepted` 的丢弃；随后与原会话快照、分页和后续事件合成，已提交的记录接管后清理本地缓存。
 
 ## 5. 验收
 

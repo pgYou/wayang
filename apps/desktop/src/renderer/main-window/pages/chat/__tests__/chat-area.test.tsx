@@ -5,6 +5,7 @@ import { act } from 'react';
 import type { ControllerSignal, ConversationEntry, UserEntry } from '@wayang-ai/protocol';
 import { EEntryType, ESignalSubtype, type AssistantEntry, type SignalEntry, type SystemEntry } from '@wayang-ai/protocol/types/conversation';
 import { wayangStore } from '@/renderer/shared/lib/store';
+import { pendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { ChatArea } from '@/renderer/main-window/pages/chat/chat-area';
 import { useAtBottom } from '@/renderer/main-window/pages/chat/use-at-bottom';
@@ -994,5 +995,142 @@ describe('ChatArea live group', () => {
       setTasks([], []);
     });
     expect(liveStates()).toEqual(['false']);
+  });
+});
+
+/**
+ * issue #158 §3 本地待发表的接线：按会话身份过滤（切会话后上一场的待发行不渲染）、
+ * 已转正集合压住旧的未读快照、空闲路径的真实信号过完宽限期才接管分区。
+ */
+describe('ChatArea local pending rows (issue #158)', () => {
+  let root: Root;
+  let container: HTMLElement;
+  const U1 = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f';
+  const inputSignal = (id: string, uuid: string, status: string): ControllerSignal =>
+    ({ id, source: 'user', type: 'input', payload: { text: 'hello', uuid }, timestamp: 0, status }) as unknown as ControllerSignal;
+  const setSignals = (signals: ControllerSignal[]): void => {
+    wayangStore.applyState({ target: 'signalQueue', path: 'signals', data: signals });
+  };
+  const localRow = (): HTMLElement | null => queryByTestId('local-pending-item', container);
+  const pendingRows = (): HTMLElement[] => allByTestId('pending-item', container);
+
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    (Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = vi.fn();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    pendingOutbox.clear();
+    wayangStore.applyStatus({ phase: 'ready', sessionId: 's-a' });
+    act(() => {
+      root.render(<ChatArea busy={false} />);
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    setSignals([]);
+    pendingOutbox.clear();
+    wayangStore.applyStatus({ phase: 'ready', sessionId: 's-1' });
+  });
+
+  it('pending rows belong to their session: another session does not render them, coming back does', () => {
+    act(() => {
+      pendingOutbox.add({ uuid: U1, text: 'from session A', queued: false, scope: pendingOutbox.scopeFor('s-a') });
+    });
+    expect(localRow()?.textContent).toContain('from session A');
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-b' });
+    });
+    expect(localRow()).toBeNull();
+    expect(pendingRows()).toHaveLength(0);
+    act(() => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's-a' });
+    });
+    expect(localRow()?.textContent).toContain('from session A');
+  });
+
+  it('a `session:none` orphan is cleaned once its user row lands: the cleanup scans the whole outbox, not the current scope', () => {
+    const orphan = '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0e';
+    // Sent before the session id was known: its scope is never the current one, so it is
+    // not among pendingInputs — a per-scope cleanup would leave it in the outbox forever.
+    act(() => {
+      pendingOutbox.add({ uuid: orphan, text: 'orphan', queued: false, scope: pendingOutbox.scopeFor(undefined) });
+    });
+    expect(pendingOutbox.scopeFor(undefined)).toBe('session:none');
+    expect(localRow()).toBeNull();
+    expect(pendingOutbox.all().map((p) => p.uuid)).toEqual([orphan]);
+    try {
+      act(() => {
+        setConversation([{ ...userEntry(1), uuid: orphan }]);
+      });
+      expect(pendingOutbox.all()).toEqual([]);
+    } finally {
+      // The store's conversation outlives the test: do not leak the row into the next one.
+      setConversation([]);
+    }
+  });
+
+  it('a landed UUID does not revive as a greyed row under an old unread snapshot', () => {
+    act(() => {
+      pendingOutbox.add({ uuid: U1, text: 'hello', queued: true, scope: 'session:s-a' });
+    });
+    expect(pendingRows()).toHaveLength(1);
+    act(() => {
+      pendingOutbox.remove(U1);
+    });
+    expect(pendingRows()).toHaveLength(0);
+    // Stale push: the signal with this UUID is still unread, the local row is gone.
+    act(() => {
+      setSignals([inputSignal('sig-1', U1, 'unread')]);
+    });
+    expect(pendingRows()).toHaveLength(0);
+    expect(queryByTestId('pending-divider', container)).toBeNull();
+    expect(localRow()).toBeNull();
+  });
+
+  it('idle path: a real unread signal takes the row over only once it outlives the grace period', async () => {
+    act(() => {
+      pendingOutbox.add({ uuid: U1, text: 'hello', queued: false, scope: 'session:s-a' });
+    });
+    act(() => {
+      setSignals([inputSignal('sig-1', U1, 'unread')]);
+    });
+    // Immediately: still the plain tail row, no divider — the unread→read gap does not flash.
+    expect(localRow()?.textContent).toContain('hello');
+    expect(queryByTestId('pending-divider', container)).toBeNull();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(localRow()).toBeNull();
+    expect(pendingRows()).toHaveLength(1);
+    // Consumed before the row lands: the real signal is read, the local tail row is back.
+    act(() => {
+      setSignals([inputSignal('sig-1', U1, 'read')]);
+    });
+    expect(pendingRows()).toHaveLength(0);
+    expect(queryByTestId('pending-divider', container)).toBeNull();
+    expect(localRow()?.textContent).toContain('hello');
+  });
+
+  it('idle path: a signal consumed inside the grace period never shows the divider', async () => {
+    act(() => {
+      pendingOutbox.add({ uuid: U1, text: 'hello', queued: false, scope: 'session:s-a' });
+    });
+    act(() => {
+      setSignals([inputSignal('sig-1', U1, 'unread')]);
+    });
+    act(() => {
+      setSignals([inputSignal('sig-1', U1, 'read')]);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(queryByTestId('pending-divider', container)).toBeNull();
+    expect(pendingRows()).toHaveLength(0);
+    expect(localRow()?.textContent).toContain('hello');
   });
 });

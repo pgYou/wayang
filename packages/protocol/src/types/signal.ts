@@ -4,10 +4,28 @@ export type SignalStatus = 'unread' | 'read' | 'discarded';
 export type SignalSource = 'user' | 'worker' | 'system';
 export type SignalType = 'input' | 'completed' | 'failed' | 'progress' | 'cancelled' | 'task_cancelled' | 'task_queued' | 'worker_started' | 'heartbeat' | 'permission_request' | 'worker_inquiry' | 'inquiry_timeout' | 'message_undelivered' | 'previous_session_tasks';
 
+/**
+ * Canonical form of a message UUID (issue #158): RFC 4122 version 4, lowercase
+ * or uppercase hex, 36 chars. Anything else submitted explicitly is rejected.
+ */
+export const MESSAGE_UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+
+/** Whether `value` is a well-formed message UUID (see `MESSAGE_UUID_PATTERN`). */
+export function isMessageUuid(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 36 && MESSAGE_UUID_PATTERN.test(value);
+}
+
 /** User input signal payload. */
 export interface InputSignalPayload {
   /** Raw text from user. */
   text: string;
+  /**
+   * Message UUID chosen by the client (issue #158). The formal `UserEntry`
+   * reuses it, so the desktop can reconcile its optimistic row, the queued
+   * signal and the committed record by the same key. Absent on legacy callers
+   * — the server then generates one as before.
+   */
+  uuid?: string;
 }
 
 /** Worker task completed signal payload. */
