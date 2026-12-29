@@ -196,8 +196,8 @@ describe('worker permission gate — policy-backed decisions', () => {
     expect(permissionRequests(signalQueue)).toHaveLength(0);
   });
 
-  it('3. config allowedDirs / autoAllowRoots are allowed without asking', async () => {
-    const withAllowed = makeEngine({ permission: { allowedDirs: [allowedDir] } });
+  it('3. config globalAllowedDirs is allowed without asking (absolute and relative entries)', async () => {
+    const withAllowed = makeEngine({ permission: { globalAllowedDirs: [allowedDir] } });
     const allowedTools = await startTask(withAllowed.engine);
     const wroteAllowed = await allowedTools.write_file.execute({ path: join(allowedDir, 'x.txt'), content: 'ok' });
     expect(wroteAllowed).toContain('Written');
@@ -205,11 +205,11 @@ describe('worker permission gate — policy-backed decisions', () => {
 
     // Fresh engine: the previous test's worker/tool set must not leak in.
     puppetWorkers.length = 0;
-    const withAuto = makeEngine({ permission: { autoAllowRoots: ['auto'] } });
-    const autoTools = await startTask(withAuto.engine);
-    const wroteAuto = await autoTools.write_file.execute({ path: join(autoDir, 'y.txt'), content: 'ok' });
-    expect(wroteAuto).toContain('Written');
-    expect(permissionRequests(withAuto.signalQueue)).toHaveLength(0);
+    const withRelative = makeEngine({ permission: { globalAllowedDirs: ['auto'] } }); // relative: resolves against home
+    const relativeTools = await startTask(withRelative.engine);
+    const wroteRelative = await relativeTools.write_file.execute({ path: join(autoDir, 'y.txt'), content: 'ok' });
+    expect(wroteRelative).toContain('Written');
+    expect(permissionRequests(withRelative.signalQueue)).toHaveLength(0);
   });
 
   it('4a. access outside every allowed scope asks, and approval runs the call', async () => {

@@ -66,8 +66,7 @@ describe('validateConfig: permission', () => {
     expect(
       validateConfig(
         makeConfigWithPermission({
-          allowedDirs: ['/data/shared'],
-          autoAllowRoots: ['/tmp'],
+          globalAllowedDirs: ['/data/shared', '/tmp'],
           sensitiveDirs: ['/data/keys'],
           sensitiveMode: 'deny',
           // Workspace-boundary extension (issue #77) — same shape rule.
@@ -79,8 +78,7 @@ describe('validateConfig: permission', () => {
   });
 
   it.each([
-    ['allowedDirs', '/data/shared'],
-    ['autoAllowRoots', 42],
+    ['globalAllowedDirs', '/data/shared'],
     ['sensitiveDirs', { path: '/data/keys' }],
     ['extraWorkspaceRoots', '/codev'],
   ])('rejects %s when it is not an array', (key, value) => {
@@ -88,7 +86,7 @@ describe('validateConfig: permission', () => {
     expect(err).toContain(`permission.${key} must be an array of strings`);
   });
 
-  it.each(['allowedDirs', 'autoAllowRoots', 'sensitiveDirs', 'extraWorkspaceRoots'])('rejects %s containing a non-string', (key) => {
+  it.each(['globalAllowedDirs', 'sensitiveDirs', 'extraWorkspaceRoots'])('rejects %s containing a non-string', (key) => {
     const err = validateConfig(makeConfigWithPermission({ [key]: ['/data/shared', 7] }));
     expect(err).toContain(`permission.${key} must be an array of strings`);
     expect(err).toContain('7');

@@ -15,8 +15,8 @@ export interface TaskExecuteEngineOptions {
    */
   userHome?: string;
   /**
-   * User-config permission section (`allowedDirs` / `autoAllowRoots` /
-   * `sensitiveDirs` and `sensitiveMode`) the policy consults. Defaults to
+   * User-config permission section (`globalAllowedDirs` / `sensitiveDirs` /
+   * `sensitiveMode`) the policy consults. Defaults to
    * `ctx.config.permission`; injectable so a caller can hand the engine the
    * exact policy it should enforce instead of relying on ambient config.
    */

@@ -234,7 +234,7 @@ export interface WorkerConfig {
  *
  * Neither mode can make a sensitive hit pass without review: the sensitive list
  * outranks every allow rule (workspace, task `allowedDirs`, config
- * `allowedDirs` / `autoAllowRoots`), so the only choice is "ask or refuse".
+ * `globalAllowedDirs`), so the only choice is "ask or refuse".
  */
 export type SensitiveMode = 'ask' | 'deny';
 
@@ -257,10 +257,15 @@ export type ApprovalMemoryMode = 'task' | 'off';
  * home directory.
  */
 export interface PermissionConfig {
-  /** Directories always allowed, for both reads and writes. */
-  allowedDirs?: string[];
-  /** Extra roots auto-allowed (no approval prompt). */
-  autoAllowRoots?: string[];
+  /**
+   * Directories every worker may read and write without approval, in every task
+   * — the global counterpart of a task's own `allowedDirs` (add_task), which
+   * grants the same access to ONE task only. Both are path-level grants only:
+   * what a command DOES (exec, network, destructive…) is still judged on top of
+   * them. Replaces the two equivalent keys `allowedDirs` / `autoAllowRoots`
+   * (issue #163): hosts fold both into this key once at their config entry.
+   */
+  globalAllowedDirs?: string[];
   /**
    * Extra sensitive directories, appended to the built-in sensitive list
    * (which cannot be removed). Reads AND writes there ask for approval, or are
@@ -305,8 +310,9 @@ export interface LoggingConfig {
 /**
  * The canonical configuration (issue #88 and later). Pre-#88 spellings — the
  * provider `endpoint` alias and default-model fields, the `controller.provider`
- * / `worker.provider` key binding, `permission.deniedDirs` — are not part of
- * this type: hosts translate them once at their config entry
+ * / `worker.provider` key binding, `permission.deniedDirs` — and the retired
+ * `permission.allowedDirs` / `permission.autoAllowRoots` (issue #163) are not
+ * part of this type: hosts translate them once at their config entry
  * (`normalizeConfig`, config-normalize.ts), and core refuses any config that
  * still carries one (`validateCanonicalConfig`).
  */
@@ -628,7 +634,7 @@ export function validateConfig(config: WayangConfig): string | null {
   if (permission !== undefined && permission !== null) {
     // `extraWorkspaceRoots` extends the add_task workspace boundary (issue
     // #77) and gets the same shape check as the directory lists.
-    const keys = ['allowedDirs', 'autoAllowRoots', 'sensitiveDirs', 'extraWorkspaceRoots'] as const;
+    const keys = ['globalAllowedDirs', 'sensitiveDirs', 'extraWorkspaceRoots'] as const;
     for (const key of keys) {
       const value = permission[key];
       if (value === undefined) continue;

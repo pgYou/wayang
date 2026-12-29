@@ -46,6 +46,7 @@ export {
 
 export {
   PuppetDefaultsForm,
+  TOOL_CHOICE_LABELS,
   puppetDefaultsForm,
   puppetDefaultsFormProblem,
   applyPuppetDefaultsForm,

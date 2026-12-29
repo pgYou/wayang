@@ -13,6 +13,15 @@
  * still carries it. Once merged, the origin of an entry has no effect on any
  * decision, so nothing downstream needs to know where an entry came from.
  *
+ * The same goes for the global allow list (issue #163): `permission.allowedDirs`
+ * and `permission.autoAllowRoots` were two config keys behind ONE policy rule
+ * (same containment check, reads and writes alike), so they were merged into
+ * `permission.globalAllowedDirs`. Neither old key is read here — hosts fold
+ * both into the new key once at their config entry (`normalizeConfig`), and
+ * core's intake refuses a config that still carries one. A dropped allow entry
+ * would only cost an extra approval prompt, but a config the user wrote and
+ * the app ignores is worse than either.
+ *
  * `permission.sensitiveMode` is the escape hatch: `'ask'` (default) asks the
  * controller before a sensitive hit in EITHER direction (read or write),
  * `'deny'` restores the pre-0.8.1 "refuse without asking" behaviour for both.

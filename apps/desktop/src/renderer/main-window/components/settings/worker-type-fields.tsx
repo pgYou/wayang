@@ -64,7 +64,7 @@ export function AcpWorkerFields({ value, onChange, disabled = false }: WorkerFie
           />
         )}
       </FormField>
-      <FormField label="权限模式">
+      <FormField label="权限模式" help="worker 发出的权限请求由谁审批。">
         {(id) => (
           <Select
             value={value.permissionMode}
@@ -75,9 +75,9 @@ export function AcpWorkerFields({ value, onChange, disabled = false }: WorkerFie
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={PERMISSION_MODE_UNSET}>未设置（默认 client）</SelectItem>
-              <SelectItem value="client">client（权限请求由 wayang 转发）</SelectItem>
-              <SelectItem value="agent">agent（权限由 agent 自己管）</SelectItem>
+              <SelectItem value={PERMISSION_MODE_UNSET}>默认（由 wayang 审批）</SelectItem>
+              <SelectItem value="client">由 wayang 审批</SelectItem>
+              <SelectItem value="agent">由 worker 自己管</SelectItem>
             </SelectContent>
           </Select>
         )}

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { writeFile } from 'node:fs/promises';
 import { ConfigStore } from '../config-store';
 import { makeEnvelope, parseConfigEnvelope, CONFIG_SCHEMA_VERSION } from '../../shared/config-envelope';
-import type { WayangConfig } from '@wayang-ai/protocol';
+import { findLegacyConfigKeys, type WayangConfig } from '@wayang-ai/protocol';
 
 // The canonical shape (models + model references) — the only form the desktop stores.
 const validConfig: WayangConfig = {
@@ -214,6 +214,45 @@ describe('旧版 CLI 配置：导入时翻译一次，桌面存储不做兼容',
     } as unknown as WayangConfig;
     await writeFile(configPath, JSON.stringify(makeEnvelope(legacyBinding)), 'utf-8');
     await expect(new ConfigStore(configPath).load()).rejects.toThrow(/含旧版配置键 controller\.provider、worker\.provider/);
+  });
+});
+
+describe('桌面 ≤1.1 自己写下的 permission.allowedDirs / autoAllowRoots：读取时迁移（issue 163）', () => {
+  const withPermission = (permission: Record<string, unknown>): WayangConfig => ({ ...validConfig, permission }) as WayangConfig;
+  const stored = async (): Promise<WayangConfig> =>
+    (JSON.parse(readFileSync(configPath, 'utf-8')) as { wayangConfig: WayangConfig }).wayangConfig;
+
+  it('folds both keys into globalAllowedDirs, hands back the migrated envelope and writes the file back', async () => {
+    await writeFile(
+      configPath,
+      JSON.stringify(
+        makeEnvelope(
+          withPermission({ allowedDirs: ['/a', '/shared'], autoAllowRoots: ['/shared', '/b'], sensitiveMode: 'deny', approvalMemory: 'task' }),
+        ),
+      ),
+      'utf-8',
+    );
+    const envelope = await new ConfigStore(configPath).load();
+    // allowedDirs first, then autoAllowRoots — deduped, no retired key left.
+    expect(envelope!.wayangConfig.permission).toEqual({ globalAllowedDirs: ['/a', '/shared', '/b'], sensitiveMode: 'deny', approvalMemory: 'task' });
+    // The file converged to the canonical shape: a second load is an ordinary one.
+    expect((await new ConfigStore(configPath).load())!.wayangConfig).toEqual(envelope!.wayangConfig);
+    expect(findLegacyConfigKeys(await stored())).toStrictEqual([]);
+    expect(await stored()).toHaveProperty('permission.globalAllowedDirs', ['/a', '/shared', '/b']);
+    // No temp residue from the write-back.
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('a file mixing a self-written key with a foreign legacy key is still rejected — no partial migration', async () => {
+    await writeFile(configPath, JSON.stringify(makeEnvelope({ ...legacyConfig, permission: { autoAllowRoots: ['/b'] } } as unknown as WayangConfig)), 'utf-8');
+    await expect(new ConfigStore(configPath).load()).rejects.toThrow(/含旧版配置键/);
+    // Nothing was written back: the file still carries the old key.
+    expect(await stored()).toHaveProperty('permission.autoAllowRoots', ['/b']);
+  });
+
+  it('a retired value that is not a list is reported under the new key, not dropped', async () => {
+    await writeFile(configPath, JSON.stringify(makeEnvelope(withPermission({ autoAllowRoots: '/b' }))), 'utf-8');
+    await expect(new ConfigStore(configPath).load()).rejects.toThrow(/permission\.globalAllowedDirs must be an array of strings/);
   });
 });
 

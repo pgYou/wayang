@@ -1,13 +1,13 @@
-import { ArrowLeftIcon, BotIcon, CpuIcon, FolderIcon, InfoIcon, ShieldIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { ArrowLeftIcon, BotIcon, CpuIcon, FolderIcon, InfoIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Menu, type MenuItem } from '@/renderer/shared/components/ui/menu';
 
-export type SettingsGroup = 'models' | 'agent' | 'permission' | 'workspace' | 'advanced' | 'about';
+// 原「权限」分组整个并进了「工作区」（维护者定，issue 163）：目录能放哪、谁能碰，是同一件事。
+export type SettingsGroup = 'models' | 'agent' | 'workspace' | 'advanced' | 'about';
 
 const GROUP_ITEMS: ReadonlyArray<MenuItem<SettingsGroup>> = [
   { value: 'models', label: '模型', icon: <CpuIcon />, testId: 'nav-models' },
   { value: 'agent', label: 'Agent', icon: <BotIcon />, testId: 'nav-agent' },
-  { value: 'permission', label: '权限', icon: <ShieldIcon />, testId: 'nav-permission' },
   { value: 'workspace', label: '工作区', icon: <FolderIcon />, testId: 'nav-workspace' },
   { value: 'advanced', label: '高级', icon: <SlidersHorizontalIcon />, testId: 'nav-advanced' },
   { value: 'about', label: '关于', icon: <InfoIcon />, testId: 'nav-about' },
@@ -33,7 +33,7 @@ export function SettingsNav({
     <div className="sticky top-8 flex w-40 shrink-0 flex-col gap-2 self-start">
       <Button variant="ghost" size="sm" data-testid="nav-back" onClick={onBack} className="self-start text-muted-foreground">
         <ArrowLeftIcon />
-        返回 agent
+        返回应用
       </Button>
       <Menu items={GROUP_ITEMS} value={active} onValueChange={onSelect} aria-label="设置分组" />
     </div>

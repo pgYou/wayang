@@ -16,7 +16,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { normalizeConfig, type WayangConfig } from '@wayang-ai/protocol';
-import { parseConfigEnvelope, disableInvalidWorkers, validateOrReject, type ConfigEnvelope, type ImportCliConfigResult } from '../shared/config-envelope';
+import { readConfigEnvelope, disableInvalidWorkers, validateOrReject, type ConfigEnvelope, type ImportCliConfigResult } from '../shared/config-envelope';
 
 export { CONFIG_SCHEMA_VERSION } from '../shared/config-envelope';
 export type { ConfigEnvelope } from '../shared/config-envelope';
@@ -29,7 +29,12 @@ export class ConfigStore {
     return `${this.configPath}.tmp`;
   }
 
-  /** Read and validate the envelope; null when the file does not exist yet. */
+  /**
+   * Read and validate the envelope; null when the file does not exist yet.
+   * A file still carrying the two permission keys this app's earlier builds
+   * wrote (issue #163) is folded on read and written straight back, so the
+   * file converges to the canonical shape without waiting for a setting change.
+   */
   async load(): Promise<ConfigEnvelope | null> {
     let raw: string;
     try {
@@ -38,7 +43,10 @@ export class ConfigStore {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw err;
     }
-    return parseConfigEnvelope(raw);
+    const { envelope, migratedKeys } = readConfigEnvelope(raw);
+    // The write-back is best effort: a failed write must not turn a readable config into "missing".
+    if (migratedKeys.length > 0) await this.save(envelope).catch(() => undefined);
+    return envelope;
   }
 
   /** Atomically persist an envelope (temp file + rename, single file). */

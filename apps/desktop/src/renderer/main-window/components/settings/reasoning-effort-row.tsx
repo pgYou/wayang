@@ -51,6 +51,7 @@ export function ReasoningEffortRow({ label, config, role, value, onCommit, testI
   const extra = roleRequestParams(config, role);
   const levelFields = value === undefined ? ['reasoning_effort'] : Object.keys(spec?.map[value] ?? { reasoning_effort: value });
   const overriddenField = extra === undefined ? undefined : levelFields.find((key) => Object.hasOwn(extra, key));
+  // hint 只报当前状态（没绑模型 / 被覆盖 / 档位失效）；「这是什么」放标签旁的说明入口。
   let hint: string | undefined;
   if (unbound) hint = '请先选择模型';
   else if (overriddenField === 'reasoning_effort' && value === undefined) {
@@ -62,7 +63,7 @@ export function ReasoningEffortRow({ label, config, role, value, onCommit, testI
 
   return (
     <SettingsRow data-testid={testId}>
-      <FormField label={label} hint={hint}>
+      <FormField label={label} help="模型回答前思考的深度，越高越周全也越慢；可选档位由绑定的模型决定。" hint={hint}>
         {(id) => (
           <Select
             value={selected}

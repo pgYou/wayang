@@ -129,7 +129,7 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     const next: WayangConfig = {
       ...prev,
       workers: { codex: { type: 'claude-code', description: 'row' } },
-      permission: { allowedDirs: ['/tmp'] },
+      permission: { globalAllowedDirs: ['/tmp'] },
       logging: { maxFiles: 5 },
       controller: { ...prev.controller, prompt: '汇报先给结论。' },
       worker: { ...prev.worker, prompt: '改完跑一遍测试。' },

@@ -1,6 +1,8 @@
-import { LoaderIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { CircleHelpIcon, LoaderIcon } from 'lucide-react';
 import { Badge } from '@/renderer/shared/components/ui/badge';
 import { Button } from '@/renderer/shared/components/ui/button';
+import { Tooltip } from '@/renderer/shared/components/ui/tooltip';
 import { cn } from '@/renderer/shared/lib/cn';
 
 /**
@@ -12,6 +14,27 @@ import { cn } from '@/renderer/shared/lib/cn';
  */
 export function RestartBadge() {
   return <Badge className="border-transparent bg-grey-2 py-0 text-[10px] leading-4 font-normal text-muted-foreground">重启生效</Badge>;
+}
+
+/**
+ * 标签旁的说明入口（issue #163）：一个问号圈图标，悬停 / 键盘聚焦浮出一段解释。
+ * 给「光看标签看不懂、又不想把说明写成一行长字」的字段用——标签只留名字，
+ * 字段是干什么的、单位、默认值、怎么生效都放进这里。
+ *
+ * 图标 14px、次要色，悬停转前景色：和重启徽标一样是标签后的注脚，不抢标签的重量。
+ * `content` 原样渲染（可以是几行）。
+ */
+export function HelpHint({ content, className }: { content: ReactNode; className?: string }) {
+  return (
+    <Tooltip
+      data-slot="help-hint"
+      aria-label="查看说明"
+      content={content}
+      className={cn('shrink-0 text-muted-foreground/60 transition-colors hover:text-foreground', className)}
+    >
+      <CircleHelpIcon className="size-3.5" aria-hidden />
+    </Tooltip>
+  );
 }
 
 /**

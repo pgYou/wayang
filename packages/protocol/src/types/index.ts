@@ -15,7 +15,7 @@ export { withHostPrompts } from './host-prompts';
 
 // --- Config normalization (legacy spellings → canonical shape; hosts call it at their config entry) ---
 export type { NormalizeConfigResult } from './config-normalize';
-export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig } from './config-normalize';
+export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig, LEGACY_GLOBAL_ALLOWED_DIRS_KEYS } from './config-normalize';
 
 // --- Config hot-update (monorepo-design 4.1 运行时热更) ---
 export type {

@@ -33,7 +33,11 @@
 // - deprecated `workers.<id>.type` spellings → canonical names
 //   (normalizeWorkerTypes — the protocol's own rewriter);
 // - `permission.deniedDirs` → merged into `sensitiveDirs` (current key first,
-//   deduped, declared order kept).
+//   deduped, declared order kept);
+// - `permission.allowedDirs` / `permission.autoAllowRoots` → merged into
+//   `globalAllowedDirs` (issue #163: the two were equivalent in core, so they
+//   fold into one list — current key first, then allowedDirs, then
+//   autoAllowRoots, deduped, declared order kept).
 //
 // Zero Node built-ins in this file (protocol discipline): pure functions.
 // Validation is NOT done here — the shape is translated, validateConfig
@@ -51,6 +55,14 @@ import {
 
 /** Provider keys that only exist in the legacy (pre-#88) spelling. */
 const LEGACY_PROVIDER_KEYS = ['endpoint', 'modelName', 'contextWindowTokens', 'temperature', 'maxOutputTokens'] as const;
+
+/**
+ * The retired spellings of `permission.globalAllowedDirs`, as config paths.
+ * Unlike the pre-#88 keys, these were written by the desktop app's own earlier
+ * builds — the desktop migrates exactly these when it reads its own envelope
+ * (see apps/desktop config-envelope.ts) and still rejects every other legacy key.
+ */
+export const LEGACY_GLOBAL_ALLOWED_DIRS_KEYS = ['permission.allowedDirs', 'permission.autoAllowRoots'] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -249,6 +261,37 @@ export function normalizeConfig(input: WayangConfig): NormalizeConfigResult {
       if (Object.keys(permission).length === 0) delete config.permission;
       notes.push('permission.deniedDirs is deprecated — merged into permission.sensitiveDirs');
     }
+
+    // permission.allowedDirs / autoAllowRoots → globalAllowedDirs (issue #163):
+    // current key first, then the retired lists in that order; empty strings and
+    // duplicates dropped. Nothing malformed is silently dropped — a non-string
+    // entry is kept, and a retired value that is not a list is moved under the
+    // current key (when that one is free) — so validateConfig reports it under
+    // the current key, as it rejected the retired key before the rename.
+    const retired = (['allowedDirs', 'autoAllowRoots'] as const).filter((key) => permission[key] !== undefined);
+    if (retired.length > 0) {
+      const lists: unknown[] = [permission.globalAllowedDirs, ...retired.map((key) => permission[key])];
+      const allLists = lists.every((list) => list === undefined || Array.isArray(list));
+      const firstMalformed = lists.find((list) => list !== undefined && !Array.isArray(list));
+      if (allLists || (firstMalformed !== undefined && permission.globalAllowedDirs === undefined)) {
+        if (allLists) {
+          const seen = new Set<string>();
+          const merged = lists.flatMap((list) => (Array.isArray(list) ? list : [])).filter((entry) => {
+            if (typeof entry !== 'string') return true;
+            if (entry.length === 0 || seen.has(entry)) return false;
+            seen.add(entry);
+            return true;
+          });
+          if (merged.length > 0) permission.globalAllowedDirs = merged;
+          else delete permission.globalAllowedDirs;
+        } else {
+          permission.globalAllowedDirs = firstMalformed;
+        }
+        for (const key of retired) delete permission[key];
+        if (Object.keys(permission).length === 0) delete config.permission;
+        notes.push(`permission.${retired.join(' / ')} ${retired.length === 1 ? 'is' : 'are'} deprecated — merged into permission.globalAllowedDirs`);
+      }
+    }
   }
 
   // Removed top-level key (core ignores it): never carried into a canonical config.
@@ -285,7 +328,12 @@ export function findLegacyConfigKeys(config: WayangConfig): string[] {
     if (isRecord(section) && section.provider !== undefined) found.push(`${name}.provider`);
   }
   const permission: unknown = config.permission;
-  if (isRecord(permission) && permission.deniedDirs !== undefined) found.push('permission.deniedDirs');
+  if (isRecord(permission)) {
+    if (permission.deniedDirs !== undefined) found.push('permission.deniedDirs');
+    for (const key of ['allowedDirs', 'autoAllowRoots'] as const) {
+      if (permission[key] !== undefined) found.push(`permission.${key}`);
+    }
+  }
   for (const [id, worker] of Object.entries(config.workers ?? {})) {
     const type = isRecord(worker) ? worker.type : undefined;
     if (typeof type === 'string' && type in DEPRECATED_WORKER_TYPES) found.push(`workers.${id}.type`);

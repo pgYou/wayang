@@ -9,12 +9,13 @@
  *   1. sensitive list      → ask (both directions; deny under sensitiveMode: 'deny')
  *      - anchor-independent "sensitive segment" rule (any `.ssh`/`.aws`/…),
  *      - home-anchored built-in entries + configurable sensitiveDirs.
- *   2. config allowedDirs  → allow
- *   3. config autoAllowRoots → allow
- *   4. task allowedDirs    → allow
- *   5. task workspace      → allow
- *   6. read inside home    → allow (read only; never sufficient for writes)
- *   7. nothing matched     → ask
+ *   2. config globalAllowedDirs → allow (every worker, every task — issue #163;
+ *      the former `allowedDirs` / `autoAllowRoots` keys fold into it at the host's
+ *      config entry, they were the same rule)
+ *   3. task allowedDirs    → allow
+ *   4. task workspace      → allow
+ *   5. read inside home    → allow (read only; never sufficient for writes)
+ *   6. nothing matched     → ask
  *
  * Read vs write: the home directory is readable (minus the sensitive list), but
  * it is NOT writable as a whole — writes are only allowed inside the task
@@ -74,7 +75,6 @@ export type AccessDecision = 'allow' | 'deny' | 'ask';
 export type MatchedRule =
   | 'sensitive-list'
   | 'config-allowed'
-  | 'auto-allow-root'
   | 'task-allowed'
   | 'task-workspace'
   | 'read-within-home'
@@ -139,10 +139,11 @@ export interface DecideAccessInput {
   taskWorkspace?: string;
   /** Extra directories allowed for that one task. Relative entries resolve against `taskWorkspace`. */
   taskAllowedDirs?: string[];
-  /** User-config `permission.allowedDirs`. Relative entries resolve against `userHome`. */
-  configAllowedDirs?: string[];
-  /** User-config `permission.autoAllowRoots`. Relative entries resolve against `userHome`. */
-  autoAllowRoots?: string[];
+  /**
+   * User-config `permission.globalAllowedDirs` — directories every worker may
+   * read and write in any task. Relative entries resolve against `userHome`.
+   */
+  globalAllowedDirs?: string[];
   /**
    * User-config `permission.sensitiveDirs` (deduped by the caller; the
    * deprecated `deniedDirs` alias is folded in by the host at its config
@@ -157,13 +158,13 @@ export interface DecideAccessInput {
    */
   sensitiveMode?: SensitiveMode;
   /**
-   * May a read inside the home directory run silently (rule 6)? The default
+   * May a read inside the home directory run silently (rule 5)? The default
    * `true` keeps the policy's own scope. A caller whose silent scope is
    * narrower than home — the worker gates, whose silence-worthy scope is the
-   * workspace / task allowedDirs / configured roots — passes `false` and rule 6
+   * workspace / task allowedDirs / configured roots — passes `false` and rule 5
    * returns its ask directly, so no caller ever needs to post-hoc downgrade an
-   * allow. The flag ONLY touches rule 6: every other rule (sensitive list,
-   * allowedDirs, autoAllowRoots, workspace) is unchanged either way.
+   * allow. The flag ONLY touches rule 5: every other rule (sensitive list,
+   * globalAllowedDirs, task allowedDirs, workspace) is unchanged either way.
    */
   allowReadWithinHome?: boolean;
 }
@@ -184,7 +185,7 @@ export interface DecideAccessResult {
   /** True exactly when the verdict came from the sensitive list. */
   sensitive?: boolean;
   /**
-   * True exactly when rule 6 ("read inside home") decided the verdict: by
+   * True exactly when rule 5 ("read inside home") decided the verdict: by
    * default that is an `allow` whose ONLY justification is the home read
    * scope; with `allowReadWithinHome: false` it is the ask the rule escalates
    * to. Consumers key off this boolean instead of the `matchedRule` string
@@ -455,8 +456,7 @@ export function decideAccess(input: DecideAccessInput): DecideAccessResult {
 
   const taskWorkspace = input.taskWorkspace ? normalizePath(input.taskWorkspace, { base: userHome }) : undefined;
   const taskAllowedDirs = normalizeDirs(input.taskAllowedDirs, taskWorkspace ?? userHome);
-  const configAllowedDirs = normalizeDirs(input.configAllowedDirs, userHome);
-  const autoAllowRoots = normalizeDirs(input.autoAllowRoots, userHome);
+  const globalAllowedDirs = normalizeDirs(input.globalAllowedDirs, userHome);
   const sensitiveMode: SensitiveMode = input.sensitiveMode ?? 'ask';
 
   // 1. Sensitive list — highest priority, not overridable by any allow rule
@@ -483,27 +483,22 @@ export function decideAccess(input: DecideAccessInput): DecideAccessResult {
     return { decision: 'ask', matchedRule: 'sensitive-list', resolvedPath, ...hit };
   }
 
-  // 2. User config: allowedDirs.
-  if (findContaining(configAllowedDirs, resolvedPath) !== undefined) {
+  // 2. User config: globalAllowedDirs (every worker, every task).
+  if (findContaining(globalAllowedDirs, resolvedPath) !== undefined) {
     return { decision: 'allow', matchedRule: 'config-allowed', resolvedPath };
   }
 
-  // 3. User config: autoAllowRoots.
-  if (findContaining(autoAllowRoots, resolvedPath) !== undefined) {
-    return { decision: 'allow', matchedRule: 'auto-allow-root', resolvedPath };
-  }
-
-  // 4. Task-level allowedDirs (this task only).
+  // 3. Task-level allowedDirs (this task only).
   if (findContaining(taskAllowedDirs, resolvedPath) !== undefined) {
     return { decision: 'allow', matchedRule: 'task-allowed', resolvedPath };
   }
 
-  // 5. Task workspace.
+  // 4. Task workspace.
   if (taskWorkspace !== undefined && isPathWithin(taskWorkspace, resolvedPath)) {
     return { decision: 'allow', matchedRule: 'task-workspace', resolvedPath };
   }
 
-  // 6. Reads inside home are fine (minus the sensitive list). Writes are not,
+  // 5. Reads inside home are fine (minus the sensitive list). Writes are not,
   //    and `unknown` does not qualify either: "inside home" must never be
   //    sufficient to justify a write, and a caller that cannot prove the
   //    operation is a read has not proven it either. With
@@ -517,6 +512,6 @@ export function decideAccess(input: DecideAccessInput): DecideAccessResult {
     return { decision: 'allow', matchedRule: 'read-within-home', resolvedPath, withinReadScope: true };
   }
 
-  // 7. Nothing matched — ask the user.
+  // 6. Nothing matched — ask the user.
   return { decision: 'ask', matchedRule: 'outside-all', resolvedPath };
 }

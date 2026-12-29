@@ -58,7 +58,7 @@ export function ModelReasoningFields({ modelId, picked, mapText, disabled = fals
       </Button>
       {shown && (
         <div className="flex flex-col gap-3 rounded-lg border border-border p-3" data-testid="model-reasoning-body">
-          <FormField label="推理档位" hint="Controller / Puppet 可以选的档位，按强度从低到高。不勾沿用内置推荐。">
+          <FormField label="推理档位" help="这个模型可选的思考强度，勾选后 Controller / Puppet 才能选；不勾沿用内置推荐。">
             {(id) => (
               <div className="flex flex-col gap-2">
                 <div id={id} className="flex flex-wrap gap-2" data-testid="model-reasoning-levels">
@@ -94,7 +94,7 @@ export function ModelReasoningFields({ modelId, picked, mapText, disabled = fals
               </div>
             )}
           </FormField>
-          <FormField label="推理参数映射" hint="每个档位发给厂商的请求字段。留空用推荐映射；没有推荐映射时默认发 reasoning_effort = 档位。">
+          <FormField label="推理参数映射" help="每个档位发给模型服务的请求字段；留空用推荐映射，没有推荐时发 reasoning_effort = 档位。">
             {(id) => (
               <Textarea
                 id={id}
