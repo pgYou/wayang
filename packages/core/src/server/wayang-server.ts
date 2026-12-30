@@ -1,3 +1,4 @@
+import { roleModelProblem } from '../services/config/model-resolution';
 /**
  * WayangServer — headless logic process core.
  *
@@ -247,7 +248,13 @@ export async function runWayangServer(
   rpc.register(METHOD.SUBMIT_INPUT, (params): SubmitInputResult => {
     const text = requiredString(params, 'text');
     const uuid = optionalMessageUuid(params);
+    const checkController = () => {
+      const model = supervisor.ctx.controllerModel;
+      const problem = model && roleModelProblem(model, 'Controller');
+      if (problem) throw new RpcError(RPC_ERROR.INVALID_PARAMS, problem, { uuid, reason: 'rejected' });
+    };
     if (uuid === undefined) {
+      checkController();
       // Legacy call (no UUID): unchanged behaviour and response.
       supervisor.signalQueue.enqueue({ source: 'user', type: 'input', payload: { text } });
       supervisor.sessionManager.onUserInput(text);
@@ -257,7 +264,7 @@ export async function runWayangServer(
     // call stack owns check + placeholder + durable unread write.
     let outcome: UserInputAcceptance;
     try {
-      outcome = supervisor.signalQueue.submitUserInput({ text, uuid });
+      outcome = supervisor.signalQueue.submitUserInput({ text, uuid }, checkController);
     } catch (err) {
       if (err instanceof UserInputUuidError) {
         const code = err.kind === 'rejected' ? RPC_ERROR.INVALID_PARAMS

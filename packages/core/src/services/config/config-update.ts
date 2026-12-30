@@ -111,7 +111,7 @@ export function removeModelBlockers(config: WayangConfig, key: string): ConfigUp
 
 /** Fields a provider patch may set — the design 4.1 whitelist. */
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
-const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
+const MODEL_PATCH_KEYS = ['name', 'provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
 
 /** Apply the same role patch to the validation candidate and the live config. Omitted keeps, null deletes. */
 function applyRoleModel(target: WayangConfig['controller'] | WayangConfig['worker'], patch: RoleModelPatch): void {

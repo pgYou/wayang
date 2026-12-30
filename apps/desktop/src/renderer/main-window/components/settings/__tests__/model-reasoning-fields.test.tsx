@@ -67,7 +67,15 @@ const click = (el: Element): void => {
   });
 };
 const button = (id: string): HTMLButtonElement => byTestId(id, container) as HTMLButtonElement;
-const pressed = (): string[] => Array.from(container.querySelectorAll('[data-testid^="model-reasoning-level-"]')).filter((el) => el.getAttribute('aria-pressed') === 'true').map((el) => el.textContent ?? '');
+const pressed = () => Array.from(container.querySelectorAll('[data-testid^="model-reasoning-level-"]'), el => el.getAttribute('data-testid')!.slice('model-reasoning-level-'.length));
+function addLevel(value: string) {
+  const input = byTestId('model-reasoning-add', container);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+}
 const mapArea = (): HTMLTextAreaElement => byTestId('model-reasoning-map', container) as HTMLTextAreaElement;
 
 async function typeInto(textarea: HTMLTextAreaElement, value: string): Promise<void> {
@@ -91,7 +99,7 @@ describe('ModelReasoningFields', () => {
     expect(queryByTestId('model-reasoning-body', container)).toBeNull();
     click(button('model-reasoning-toggle'));
     expect(queryByTestId('model-reasoning-body', container)).not.toBeNull();
-    expect(Array.from(container.querySelectorAll('label')).map((el) => el.textContent)).toEqual(['推理档位', '推理参数映射']);
+    expect(Array.from(container.querySelectorAll('label')).map((el) => el.textContent)).toEqual(['可选推理档位', '推理参数映射']);
     // Nothing is selected and nothing is reported until the user acts.
     expect(pressed()).toEqual([]);
     expect(changes).toEqual([]);
@@ -106,7 +114,7 @@ describe('ModelReasoningFields', () => {
     await render({ modelId: 'qwen-plus' });
     click(button('model-reasoning-toggle'));
     expect(pressed()).toEqual(['disabled', 'enabled']);
-    expect(byTestId('model-reasoning-levels-source', container).textContent).toBe('来自内置推荐：disabled / enabled');
+    expect(byTestId('model-reasoning-levels-source', container).textContent).toBe('来自内置推荐');
     expect(JSON.parse(mapArea().placeholder)).toEqual({ disabled: { enable_thinking: false }, enabled: { enable_thinking: true } });
     expect(queryByTestId('model-reasoning-reset-levels', container)).toBeNull();
     expect(changes).toEqual([]);
@@ -132,11 +140,24 @@ describe('ModelReasoningFields', () => {
     expect(pressed()).toEqual(['none', 'low', 'high']);
   });
 
+  it('adds, reorders and restores vendor levels with their mapping', async () => {
+    await render({ modelId: 'custom', picked: ['quick'], mapText: '{"quick":{"budget":42}}' });
+    addLevel('deep-think');
+    const deep = button('model-reasoning-level-deep-think');
+    act(() => { deep.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true })); });
+    expect(pressed()).toEqual(['deep-think', 'quick']);
+    click(button('model-reasoning-level-quick'));
+    addLevel('quick');
+    expect(JSON.parse(mapArea().value).quick).toEqual({ budget: 42 });
+    addLevel('quick');
+    expect(pressed()).toEqual(['deep-think', 'quick']);
+  });
+
   it('an unregistered model gets its levels from scratch', async () => {
     await render({ modelId: 'my-model' });
     click(button('model-reasoning-toggle'));
-    click(button('model-reasoning-level-disabled'));
-    click(button('model-reasoning-level-enabled'));
+    addLevel('disabled');
+    addLevel('enabled');
     expect(pressed()).toEqual(['disabled', 'enabled']);
     expect(changes.at(-1)?.reasoningLevels).toEqual(['disabled', 'enabled']);
     expect(JSON.parse(mapArea().placeholder)).toEqual({ disabled: { reasoning_effort: 'disabled' }, enabled: { reasoning_effort: 'enabled' } });
@@ -144,7 +165,7 @@ describe('ModelReasoningFields', () => {
 
   it('a written map follows level toggles, can be typed, and can be reset to the recommendation', async () => {
     await render({ modelId: 'my-model', picked: ['none', 'high'], mapText: '{\n  "none": {\n    "thinking": {\n      "type": "disabled"\n    }\n  },\n  "high": {\n    "reasoning_effort": "high"\n  }\n}' });
-    click(button('model-reasoning-level-low'));
+    addLevel('low');
     expect(JSON.parse(changes.at(-1)?.reasoningMap ?? '')).toEqual({
       none: { thinking: { type: 'disabled' } },
       low: { reasoning_effort: 'low' },
@@ -153,14 +174,14 @@ describe('ModelReasoningFields', () => {
     expect(mapArea().getAttribute('aria-invalid')).toBeNull();
 
     await typeInto(mapArea(), '{"none": {"thinking": {"type": "disabled"}}}');
-    expect(changes.at(-1)).toEqual({ reasoningLevels: ['none', 'low', 'high'], reasoningMap: '{"none": {"thinking": {"type": "disabled"}}}' });
+    expect(changes.at(-1)).toEqual({ reasoningLevels: ['none', 'high', 'low'], reasoningMap: '{"none": {"thinking": {"type": "disabled"}}}' });
     // Two levels have no entry: the field is flagged, and the section cannot be collapsed while it is.
     expect(mapArea().getAttribute('aria-invalid')).toBe('true');
     click(button('model-reasoning-toggle'));
     expect(queryByTestId('model-reasoning-body', container)).not.toBeNull();
 
     click(button('model-reasoning-reset-map'));
-    expect(changes.at(-1)).toEqual({ reasoningLevels: ['none', 'low', 'high'], reasoningMap: '' });
+    expect(changes.at(-1)).toEqual({ reasoningLevels: ['none', 'high', 'low'], reasoningMap: '' });
     expect(queryByTestId('model-reasoning-reset-map', container)).toBeNull();
   });
 });

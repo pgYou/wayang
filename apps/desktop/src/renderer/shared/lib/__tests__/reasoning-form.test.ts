@@ -29,11 +29,11 @@ describe('levels: recommended, effective, toggled', () => {
     expect(effectiveLevels('my-model', undefined)).toEqual([]);
   });
 
-  it('toggling starts from the effective set — the first touch turns the recommendation into a manual choice, lowest first', () => {
+  it('toggling starts from the effective set — the first touch turns the recommendation into a manual choice, in insertion order', () => {
     expect(toggleLevel('hy3', undefined, 'max', true)).toEqual(['none', 'low', 'high', 'max']);
     expect(toggleLevel('hy3', undefined, 'none', false)).toEqual(['low', 'high']);
     expect(toggleLevel('my-model', undefined, 'enabled', true)).toEqual(['enabled']);
-    expect(toggleLevel('my-model', ['enabled'], 'disabled', true)).toEqual(['disabled', 'enabled']);
+    expect(toggleLevel('my-model', ['enabled'], 'disabled', true)).toEqual(['enabled', 'disabled']);
     expect(toggleLevel('hy3', ['none', 'high'], 'none', false)).toEqual(['high']);
   });
 });
@@ -64,7 +64,7 @@ describe('the reasoning map textarea', () => {
       low: { reasoning_effort: 'low' },
       high: { reasoning_effort: 'high' },
     });
-    expect(JSON.parse(syncReasoningMapText('{"none":{"reasoning_effort":"none"}}', 'none', false))).toEqual({});
+    expect(syncReasoningMapText('{"none":{"reasoning_effort":"none"}}', 'none', false)).toBe('');
     expect(syncReasoningMapText('', 'high', true)).toBe('');
     expect(syncReasoningMapText('{oops', 'high', true)).toBe('{oops');
   });
@@ -98,7 +98,7 @@ describe('reasoningFormProblem: what the dialog says, and when', () => {
     expect(reasoningFormProblem('my-model', undefined, '{}')).toMatch(/没有可选档位/);
     expect(reasoningFormProblem('my-model', ['none', 'high'], map(['none']))).toBe('档位「high」在映射里没有对应项，补一个，或去掉这个档位');
     expect(reasoningFormProblem('my-model', ['none'], map(['none', 'low']))).toMatch(/映射里的「low」不在档位里/);
-    expect(reasoningFormProblem('my-model', ['none'], '{"off":{"reasoning_effort":"none"}}')).toBe('映射里的「off」不是档位名，只能是：none / minimal / low / medium / high / xhigh / max / disabled / enabled');
+    expect(reasoningFormProblem('my-model', ['none'], '{"off":{"reasoning_effort":"none"}}')).toBe('映射里的「off」不在档位里');
     expect(reasoningFormProblem('my-model', ['none'], '{"none":{"stream":true}}')).toBe('档位「none」不能写 "stream"：这是 Wayang 自己要发的请求结构字段');
     expect(reasoningFormProblem('my-model', ['none'], '{"none":"x"}')).toBe('档位「none」的值必须是 JSON 对象');
     // The recommendation's map does not know a level the entry added.

@@ -38,7 +38,7 @@ export function WorkspaceGroup({
     <>
       {/* 一节叫「工作区」，里面两项：默认工作区（desktop 偏好）、额外可用工作区（permission 配置）——
           工作目录默认能在哪、还能在哪，是同一件事的两半（维护者定）。 */}
-      <SettingsSection title="工作区" restart>
+      <SettingsSection title="工作区" restart cardClassName="divide-y-0">
         <SettingsRow>
           {/* 说明走 circleHelp（维护者定），文案照原文。 */}
           <FieldLabel help="无明确工作区任务的默认工作目录。">默认工作区</FieldLabel>

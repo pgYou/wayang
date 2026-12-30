@@ -645,12 +645,17 @@ describe('config hot-update over RPC — reasoningEffort (#153)', () => {
       expect(config.worker.model).toBe('fast');
       expect(config.worker.reasoningEffort).toBe('low');
 
-      // An effort outside the enum is refused by the wire parser — the live
+      // A blank effort is refused by the wire parser — the live
       // config keeps the value set above.
-      const bad = await rpcReject(() => client.request(METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: 'turbo' }));
+      const bad = await rpcReject(() => client.request(METHOD.UPDATE_CONTROLLER_MODEL, { reasoningEffort: ' ' }));
       expect(bad.error.code).toBe(RPC_ERROR.INVALID_PARAMS);
       expect(bad.error.message).toMatch(/reasoningEffort/);
       expect(config.controller.reasoningEffort).toBe('high');
+
+      // Removing a selected level blocks new input without silently changing the role.
+      const unavailable = await rpcReject(() => submit(client, 'blocked'));
+      expect(unavailable.error.message).toContain('没有「high」档位');
+      await client.request(METHOD.UPDATE_MODEL, { name: 'fast', patch: { reasoning: { levels: ['low', 'high'] } } });
 
       // Turn 2 — the controller sends `high` on every step; the task's worker
       // (spawned after the update) sends `low`.

@@ -85,17 +85,19 @@ function ControllerSection({
   cardClassName?: string;
 }) {
   return (
-    <SettingsSection title="Controller" cardClassName={cardClassName} testId="agent-controller">
-      <ModelRow label="Controller 模型" role="controller" config={config} commit={commit} />
-      {/* 思考强度（#153）与额外请求参数：紧跟模型行，与 Puppet 那两行互相独立。 */}
-      <ReasoningEffortRow
-        label="思考强度"
-        config={config}
-        role="controller"
-        value={config.controller?.reasoningEffort}
-        onCommit={(effort) => commit(setReasoningEffort(config, 'controller', effort))}
-        testId="agent-reasoning-effort-controller"
-      />
+    <SettingsSection title="Controller" cardClassName={cn(cardClassName, 'divide-y-0')} testId="agent-controller">
+      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 [&>div]:min-w-0 [&>div]:p-0">
+        <ModelRow label="Controller 模型" role="controller" config={config} commit={commit} />
+        {/* 思考强度（#153）与额外请求参数：紧跟模型行，与 Puppet 那两行互相独立。 */}
+        <ReasoningEffortRow
+          label="思考强度"
+          config={config}
+          role="controller"
+          value={config.controller?.reasoningEffort}
+          onCommit={(effort) => commit(setReasoningEffort(config, 'controller', effort))}
+          testId="agent-reasoning-effort-controller"
+        />
+      </div>
       {showRequestParams && <RequestParamsRow config={config} commit={commit} role="controller" testId="agent-request-params-controller" />}
       {showPrompts && <PromptAppendRow config={config} commit={commit} role="controller" title="Controller" />}
     </SettingsSection>
@@ -138,7 +140,7 @@ function PuppetSection({
     <>
       <SettingsSection
         title="Puppet"
-        cardClassName={cardClassName}
+        cardClassName={cn(cardClassName, 'divide-y-0')}
         testId="agent-puppet"
         action={
           <IconButton
@@ -153,15 +155,17 @@ function PuppetSection({
           </IconButton>
         }
       >
-        <ModelRow label="Worker 模型" role="puppet" config={config} commit={commit} />
-        <ReasoningEffortRow
-          label="思考强度"
-          config={config}
-          role="puppet"
-          value={worker?.reasoningEffort}
-          onCommit={(effort) => commit(setReasoningEffort(config, 'puppet', effort))}
-          testId="agent-reasoning-effort-puppet"
-        />
+        <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 [&>div]:min-w-0 [&>div]:p-0">
+          <ModelRow label="Worker 模型" role="puppet" config={config} commit={commit} />
+          <ReasoningEffortRow
+            label="思考强度"
+            config={config}
+            role="puppet"
+            value={worker?.reasoningEffort}
+            onCommit={(effort) => commit(setReasoningEffort(config, 'puppet', effort))}
+            testId="agent-reasoning-effort-puppet"
+          />
+        </div>
         {showRequestParams && <RequestParamsRow config={config} commit={commit} role="puppet" testId="agent-request-params-puppet" />}
         {/*
           默认参数两项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
@@ -216,6 +220,7 @@ function ModelRow({ label, role, config, commit }: {
 }) {
   const action = useAutoSaveAction();
   const value = role === 'controller' ? config.controller?.model : config.worker?.model;
+  const removed = typeof value === 'object' ? value.removedModelKey : undefined;
   const bind = role === 'controller' ? setControllerModel : setWorkerModel;
 
   const choose = (model: ModelRef | undefined): void => {
@@ -229,8 +234,9 @@ function ModelRow({ label, role, config, commit }: {
   return (
     <SettingsRow>
       <FormField label={label}>
-        {(id) => <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={choose} />}
+        {(id) => <ModelBindingSelect id={id} config={config} value={removed ? undefined : value} disabled={action.pending} onChange={choose} />}
       </FormField>
+      {removed && <p className="text-xs text-destructive">模型「{removed}」已删除，请重新选择模型。</p>}
       {action.error && <p className="text-xs text-destructive">{action.error}</p>}
     </SettingsRow>
   );

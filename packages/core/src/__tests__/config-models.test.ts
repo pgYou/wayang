@@ -97,14 +97,14 @@ describe('validateConfig: role-level reasoningEffort (#153)', () => {
     expect(validateConfig(newConfig())).toBeNull();
   });
 
-  it.each(['ultra', 7, null, ''])('rejects controller.reasoningEffort = %j with the vocabulary listed', (bad) => {
+  it.each(['__proto__', 7, null, ''])('rejects controller.reasoningEffort = %j', (bad) => {
     const err = validateConfig(newConfig({ controller: { model: 'gpt-4o', reasoningEffort: bad as any } }));
-    expect(err).toBe('controller.reasoningEffort must be one of none, minimal, low, medium, high, xhigh, max, disabled, enabled (got ' + JSON.stringify(bad) + ')');
+    expect(err).toBe('controller.reasoningEffort must be a valid non-empty label (got ' + JSON.stringify(bad) + ')');
   });
 
   it('names the worker section in its error', () => {
-    const err = validateConfig(newConfig({ worker: { maxConcurrency: 1, reasoningEffort: 'turbo' as any } }));
-    expect(err).toContain('worker.reasoningEffort must be one of');
+    const err = validateConfig(newConfig({ worker: { maxConcurrency: 1, reasoningEffort: ' ' as any } }));
+    expect(err).toContain('worker.reasoningEffort must be a valid');
   });
 });
 
@@ -156,7 +156,7 @@ describe('validateConfig: a model entry\'s reasoning levels and map (#153 follow
 
   it('rejects a broken declaration at the model entry, naming the path', () => {
     expect(validateConfig(withModel('x'))).toBe('models.custom.reasoning must be an object (got "x")');
-    expect(validateConfig(withModel({ levels: ['ultra'] }))).toMatch(/^models\.custom\.reasoning\.levels may only contain/);
+    expect(validateConfig(withModel({ levels: ['__proto__'] }))).toMatch(/^models\.custom\.reasoning\.levels must contain/);
     expect(validateConfig(withModel({ map: {} }))).toBe('models.custom.reasoning.map needs levels: set models.custom.reasoning.levels, or use a model ID from the built-in table');
     expect(validateConfig(withModel({ levels: ['none', 'high'], map: { none: { reasoning_effort: 'none' } } }))).toBe(
       'models.custom.reasoning: level high has no entry in the reasoning map',

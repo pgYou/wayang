@@ -21,6 +21,7 @@ export interface FormDialogProps {
   onSubmit: () => void;
   /** 主按钮不可点的条件（没改动、不合法）。 */
   submitDisabled?: boolean;
+  scrollBody?: boolean;
   /** 就近显示的问题（校验原因 / 保存失败）。 */
   problem?: ReactNode;
   saving?: boolean;
@@ -40,6 +41,7 @@ export function FormDialog({
   cancelLabel = '取消',
   onSubmit,
   submitDisabled = false,
+  scrollBody = false,
   problem,
   saving = false,
   className,
@@ -64,8 +66,12 @@ export function FormDialog({
           <DialogTitle data-testid="dialog-title">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        <form className="flex flex-col gap-4" noValidate onSubmit={submit}>
-          {children}
+        <form className="flex min-h-0 flex-col gap-4" noValidate onSubmit={submit}>
+          {scrollBody ? (
+            <div className="min-h-0 flex-1 overflow-y-auto p-1">
+              <div className="flex flex-col gap-4">{children}</div>
+            </div>
+          ) : children}
           {problem && <p className="text-xs text-destructive">{problem}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" data-testid="dialog-cancel" onClick={onClose} disabled={saving}>

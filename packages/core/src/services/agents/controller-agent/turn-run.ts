@@ -3,6 +3,7 @@
 // user-interrupt record and the streaming entry placeholder. Extends
 // ControllerAgentBase.
 
+import { roleModelProblem } from '../../config/model-resolution';
 import { ControllerAgentBase } from './agent-base';
 import { createAddTaskTitleRepair } from './tool-call-repair';
 import { buildAssistantEntry } from '../utils/build-assistant-entry';
@@ -35,7 +36,10 @@ export class ControllerTurnRun extends ControllerAgentBase {
     // snapshot its streams were created with. The compaction window in the
     // ContextManager intentionally stays the session-start value: it is a
     // budgeting parameter, not a request parameter.
-    this.refreshModel(this.ctx.controllerModel);
+    const model = this.ctx.controllerModel;
+    const problem = roleModelProblem(model, 'Controller');
+    if (problem) throw new Error(problem);
+    this.refreshModel(model);
     this.state.set('dynamicState.busy', true);
     // From here to the finally a requested compaction is queued, not run
     // (requestCompaction) — the gate runs it after this turn.

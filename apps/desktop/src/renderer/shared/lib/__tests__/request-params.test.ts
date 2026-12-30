@@ -131,7 +131,7 @@ describe('role-model-memory: remember / recall / storage', () => {
     expect(readRoleModelMemory(fakeStorage())).toEqual({});
     expect(readRoleModelMemory(fakeStorage({ 'wayang.roleModelMemory.v1': '{not json' }))).toEqual({});
     const foreign = JSON.stringify({
-      controller: { 'glm-5.4': { reasoningEffort: 'turbo' }, 'qwen-plus': { reasoningEffort: 'low' }, 'x': { requestParams: [1] } },
+      controller: { 'glm-5.4': { reasoningEffort: 'constructor' }, 'qwen-plus': { reasoningEffort: 'low' }, 'x': { requestParams: [1] } },
       puppet: 'nope',
       worker: { 'glm-5.4': { reasoningEffort: 'max' } },
     });

@@ -22,11 +22,12 @@ describe('ReasoningEffort: the closed nine-value vocabulary', () => {
     expect(new Set(REASONING_EFFORTS).size).toBe(9);
   });
 
-  it('isReasoningEffort accepts every member and nothing else', () => {
+  it('isReasoningEffort accepts vendor labels and rejects invalid keys', () => {
     for (const value of REASONING_EFFORTS) expect(isReasoningEffort(value)).toBe(true);
-    expect(isReasoningEffort('ultra')).toBe(false);
-    expect(isReasoningEffort('High')).toBe(false);
-    expect(isReasoningEffort('no_think')).toBe(false);
+    expect(isReasoningEffort('ultra')).toBe(true);
+    expect(isReasoningEffort('High')).toBe(true);
+    expect(isReasoningEffort('no_think')).toBe(true);
+    expect(isReasoningEffort('__proto__')).toBe(false);
     expect(isReasoningEffort(7)).toBe(false);
     expect(isReasoningEffort(null)).toBe(false);
     expect(isReasoningEffort(undefined)).toBe(false);
@@ -209,7 +210,7 @@ describe('modelReasoningProblem: the model entry\'s `reasoning`', () => {
   it('rejects a non-object, a non-array of levels, a foreign level and a repeat', () => {
     expect(modelReasoningProblem('gpt-4o', 'x', at)).toBe(`${at} must be an object (got "x")`);
     expect(modelReasoningProblem('gpt-4o', { levels: 'low' }, at)).toBe(`${at}.levels must be an array`);
-    expect(modelReasoningProblem('gpt-4o', { levels: ['ultra'] }, at)).toBe(`${at}.levels may only contain ${REASONING_EFFORTS.join(', ')} (got "ultra")`);
+    expect(modelReasoningProblem('gpt-4o', { levels: ['ultra'] }, at)).toBeNull();
     expect(modelReasoningProblem('gpt-4o', { levels: ['low', 'low'] }, at)).toBe(`${at}.levels must not repeat low`);
   });
 

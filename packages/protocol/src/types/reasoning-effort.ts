@@ -8,38 +8,32 @@
 // module rather than a JSON file so desktop bundling and the CLI need no extra
 // file loading.
 //
-// A level is only a LABEL. What goes on the wire is the map, so a model whose
-// "off" is spelled `no_think` still uses the level `none`.
-//
-// The two tables are the built-in recommendation. They are consulted by the
-// desktop picker, by `resolveReasoning` (what core sends) and by the model
-// form's placeholders. Validation of the ROLE field checks the closed
-// vocabulary alone — the tables go stale and gateways rewrite model IDs, so
-// using them to validate would let one update outlaw a config that still works.
+// Built-ins supply suggestions. A model may also declare vendor-specific labels.
 
 import { requestParamsProblem, type RequestParams } from './request-params';
 
 /**
- * The closed vocabulary of level names, ordered from lowest to highest
+ * Built-in level names, ordered from lowest to highest
  * intensity. The first seven are the union of the documented
  * `reasoning_effort` values of OpenAI (none / minimal / low / medium / high /
  * xhigh / max, per model), DeepSeek (none / low / high / max) and GLM-5.x
  * (low / high / max). `disabled` / `enabled` come last: they are the on/off
  * pair for models that only have a thinking switch (`enable_thinking`,
- * `thinking.type`). Single source of truth: the type is derived from this array.
+ * `thinking.type`). Custom levels retain the order specified by the model.
  */
 export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'disabled', 'enabled'] as const;
 
-export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+export type ReasoningEffort = string;
 
-/** Type guard for the closed vocabulary (used by config validation and the hot-update wire). */
+/** Validator for built-in and custom labels (used by config validation and the hot-update wire). */
 export function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return (REASONING_EFFORTS as readonly unknown[]).includes(value);
+  return typeof value === 'string' && value.length > 0 && value === value.trim()
+    && !/\p{Cc}/u.test(value) && !(value in Object.prototype) && value !== 'prototype';
 }
 
 /** A level's position in the vocabulary — the settings page keeps levels in this order. */
 export function reasoningEffortRank(level: ReasoningEffort): number {
-  return REASONING_EFFORTS.indexOf(level);
+  return (REASONING_EFFORTS as readonly string[]).indexOf(level);
 }
 
 const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const;
@@ -261,7 +255,7 @@ export function modelReasoningProblem(modelId: string, reasoning: unknown, at: s
     if (!Array.isArray(levels)) return `${at}.levels must be an array`;
     const seen = new Set<unknown>();
     for (const level of levels) {
-      if (!isReasoningEffort(level)) return `${at}.levels may only contain ${REASONING_EFFORTS.join(', ')} (got ${JSON.stringify(level)})`;
+      if (!isReasoningEffort(level)) return `${at}.levels must contain valid non-empty labels (got ${JSON.stringify(level)})`;
       if (seen.has(level)) return `${at}.levels must not repeat ${level}`;
       seen.add(level);
     }

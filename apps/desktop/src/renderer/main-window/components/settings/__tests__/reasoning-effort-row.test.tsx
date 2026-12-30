@@ -150,9 +150,9 @@ describe('boundReasoning: the reasoning spec behind a role binding', () => {
 describe('ReasoningEffortRow: four states (issue #153)', () => {
   it('registered model: default + its efforts; choosing one commits it', async () => {
     const select = await render(config, 'controller', undefined);
-    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'low', 'high', 'max']);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '模型厂商默认', 'low', 'high', 'max']);
     expect(select.disabled).toBe(false);
-    expect(select.value).toBe('__unset__');
+    expect(select.value).toBe(' ');
 
     await choose(select, 'high');
     expect(commits).toEqual(['high']);
@@ -161,7 +161,7 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
   it('a model without levels: no effort can be added', async () => {
     const select = await render({ ...config, controller: { model: 'gpt' } }, 'controller', undefined);
     expect(select.disabled).toBe(true);
-    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位：在模型的「高级配置」里勾选');
+    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位：在模型的「高级配置」里添加');
   });
 
   // The levels come from the model entry over the built-in recommendation.
@@ -173,14 +173,14 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     };
     const select = await render(cfg, 'controller', undefined);
     expect(select.disabled).toBe(false);
-    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'disabled', 'enabled']);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '模型厂商默认', 'disabled', 'enabled']);
     await choose(select, 'enabled');
     expect(commits).toEqual(['enabled']);
   });
 
   it('an entry may narrow a recommended model\'s levels, or turn them off', async () => {
     const narrowed = await render({ ...config, models: { ...config.models, glm: { provider: 'main', name: 'glm-5.4', reasoning: { levels: ['high'] } } } }, 'controller', undefined);
-    expect([...narrowed.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'high']);
+    expect([...narrowed.options].map((o) => o.textContent)).toEqual(['', '模型厂商默认', 'high']);
 
     const off = await render({ ...config, models: { ...config.models, glm: { provider: 'main', name: 'glm-5.4', reasoning: { levels: [] } } } }, 'controller', undefined);
     expect(off.disabled).toBe(true);
@@ -219,11 +219,11 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     const cfg: WayangConfig = { ...config, controller: { model: 'gpt', reasoningEffort: 'high' } };
     const select = await render(cfg, 'controller', 'high');
     expect(select.disabled).toBe(false);
-    expect(select.value).toBe('__current__');
-    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'high（保持现状）']);
-    await choose(select, '__current__');
+    expect(select.value).toBe('');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '模型厂商默认']);
+    await choose(select, '');
     expect(commits).toEqual([]);
-    await choose(select, '__unset__');
+    await choose(select, ' ');
     expect(commits).toEqual([undefined]);
   });
 
@@ -240,24 +240,24 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
     expect(byTestId('row', container).textContent).toContain('请先选择模型');
   });
 
-  it('a set effort outside the model\'s registered list: kept as「保持现状」, hinted, never auto-cleared', async () => {
+  it('a set effort outside the model\'s registered list: unselected, hinted, never auto-cleared', async () => {
     const select = await render(config, 'controller', 'minimal');
     expect(select.disabled).toBe(false);
-    expect(select.value).toBe('__current__');
-    expect([...select.options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'low', 'high', 'max', 'minimal（保持现状）']);
-    expect(byTestId('row', container).textContent).toContain('当前档位不在该模型的档位内');
+    expect(select.value).toBe('');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['', '模型厂商默认', 'low', 'high', 'max']);
+    expect(byTestId('row', container).textContent).toContain('没有「minimal」档位');
 
-    // Re-picking「保持现状」is a no-op; a registered effort commits.
-    await choose(select, '__current__');
+    // An empty selectionis a no-op; a registered effort commits.
+    await choose(select, '');
     expect(commits).toEqual([]);
     await choose(select, 'low');
     expect(commits).toEqual(['low']);
   });
 
-  it('choosing「默认（不发送）」commits a clear (undefined)', async () => {
+  it('choosing「模型厂商默认」commits a clear (undefined)', async () => {
     const select = await render(config, 'puppet', 'high');
     expect(select.value).toBe('high');
-    await choose(select, '__unset__');
+    await choose(select, ' ');
     expect(commits).toEqual([undefined]);
   });
 });

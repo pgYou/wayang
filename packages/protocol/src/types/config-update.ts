@@ -24,8 +24,9 @@ export interface ProviderPatch {
   type?: 'openai-compatible';
 }
 
-/** `updateModel(name, patch)` — `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`. Replaced whole, never merged. */
+/** `updateModel(name, patch)` — `{name?, provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`. Replaced whole, never merged. */
 export interface ModelPatch {
+  name?: string;
   provider?: string;
   contextWindowTokens?: number;
   temperature?: number;
@@ -243,6 +244,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
     }
     case 'update_model': {
       const patch = pickWhitelist(method, 'patch', requireObject(params, method, 'patch'), {
+        name: isString,
         provider: isString,
         contextWindowTokens: isFiniteNumber,
         temperature: isFiniteNumber,

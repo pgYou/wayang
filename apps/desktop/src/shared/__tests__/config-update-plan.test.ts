@@ -58,7 +58,7 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     expect(update.params).toEqual({ name: 'main', patch: { apiKey: 'sk-rotated' } });
   });
 
-  it('model changes map to add_model/update_model/remove_model; a changed `name` is restart-only', () => {
+  it('model changes map to add_model/update_model/remove_model; a changed `name` is hot updated', () => {
     const next: WayangConfig = {
       ...prev,
       models: {
@@ -69,10 +69,8 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     const plan = planConfigUpdates(prev, next);
     expect(plan.ops.map((op) => op.method)).toEqual(['add_model', 'update_model', 'remove_model']);
     const update = plan.ops.find((op) => op.method === 'update_model')!;
-    expect(update.params).toEqual({ name: 'fast', patch: { contextWindowTokens: 64000 } });
-    // `name` (the model id sent to the provider) is outside update_model's
-    // whitelist — reported as restart-required, never silently dropped.
-    expect(plan.restartRequired).toContain('models.fast.name（模型名不在 update_model 白名单，需重启生效）');
+    expect(update.params).toEqual({ name: 'fast', patch: { name: 'gpt-y', contextWindowTokens: 64000 } });
+    expect(plan.restartRequired).toEqual([]);
     expectParses(next);
   });
 
@@ -88,7 +86,7 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
   });
 
   // #153 follow-up: a model's reasoning levels + map ride the model methods like the other model fields.
-  it('a model\'s reasoning settings ride update_model and add_model; clearing them is a restart', () => {
+  it('a model\'s reasoning settings ride update_model and add_model; clearing restores defaults', () => {
     const reasoning: ModelReasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
     const next: WayangConfig = {
       ...prev,
@@ -106,10 +104,10 @@ describe('planConfigUpdates (§2.4 八方法映射)', () => {
     expect(plan.restartRequired).toEqual([]);
     expectParses(next);
 
-    // A cleared declaration is a model field cleared: the hot channel can only set, so it waits for a restart.
+    // Empty declaration restores model defaults.
     const cleared = planConfigUpdates(next, { ...next, models: { ...next.models, fast: { provider: 'main', name: 'gpt-x', contextWindowTokens: 128000 } } });
-    expect(cleared.ops).toEqual([]);
-    expect(cleared.restartRequired.join(' ')).toContain('models.fast.reasoning 被清空');
+    expect(cleared.ops).toEqual([{ method: 'update_model', params: { name: 'fast', patch: { reasoning: {} } } }]);
+    expect(cleared.restartRequired).toEqual([]);
   });
 
   it('controller/worker binding changes map to update_controller_model / update_worker_settings', () => {
@@ -410,13 +408,17 @@ describe('planConfigUpdates: role-level reasoningEffort (#153)', () => {
     for (const op of plan.ops) parseConfigUpdateRequest(op.method, op.params);
   });
 
-  it('allows resets but defers new efforts while the bound model ID awaits restart', () => {
+  it('updates the model ID and both role settings without a restart', () => {
     const before = withEfforts({ reasoningEffort: 'max' }, { reasoningEffort: 'low' });
     const next = withEfforts({}, { reasoningEffort: 'high' });
     next.models = { ...prev.models, fast: { ...prev.models!.fast, name: 'glm-5.4' } };
     const plan = planConfigUpdates(before, next);
-    expect(plan.ops).toEqual([{ method: 'update_controller_model', params: { reasoningEffort: null } }]);
-    expect(plan.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+    expect(plan.ops).toEqual([
+      { method: 'update_model', params: { name: 'fast', patch: { name: 'glm-5.4' } } },
+      { method: 'update_controller_model', params: { reasoningEffort: null } },
+      { method: 'update_worker_settings', params: { patch: { reasoningEffort: 'high' } } },
+    ]);
+    expect(plan.restartRequired).toEqual([]);
   });
 
   it('a pending toolChoice removal does not send an empty worker patch on later effort saves', () => {
