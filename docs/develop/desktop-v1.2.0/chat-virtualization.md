@@ -1,26 +1,42 @@
 # 方案：controller 对话页时间线虚拟列表（desktop v1.2.0，issue #146）
 
-> 状态：方案草稿 r2.1（review 修订稿，**待 review**；未改任何产品代码）。r1 → r2 改了什么见 §9。
+> 状态：实施中。以下先记录实际实现和验证，后附 r2.1 评审稿供追溯。
+
+## 实施说明
+
+只改桌面 Renderer。聊天页继续消费已有会话切片，分页大小、默认加载窗口、IPC、服务端订阅和 #158 发送逻辑保持原样。与 #145 没有实施顺序依赖。
+
+### 哪些内容留在 DOM
+
+- [ChatArea](../../../apps/desktop/src/renderer/main-window/pages/chat/chat-area.tsx) 先按既有规则分块。生成时从最后一条用户消息开始，整轮已提交块、流式行、乐观回显、压缩行和队列都按普通文档流渲染。找不到轮首时暂留已加载的活动内容。
+- 历史不超过 24 块时直接渲染。超过后由 [VirtualHistory](../../../apps/desktop/src/renderer/main-window/pages/chat/parts/virtual-history.tsx) 按块虚拟化，视口上下各多挂 8 块，块间距 12px。信号组内部仍整体挂载，单个超长组与超长活动轮次可能包含很多 DOM 节点。
+- [TimelineHeights](../../../apps/desktop/src/renderer/main-window/pages/chat/timeline-heights.ts) 保留最近 4 个会话、每会话 4000 个实测尺寸。初次估计读缓存，再读同类最近 64 个样本的中位数，最后用种子值。当前列表已使用的估计值保持稳定，避免新样本改变远处未测行的累计高度。
+- 组展开状态由 ChatArea 保持。常用工具卡、成对事件卡、用户长消息等通过 `useRowExpansion` 按 ID 在 `SessionViewStore` 里读写展开状态。同会话重连保留，切换会话清空，不落盘。更深层的临时状态（如卡内「原始数据」）仍会随卸载重置。浏览器全选、跨屏拖选只能覆盖已挂载内容。
+
+### 滚动与跳转
+
+| 时机 | 处理顺序 |
+|---|---|
+| 贴底与流式更新 | 保留意图锁。额外观察整个内容列的高度，处理测量延迟及列表外尾部增高。读者离底时不强制回底 |
+| 前插历史 | 取页返回后、写入切片前记录最新几何量，允许请求期间继续滚动。子组件先写撑高层，父组件再按高度差补偿 |
+| 阅读栏变宽或变窄 | 宽度稳定 150ms 后记录当前锚点和行内偏移，用可见行的实测值重建缓存，再恢复锚点并同步窗口 |
+| 轮次跳转 | 以用户消息 ID 查块索引，用 `scrollToIndex` 留出 48px。高亮在滚动时按帧二分查找，活动轮用 DOM 锚点 |
+| 成对回跳 | [地址索引](../../../apps/desktop/src/renderer/main-window/pages/chat/timeline-navigation.ts) 单独记录提问和权限请求的 pairKey。先滚到目标块，挂载后展开组并定位行。不存在的目标不改变跟随状态 |
+
+### 验证记录
+
+[专项用例](../../../apps/desktop/src/renderer/main-window/pages/chat/__tests__/virtual-history.test.tsx) 覆盖高度缓存、活动轮边界、成对索引、2,000 块窗口、卡片重挂、前插和跳转。另用 Chromium 独立加载实际 ChatArea 和 2,000 条变长用户消息。1000 × 720 视口初始贴底挂载 15 条，中段挂载 24 条。缩至 700px 宽并前插 200 条后，原阅读行仍在原位（误差小于 1px）。这些数字是该样本的结果，不代表任意内容的固定上限。未覆盖完整 Electron 宿主。
+
+---
+
+## r2.1 评审记录（历史方案）
+
+以下保留当时的调查与候选做法，实施差异以上文为准。
+
 > 基线：`release/desktop/1.2.0` @ `b3afce1`。r2.1 把 `chat-area.tsx` 的 file:line 按 #177（#158）合入后的版本（370 行）重新核对；其他被引用的文件 #177 未触及，file:line 沿用 r1 调查。
 > 并行需求：#158 已合入 release（PR #177）。它给 `chat-area.tsx` 加了 `tailItems`（乐观回显的本地用户行，渲染在虚拟外尾部）以及 `reconcileByUuid` / `useTakeoverGrace` 两段派生；本稿已把 `tailItems` 纳入尾部结构。
 > 依赖版本（已核对 node_modules）：`react@19.3.1`、`@tanstack/react-virtual@3.14.28` → `@tanstack/virtual-core@3.19.13`。
 > 关联：#124（分页加载）、`docs/develop/desktop-v1.1.1/conversation-window-fill.md` §3.6（1.1.1 明确把虚拟化推后）、1.1.1 合并线 `7a03a5c ← 73ba7c2`（窗口扩容）。
-
----
-
-## 0. 结论先行
-
-| 项 | 结论 |
-| --- | --- |
-| 做不做 | 做。1.1.1 的「性能门禁 + 第二阶梯 `content-visibility`」（conversation-window-fill.md:189-204）不满足 #146 的验收——它只跳过布局/绘制，DOM 与 React 更新成本仍是 O(n)；#146 要求「视口外的不挂 DOM」（issue 验收第 1 条）。 |
-| 怎么做 | **引库**：`@tanstack/react-virtual`（已是依赖，`apps/desktop/package.json:36`；`parts/turn-nav.tsx:63` 已有生产用法）。不自己写 windowing。用到的选项：`getItemKey: blockKey`、`gap: 12`（还原块间的 `gap-3`）、`scrollPaddingStart: 48`（跳转留白）、`directDomUpdates: true`（容器高度与行位移由库在布局效应里直写，JSX 不留内联样式）、`initialMeasurementsCache`（重挂时按 key 播种高度缓存）。 |
-| 虚拟单位 | 沿用现有 **块**（`TimelineBlock`：一条消息或一组连续信号），不按 ZCode 的「轮」。块序列已经是 `buildSignalGroups` 的产物（`chat-area.tsx:169`），`TimelineBlock` 已 memo（`parts/timeline-block.tsx:38`）。 |
-| 尾部不进虚拟 | 流式行、#158 的 `tailItems`、压缩生命周期行、进行中圆点、待处理段（`chat-area.tsx:310-356`）继续在虚拟容器**之外**按文档流渲染，对应 ZCode「最后一轮永远在虚拟列表外面」。 |
-| 滚动锚定 | **贴底** = 现有吸底 effect + virtualizer `onChange` 里按 `pinnedRef` 重压：列表内块的尺寸变化（尾部 live 组增长、流式行转正为末块的首量）经 ResizeObserver 异步落地，现有 effect 感知不到（§4.3 行 2）。**前插** = `usePrependAnchor` 的差值补偿不变，但要求撑高层高度先于它落到 DOM（`directDomUpdates` + hook 调用顺序，§4.3 行 3）。**不采用** `anchorTo: 'end'`：尾部在虚拟外，库的 `isAtEnd` 永远不成立；硬调阈值又会与 `useScrollLock` 的意图锁冲突。 |
-| 占位高度 | 三级：**块的真实高度缓存 → 同类块的中位数 → 种子值**。不照搬 ZCode 的「一屏」（issue 自己已否决）。 |
-| 与 1.1.1 分批的关系 | 分批逻辑（`use-background-fill.ts`、`use-prepend-anchor.ts`）**不改**，但「`scrollHeight` 在同一 commit 内同步变大」有前提：撑高层高度必须在 `usePrependAnchor` 的布局效应之前落到 DOM。由 `directDomUpdates` 保证，并要求 `useTimelineVirtualizer` 在 ChatArea 里先于 `usePrependAnchor` 调用（§4.3、R11）。`CONVERSATION_FILL_TARGET=1000` 1.2.0 不动。 |
-| 改动面 | 产品代码约 +375/−63（其中 ~60 行是把虚拟外尾部搬进 `TimelineTail`；7 个文件，含 3 个新文件）；测试约 +450。详见 §7。 |
-| e2e | 不可行：仓库 e2e 只 spawn `wayang server`（`e2e/harness.ts:2,109`），不驱动 Electron。靠单测 + 真机手测清单（§6.3）。 |
 
 ---
 

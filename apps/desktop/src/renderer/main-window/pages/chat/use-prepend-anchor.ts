@@ -3,14 +3,14 @@ import { useCallback, useLayoutEffect, useRef, useEffect, type RefObject } from 
 /**
  * 往上翻（issue 124）：取上一页时视口不动。
  *
- * 更早的一页接在列表最前面，浏览器会把现有内容整体往下推，读者脚下那一行就跳走了。所以在取之前
+ * 更早的一页接在列表最前面，浏览器会把现有内容整体往下推，读者脚下那一行就跳走了。所以在取回后、插入之前
  * 记下滚动容器的高度和位置，接上来之后把 scrollTop 往下挪同样的差值——视口里看到的还是原来那些内容。
  */
 export function usePrependAnchor(
   scrollerRef: RefObject<HTMLElement | null>,
   /** 已加载的第一条的 id：它变了，说明前面接上了更早的一页。 */
   firstKey: string | undefined,
-  loadEarlier: () => void,
+  loadEarlier: (beforePrepend: () => void) => void,
 ): () => void {
   const anchor = useRef<{ height: number; top: number; from: string | undefined } | null>(null);
 
@@ -19,13 +19,16 @@ export function usePrependAnchor(
     const el = scrollerRef.current;
     anchor.current = null;
     if (!saved || !el || firstKey === saved.from) return;
+    // VirtualHistory writes the sizer in its child layout effect, before this parent effect.
     el.scrollTop = saved.top + (el.scrollHeight - saved.height);
   }, [firstKey, scrollerRef]);
 
   return useCallback(() => {
-    const el = scrollerRef.current;
-    if (el) anchor.current = { height: el.scrollHeight, top: el.scrollTop, from: firstKey };
-    loadEarlier();
+    // The reader can keep scrolling and the tail can grow during the request.
+    loadEarlier(() => {
+      const el = scrollerRef.current;
+      if (el) anchor.current = { height: el.scrollHeight, top: el.scrollTop, from: firstKey };
+    });
   }, [scrollerRef, firstKey, loadEarlier]);
 }
 

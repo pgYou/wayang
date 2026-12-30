@@ -1,0 +1,173 @@
+// @vitest-environment happy-dom
+import { act, useRef, type RefObject } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import type { DisplayItem } from '@/renderer/shared/lib/display';
+import { VirtualHistory } from '../parts/virtual-history';
+import { historyCount, indexHistory, NavigationProvider, type TimelineNavigation } from '../timeline-navigation';
+import { buildSignalGroups, type TimelineBlock } from '../signal-groups';
+import { TimelineHeights, sessionHeights } from '../timeline-heights';
+import { StopFollowingProvider } from '../use-stop-following';
+import { createUiStore, StoreProvider } from '@/renderer/main-window/stores/ui-store';
+import { useRowExpansion } from '../use-row-expansion';
+import { usePrependAnchor } from '../use-prepend-anchor';
+
+const user = (id: number): DisplayItem => ({ id: String(id), timestamp: 0, content: 'hello', read: true, role: 'user' });
+const rows = (length: number, start = 0) => buildSignalGroups(Array.from({ length }, (_, i) => user(i + start)));
+
+describe('virtual history addresses and measurements', () => {
+  it('keeps the entire running turn, even its already committed blocks, in normal flow', () => {
+    const blocks = buildSignalGroups([user(1), user(2), { ...user(3), role: 'signal' },
+      { ...user(4), role: 'assistant', sections: [{ kind: 'content', text: 'answer', id: 'a' }] }]);
+    expect(historyCount(blocks, true)).toBe(1);
+    expect(historyCount(blocks, false)).toBe(blocks.length);
+    expect(historyCount(blocks.slice(2), true)).toBe(0);
+  });
+
+  it('addresses grouped requests by pair key, not entry UUID, and skips later duplicates', () => {
+    const question: DisplayItem = { ...user(2), role: 'signal', inquiryMeta: { inquiryId: 'q', question: 'what?' } };
+    const blocks = buildSignalGroups([user(1), question, { ...user(3), role: 'signal',
+      permissionMeta: { requestId: 'q', toolName: 'read', toolArgs: {}, description: 'read' } },
+    user(4), { ...question, id: '5' }]);
+    const { turns, pairs } = indexHistory(blocks, blocks.length);
+    expect(turns.get('4')).toBe(2);
+    expect(pairs.get('inquiry:q')).toBe(1);
+    expect(pairs.get('permission:q')).toBe(1);
+    expect(pairs.has('2')).toBe(false);
+  });
+
+  it('uses measured sizes, class medians then seeds, and drops stale width measurements', () => {
+    const heights = new TimelineHeights();
+    const blocks = rows(4);
+    heights.resize(600);
+    expect(heights.estimate(blocks[0])).toBe(96);
+    [40, 90, 800].forEach((size, i) => heights.record(blocks[i], size));
+    expect(heights.estimate(blocks[2])).toBe(800);
+    expect(heights.estimate(blocks[3])).toBe(90);
+    expect(heights.resize(600)).toBe(false);
+    expect(heights.resize(500)).toBe(true);
+    expect(heights.estimate(blocks[2])).toBe(90);
+  });
+
+  it('bounds retained sizes and isolates session buckets', () => {
+    const heights = sessionHeights('a');
+    const blocks = rows(4001);
+    for (const block of blocks) heights.record(block, block.index === 0 ? 10 : 40);
+    expect(heights.estimate(blocks[0])).toBe(40);
+    expect(sessionHeights('a')).toBe(heights);
+    for (const key of ['b', 'c', 'd', 'e']) expect(sessionHeights(key).estimate(blocks[1])).toBe(96);
+    expect(sessionHeights('a')).not.toBe(heights);
+  });
+});
+
+function Card({ id }: { id: string }) {
+  const [open, setOpen] = useRowExpansion(id);
+  return <div data-testid="history-card" data-id={id} data-open={open} onClick={() => setOpen(!open)}>{id}</div>;
+}
+
+describe('windowed history with the real virtualizer', () => {
+  let el: HTMLDivElement;
+  let root: Root;
+  let store: ReturnType<typeof createUiStore>;
+  let navigation: RefObject<TimelineNavigation | null>;
+  let load: () => void;
+  let beforePrepend: () => void;
+  const stop = vi.fn();
+
+  function View({ blocks }: { blocks: TimelineBlock[] }) {
+    const scroll = useRef(el);
+    const pinned = useRef(false);
+    const first = blocks[0];
+    load = usePrependAnchor(scroll, first.kind === 'row' ? first.item.id : first.id, (capture) => { beforePrepend = capture; });
+    return (
+      <StopFollowingProvider value={stop}>
+        <NavigationProvider value={navigation}>
+          <StoreProvider store={store}>
+            <VirtualHistory
+              blocks={blocks}
+              count={blocks.length}
+              scroller={el}
+              pinned={pinned}
+              renderBlock={(block) => block.kind === 'row' && <Card id={block.item.id} />}
+            />
+          </StoreProvider>
+        </NavigationProvider>
+      </StopFollowingProvider>
+    );
+  }
+
+  const move = (top: number): void => {
+    act(() => {
+      el.scrollTop = top;
+      el.dispatchEvent(new Event('scroll'));
+    });
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    store = createUiStore();
+    store.sessionView.enterSession('first');
+    navigation = { current: null };
+    stop.mockClear();
+    el = document.createElement('div');
+    document.body.appendChild(el);
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      clientWidth: { value: 720 },
+      scrollHeight: { get: () => parseFloat(queryByTestId('timeline-history', el)?.style.height ?? '0') || 0 },
+    });
+    root = createRoot(el);
+    act(() => root.render(<View blocks={rows(2000)} />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    el.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it('sizes all 2000 rows plus gaps but mounts only the window and overscan', () => {
+    expect(el.scrollHeight).toBe(2000 * 96 + 1999 * 12);
+    expect(allByTestId('history-card', el).length).toBeLessThan(30);
+    move(108000);
+    expect(allByTestId('history-card', el).some((card) => card.dataset.id === '1000')).toBe(true);
+    expect(allByTestId('history-card', el).some((card) => card.dataset.id === '0')).toBe(false);
+    expect(allByTestId('history-card', el).length).toBeLessThan(30);
+  });
+
+  it('restores expanded cards after unmount and remount', () => {
+    const card = () => allByTestId('history-card', el).find((node) => node.dataset.id === '0');
+    act(() => card()!.click());
+    move(60000);
+    expect(card()).toBeUndefined();
+    move(0);
+    expect(card()?.dataset.open).toBe('true');
+    expect(store.sessionView.isRowExpanded('0')).toBe(true);
+    act(() => {
+      store.sessionView.enterSession(undefined);
+      store.sessionView.enterSession('first');
+    });
+    expect(card()?.dataset.open).toBe('true');
+    act(() => store.sessionView.enterSession('second'));
+    expect(card()?.dataset.open).toBe('false');
+    expect(store.sessionView.isRowExpanded('0')).toBe(false);
+  });
+
+  it('publishes the increased sizer height before the parent restores the prepend anchor', () => {
+    load();
+    move(1000);
+    beforePrepend();
+    act(() => root.render(<View blocks={rows(2200, -200)} />));
+    expect(el.scrollTop).toBe(1000 + 200 * 108);
+  });
+
+  it('locks only for a known jump and resolves unmounted turn offsets', () => {
+    expect(navigation.current?.jump('pair', 'missing')).toBe(false);
+    expect(stop).not.toHaveBeenCalled();
+    expect(navigation.current?.turnStart('1000')).toBe(108000);
+    act(() => { expect(navigation.current?.jump('turn', '1000')).toBe(true); });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(el.scrollTop).toBe(108000 - 48);
+  });
+});

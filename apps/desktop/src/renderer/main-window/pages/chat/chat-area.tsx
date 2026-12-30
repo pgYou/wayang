@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NavigationProvider, historyCount, type TimelineNavigation } from './timeline-navigation';
+import { VirtualHistory } from './parts/virtual-history';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
@@ -32,6 +34,9 @@ import { pendingOutbox, usePendingOutbox } from '@/renderer/shared/lib/pending-o
 import { StopFollowingProvider } from './use-stop-following';
 import { WorkspaceRootContext } from './rows/tool-renderers';
 
+/** 历史块数超过此上限时启用虚拟列表。 */
+const MAX_NON_VIRTUAL_HISTORY_BLOCKS = 24;
+
 interface ChatAreaProps {
   busy: boolean;
   /**
@@ -48,6 +53,8 @@ interface ChatAreaProps {
  * 空态建议卡片是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍。
  */
 export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
+  const navigation = useRef<TimelineNavigation | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -167,6 +174,8 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
   const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const history = useMemo(() => historyCount(blocks, busy), [blocks, busy]);
+  const virtualCount = history > MAX_NON_VIRTUAL_HISTORY_BLOCKS ? history : 0;
   // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
   const liveGroupId = useLiveGroupId(blocks, busy);
   // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
@@ -183,8 +192,8 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     });
   }, []);
 
-  // 把内部滚动容器交给 TurnNav（跳转落点要在同一个容器里滚）。
-  useEffect(() => {
+  // Attach the history and navigation to the same scroll container before paint.
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) setScrollEl(el);
   }, []);
@@ -258,11 +267,39 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     unreadSignalItems.length === 0 &&
     !busy;
 
+  // Late markdown layout, history measurements and changes in the live tail
+  // can all change content height without a React commit in ChatArea.
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const el = scrollRef.current;
+    if (!content || !el) return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+      refreshAtBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isEmpty, refreshAtBottom]);
+
+  const renderBlock = (block: (typeof blocks)[number], index: number) => (
+    <TimelineBlock
+      key={blockKey(block)}
+      block={block}
+      open={block.kind === 'group' && openGroups.has(block.id)}
+      onOpenChange={setGroupOpen}
+      pairs={pairs}
+      followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
+      pinnedAssistantId={lastAssistantId}
+      live={block.kind === 'group' && block.id === liveGroupId}
+    />
+  );
+
   return (
     <WorkspaceRootContext.Provider value={anchors ? { root: anchors.controllerWorkspace, home: anchors.home } : undefined}>
+      <NavigationProvider value={navigation}>
       <StopFollowingProvider value={onProgrammaticScroll}>
         <div className="relative min-h-0 flex-1 ">
-        <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
+        <div ref={scrollRef} className="h-full overflow-y-auto py-6 [overflow-anchor:none]" data-testid="chat-scroller">
           {isEmpty ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
               {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
@@ -280,7 +317,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
             // 底部留白（--chat-bottom = 输入栏卡片实测高度 + 24px，chat-page.scss）：Composer 以
             // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
             // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
-            <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
+            <div ref={contentRef} className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
               {/* 还有更早的记录：露出来就自动取一页，也可以点。取回来接在最前面，视口不动。 */}
               {hasEarlier && (
                 <div ref={earlierRef} className="flex justify-center">
@@ -295,18 +332,18 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
                   </Button>
                 </div>
               )}
-              {blocks.map((block, index) => (
-                <TimelineBlock
-                  key={blockKey(block)}
-                  block={block}
-                  open={block.kind === 'group' && openGroups.has(block.id)}
-                  onOpenChange={setGroupOpen}
-                  pairs={pairs}
-                  followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
-                  pinnedAssistantId={lastAssistantId}
-                  live={block.kind === 'group' && block.id === liveGroupId}
+              {virtualCount > 0 && (
+                <VirtualHistory
+                  key={sessionId}
+                  sessionId={sessionId}
+                  blocks={blocks}
+                  count={virtualCount}
+                  scroller={scrollEl}
+                  pinned={pinnedRef}
+                  renderBlock={renderBlock}
                 />
-              ))}
+              )}
+              {blocks.slice(virtualCount).map((block, i) => renderBlock(block, i + virtualCount))}
               {streamingItems.map((item, i, arr) =>
                 item.role === 'assistant' ? (
                   <AssistantRow
@@ -365,6 +402,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
         <TurnNav items={turnDots} scrollContainer={scrollEl} />
       </div>
       </StopFollowingProvider>
+      </NavigationProvider>
     </WorkspaceRootContext.Provider>
   );
 }
