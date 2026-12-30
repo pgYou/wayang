@@ -11,7 +11,7 @@
  *
  * Fields outside the eight methods' whitelists (third-party `workers` rows,
  * `permission`, `logging`, `worker.maxTurns`, the advanced group's top-level
- * fields, a model entry's `name`) are reported as restart-required — the
+ * fields) are reported as restart-required — the
  * envelope is written, the running server picks them up on the next boot.
  *
  * Both sides are canonical configs (protocol normalizeConfig runs at the one
@@ -50,7 +50,7 @@ export interface ConfigUpdatePlan {
 /** Field whitelist of `update_provider` (protocol's ProviderPatch). */
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
 /** Field whitelist of `update_model` (protocol's ModelPatch). */
-const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
+const MODEL_PATCH_KEYS = ['name', 'provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -96,7 +96,6 @@ function patchOf<T extends object>(
  * The server's view can differ from `next`:
  * - a new model without `contextWindowTokens` cannot cross (add_model's wire
  *   schema requires it) → the server never gets that entry this round;
- * - editing an existing model's ID changes it on disk only;
  * - third-party `workers` rows are restart-only → on the server they keep
  *   pointing wherever `prev` pointed.
  * A binding to an entry the server does not have, or a removal of something the
@@ -145,11 +144,9 @@ export function planConfigUpdates(prev: WayangConfig, next: WayangConfig): Confi
   for (const [key, def] of Object.entries(nextModels)) {
     const before = prevModels[key];
     if (!before) continue;
-    if (!sameJson(before.name, def.name)) {
-      pendingModels.add(key);
-      restartRequired.push(`models.${key}.name（模型名不在 update_model 白名单，需重启生效）`);
-    }
-    const patch = patchOf(before, def, MODEL_PATCH_KEYS, `models.${key}`, restartRequired);
+    // 空声明恢复内置预设。型号与映射必须同一次更新，避免新映射发给旧型号。
+    const target = before.reasoning && !def.reasoning ? { ...def, reasoning: {} } : def;
+    const patch = patchOf(before, target, MODEL_PATCH_KEYS, `models.${key}`, restartRequired);
     if (Object.keys(patch).length > 0) updateModelOps.push({ method: 'update_model', params: { name: key, patch } });
   }
 

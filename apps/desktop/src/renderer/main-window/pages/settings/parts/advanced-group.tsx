@@ -108,7 +108,7 @@ export function AdvancedGroup({ config, commit }: { config: WayangConfig; commit
       </SettingsSection>
 
       {/* 分区标题不加说明入口（维护者定）：标题自己要说清是什么，说不清就改文案。说明只给字段。 */}
-      <SettingsSection title="运行参数">
+      <SettingsSection title="运行参数" cardClassName="divide-y-0">
         <DraftRow
           testId="advanced-max-concurrency"
           label="最大并发"

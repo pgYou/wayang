@@ -46,14 +46,14 @@ export function RequestParamsRow({ config, commit, role, label = '额外请求�
 
   return (
     <SettingsRow data-testid={testId}>
-      <FormField label={label} help="原样并入发给模型服务的请求体，留空不发送；同名参数以这里为准。">
+      <FormField label={label} help="发起LLM Api 请求的额外参数，优先级高于其他设置项。">
         {(id) => (
           <Textarea
             id={id}
             data-testid={`${testId}-input`}
             value={section.value}
             disabled={section.saving}
-            placeholder='{"enable_thinking": false}'
+            placeholder="请输入合法JSON"
             aria-invalid={error !== null || undefined}
             onChange={(e) => section.setValue(e.target.value)}
             className="min-h-[58px] font-mono text-xs"

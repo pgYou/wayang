@@ -274,7 +274,7 @@ describe('model form values', () => {
     expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none', 'high'), reasoningMap: '{"none":{"reasoning_effort":"none"}}' })).toMatch(/档位「high」在映射里没有对应项/);
     expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"reasoning_effort":"none"},"low":{"reasoning_effort":"low"}}' })).toMatch(/「low」不在档位里/);
     expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"stream":true}}' })).toMatch(/不能写 "stream"/);
-    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"off":{"reasoning_effort":"none"}}' })).toMatch(/「off」不是档位名/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"off":{"reasoning_effort":"none"}}' })).toMatch(/「off」不在档位里/);
     // Only the levels changed, on a model whose recommended map does not know the extra level.
     expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'low', 'high', 'max') })).toMatch(/档位「max」在内置映射里没有对应项/);
     expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'high') })).toBeNull();

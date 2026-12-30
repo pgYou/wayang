@@ -1,3 +1,5 @@
+import { useRef, useState } from 'react';
+import { profile, rememberedProfile } from './model-memory';
 import type { ModelConfig, ReasoningEffort } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Input } from '@/renderer/shared/components/ui/input';
@@ -105,6 +107,20 @@ export interface ModelFormProps {
 }
 
 export function ModelForm({ value, onChange, providers, keyEditable = false, disabled = false }: ModelFormProps) {
+  const original = useRef(value);
+  const drafts = useRef(new Map<string, ReturnType<typeof profile>>());
+  const [editingName, setEditingName] = useState<string>();
+  const [previous, setPrevious] = useState<ReturnType<typeof profile>>();
+  const commitName = (name: string) => {
+    setEditingName(undefined);
+    name = name.trim();
+    if (name === value.name.trim()) return;
+    const old = profile(value);
+    drafts.current.set(value.name.trim(), old);
+    const target = drafts.current.get(name.trim()) ?? rememberedProfile(original.current.key, name.trim());
+    setPrevious(old.reasoningLevels || old.reasoningMap ? old : undefined);
+    onChange({ ...value, name, reasoningLevels: target?.reasoningLevels, reasoningMap: target?.reasoningMap });
+  };
   const set = (patch: Partial<ModelFormValues>): void => onChange({ ...value, ...patch });
   return (
     <div className="flex flex-col gap-3">
@@ -135,7 +151,15 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
       )}
       <FormField label="模型 ID" hint="provider 那边的名字，原样发过去">
         {(id) => (
-          <Input id={id} allowClear value={value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false} onChange={(e) => set({ name: e.target.value })} />
+          <Input id={id} allowClear value={editingName ?? value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false}
+            onChange={(event) => setEditingName(event.target.value)}
+            onBlur={(event) => commitName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }} />
         )}
       </FormField>
       {/* 三个数字字段各占一行；上下文窗口带常用档位的快捷选项。「是什么」放标签旁的说明入口，控件下只留「怎么填」。 */}
@@ -165,6 +189,10 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
       <FormField label="温度" hint="0–2，留空用模型服务的默认值">
         {(id) => <Input id={id} fieldSize="sm" inputMode="decimal" value={value.temperature} disabled={disabled} onChange={(e) => set({ temperature: e.target.value })} />}
       </FormField>
+      {previous && <Button type="button" variant="link" className="self-start" onClick={() => {
+        set(previous);
+        setPrevious(undefined);
+      }}>沿用上一型号的高级配置</Button>}
       <ModelReasoningFields
         modelId={value.name.trim()}
         picked={value.reasoningLevels}

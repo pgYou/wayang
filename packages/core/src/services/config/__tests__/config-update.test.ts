@@ -351,14 +351,14 @@ describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
     expect(config.worker.reasoningEffort).toBe('low');
   });
 
-  it('updateControllerModel rejects an effort outside the enum and writes nothing (no partial write)', () => {
+  it('updateControllerModel rejects an effort with an invalid label and writes nothing (no partial write)', () => {
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
     // Bypass the wire parser on purpose: the validator on the candidate is the
     // last line of defence for hosts calling the service directly.
-    const payload = rejectionOf(() => service.updateControllerModel({ model: 'big', reasoningEffort: 'turbo' as never }));
+    const payload = rejectionOf(() => service.updateControllerModel({ model: 'big', reasoningEffort: 'constructor' as never }));
     expect(payload.reason).toBe('invalid');
-    expect(payload.detail).toContain('controller.reasoningEffort must be one of');
+    expect(payload.detail).toContain('controller.reasoningEffort must be a valid');
     expect(config.controller.model).toBe('fast');
     expect(config.controller.reasoningEffort).toBeUndefined();
   });
@@ -374,12 +374,12 @@ describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
     expect(result.affected).toEqual([{ kind: 'worker', via: 'main/gpt', effective: 'next-spawn' }]);
   });
 
-  it('updateWorkerSettings rejects an effort outside the enum and leaves the live config untouched', () => {
+  it('updateWorkerSettings rejects an effort with an invalid label and leaves the live config untouched', () => {
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
     const payload = rejectionOf(() => service.updateWorkerSettings({ maxConcurrency: 5, reasoningEffort: 7 as never }));
     expect(payload.reason).toBe('invalid');
-    expect(payload.detail).toContain('worker.reasoningEffort must be one of');
+    expect(payload.detail).toContain('worker.reasoningEffort must be a valid');
     expect(config.worker.maxConcurrency).toBe(1);
     expect(config.worker.reasoningEffort).toBeUndefined();
   });

@@ -17,6 +17,7 @@ export type ResolvedModelSource = 'models' | 'composite' | 'inline';
 
 /** A fully resolved model, ready for `createModel`. */
 export interface ResolvedModel {
+  removedModelKey?: string;
   /** Key of `providers` the model runs on. */
   providerKey: string;
   /** Model name sent to the provider. */
@@ -125,6 +126,7 @@ function fromModelConfig(config: WayangConfig, model: ModelConfig, source: Resol
   return {
     providerKey: model.provider,
     modelName: model.name,
+    ...(model.removedModelKey && { removedModelKey: model.removedModelKey }),
     baseURL: requireBaseURL(model.provider, provider),
     apiKey: requireApiKey(model.provider, provider),
     // The entry's own settings, nothing inherited: an undeclared window stays
@@ -186,4 +188,12 @@ export function resolveModelRef(config: WayangConfig, ref: ModelRef | undefined)
     throw new ConfigError('model reference must be a model name, "provider/model", or an inline model object');
   }
   return fromModelConfig(config, ref, 'inline');
+}
+
+export function roleModelProblem(model: ResolvedModel, role: string): string | undefined {
+  if (model.removedModelKey) return `${role} 的模型「${model.removedModelKey}」已删除，请在 Agent 设置中重新选择模型。`;
+  const level = model.reasoningEffort;
+  if (level !== undefined && !model.reasoning?.levels.includes(level)) {
+    return `${role} 的模型 ${model.modelName} 没有「${level}」档位，请在 Agent 设置中重新选择思考强度。`;
+  }
 }

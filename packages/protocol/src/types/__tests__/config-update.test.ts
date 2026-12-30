@@ -215,11 +215,11 @@ describe('parseConfigUpdateRequest: the schema is the field whitelist', () => {
     expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { toolChoice: null } })).toThrow(RpcError);
   });
 
-  it('rejects a reasoningEffort outside the closed enum on either method (#153)', () => {
-    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: 'off' })).toThrow(RpcError);
-    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: 'off' })).toThrow(/reasoningEffort/);
+  it('rejects a reasoningEffort with a reserved key on either method (#153)', () => {
+    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: '__proto__' })).toThrow(RpcError);
+    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: '__proto__' })).toThrow(/reasoningEffort/);
     expect(() => parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: 7 })).toThrow(/reasoningEffort/);
-    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: 'off' } })).toThrow(/reasoningEffort/);
+    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: '__proto__' } })).toThrow(/reasoningEffort/);
     // A present-but-undefined effort is "not set": the binding alone still parses.
     expect(parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: undefined })).toEqual({
       method: 'update_controller_model',

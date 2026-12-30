@@ -8,7 +8,6 @@
  */
 
 import {
-  REASONING_EFFORTS,
   isReasoningEffort,
   modelReasoningProblem,
   passthroughReasoningEffort,
@@ -33,7 +32,7 @@ export function effectiveLevels(modelId: string, picked: readonly ReasoningEffor
 
 /**
  * 勾 / 取消一个档位。从当前生效的档位出发，所以第一次操作会把推荐值一并带进来，变成手动
- * 设置；结果按词表顺序（从低到高）排列。
+ * 设置；新增档位追加到末尾。
  */
 export function toggleLevel(
   modelId: string,
@@ -44,7 +43,7 @@ export function toggleLevel(
   const current = new Set(effectiveLevels(modelId, picked));
   if (on) current.add(level);
   else current.delete(level);
-  return [...current].sort((a, b) => reasoningEffortRank(a) - reasoningEffortRank(b));
+  return [...current];
 }
 
 function byRank(levels: ReasoningLevelMap): ReasoningLevelMap {
@@ -64,7 +63,8 @@ export function formatReasoningMap(map: ReasoningLevelMap): string {
  */
 export function reasoningMapPlaceholder(modelId: string, picked: readonly ReasoningEffort[] | undefined): string {
   const levels = effectiveLevels(modelId, picked);
-  const shown = reasoningMapFor(modelId) ?? Object.fromEntries(levels.map((level) => [level, passthroughReasoningEffort(level)]));
+  const preset = reasoningMapFor(modelId);
+  const shown = Object.fromEntries(levels.map(level => [level, preset?.[level] ?? passthroughReasoningEffort(level)]));
   return formatReasoningMap(shown);
 }
 
@@ -86,13 +86,15 @@ export function parseReasoningMapText(text: string): ParsedReasoningMap {
 }
 
 /** 勾选档位时让已写的映射跟着变：补上新档位的透传写法 / 去掉取消的那个。留空或写坏了就不动。 */
-export function syncReasoningMapText(mapText: string, level: ReasoningEffort, on: boolean): string {
+export function syncReasoningMapText(mapText: string, level: ReasoningEffort, on: boolean, previous?: string): string {
   const parsed = parseReasoningMapText(mapText);
-  if (!('map' in parsed)) return mapText;
-  const next = { ...parsed.map };
-  if (on) next[level] = passthroughReasoningEffort(level);
+  const old = parseReasoningMapText(previous ?? '');
+  const restored = 'map' in old ? old.map[level] : undefined;
+  if ('problem' in parsed || ('unset' in parsed && !(on && restored))) return mapText;
+  const next = 'map' in parsed ? { ...parsed.map } : {};
+  if (on) next[level] = restored ?? passthroughReasoningEffort(level);
   else delete next[level];
-  return formatReasoningMap(next);
+  return Object.keys(next).length ? formatReasoningMap(next) : '';
 }
 
 /** 表单值 → 条目的 `reasoning`；两项都没手写时是 `undefined`（条目里不出现这个键）。 */
@@ -114,9 +116,9 @@ export function reasoningFormProblem(modelId: string, picked: readonly Reasoning
   if ('problem' in parsed) return parsed.problem;
   const levels = effectiveLevels(modelId, picked);
   if ('map' in parsed) {
-    if (levels.length === 0) return '没有可选档位：先勾选档位，推理参数映射才有意义';
+    if (levels.length === 0) return '没有可选档位：先添加档位，推理参数映射才有意义';
     for (const key of Object.keys(parsed.map)) {
-      if (!isReasoningEffort(key)) return `映射里的「${key}」不是档位名，只能是：${REASONING_EFFORTS.join(' / ')}`;
+      if (!isReasoningEffort(key)) return `映射里的「${key}」不是档位名，请检查名称`;
       if (!levels.includes(key)) return `映射里的「${key}」不在档位里`;
     }
     for (const level of levels) {

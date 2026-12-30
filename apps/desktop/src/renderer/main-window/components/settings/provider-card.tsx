@@ -1,3 +1,4 @@
+import { saveProfiles } from './model-memory';
 import { useState } from 'react';
 import { ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import type { ProviderConfig, WayangConfig } from '@wayang-ai/protocol';
@@ -132,10 +133,11 @@ export function ProviderCard({
   })();
 
   const saveModel = (): void => {
-    if (!modelChange) return;
+    if (!modelChange || !modelEditor) return;
     saveAction.run(async () => {
       await commit(modelChange.config);
       saveRoleModelMemory(modelChange.memory);
+      if (modelEditor.originalKey !== null) saveProfiles(modelEditor.initial, modelEditor.value);
       setModelEditor(null);
     });
   };
@@ -157,9 +159,16 @@ export function ProviderCard({
 
   const deleteModel = (key: string): void =>
     deleteAction.run(async () => {
-      const problem = modelRemovalProblem(config, key);
+      const model = config.models![key];
+      // 删除前把内置角色转为不可调用的内联引用，保留原型号供重新绑定时恢复设置。
+      const removed = { provider: model.provider, name: model.name, removedModelKey: key };
+      let next = config;
+      if (config.controller.model === key) next = setControllerModel(next, removed);
+      if (config.worker.model === key) next = setWorkerModel(next, removed);
+      const problem = modelRemovalProblem(next, key);
       if (problem) throw new Error(problem);
-      await commit(removeModel(config, key));
+      await commit(removeModel(next, key));
+      saveProfiles(modelForm(key, model));
     });
 
   return (
@@ -278,7 +287,8 @@ export function ProviderCard({
         submitDisabled={!modelChange}
         problem={saveAction.error ?? (modelDirty && modelEditor ? modelProblem(modelEditor) : null)}
         saving={saveAction.pending}
-        className="max-w-xl"
+        scrollBody
+        className="h-[min(660px,90dvh)] max-w-xl grid-rows-[auto_minmax(0,1fr)]"
       >
         {modelEditor && <ModelForm keyEditable value={modelEditor.value} onChange={(value) => setModelEditor({ ...modelEditor, value })} />}
         {!!modelChange?.changedRoles.length && (

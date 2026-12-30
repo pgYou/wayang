@@ -487,13 +487,13 @@ describe('SettingsPage', () => {
     // 设置按型号记着，不会丢：不弹确认框，卡片上紧挨着的两行直接显示结果。
     expect(openDialog()).toBeNull();
     expect(await lastSaved()).toEqual({ ...two, controller: { model: 'other' } });
-    expect(selectFor('思考强度').value).toBe('__unset__');
+    expect(selectFor('思考强度').value).toBe(' ');
     expect((byTestId('agent-request-params-controller-input', container!) as HTMLTextAreaElement).value).toBe('');
 
     await switchTo('fast');
     expect(await lastSaved()).toEqual(two);
-    // gpt-fast 不在内置型号表里：还原出来的 high 以「保持现状」一项显示。
-    expect(selectFor('思考强度').value).toBe('__current__');
+    // gpt-fast 不在内置型号表里：还原出来的 high 失效，提示重新选择。
+    expect(selectFor('思考强度').value).toBe('');
     expect((byTestId('agent-request-params-controller-input', container!) as HTMLTextAreaElement).value).toBe('{\n  "enable_thinking": false\n}');
   });
 
@@ -617,19 +617,23 @@ describe('SettingsPage', () => {
     expect(openDialog()).toBeNull();
   });
 
-  it('refuses to delete a model or a provider that is still in use, with a plain message', async () => {
+  it('protects a provider with models and flags deleted role bindings', async () => {
     await act(async () => {
       root!.render(<SettingsPage onClose={() => undefined} />);
     });
-    click(rowButton('model-delete', 'fast'));
-    await settle();
-    expect(hoisted.saveConfig).not.toHaveBeenCalled();
-    expect(byTestId('provider-delete-error', container!).textContent).toContain('该模型正被 controller、worker 使用，先改绑再删除');
-
     click(rowButton('provider-delete', 'main'));
     await settle();
     expect(byTestId('provider-delete-error', container!).textContent).toContain('该 provider 下还有模型（fast）');
     expect(hoisted.saveConfig).not.toHaveBeenCalled();
+
+    click(rowButton('model-delete', 'fast'));
+    expect(await lastSaved()).toMatchObject({
+      controller: { model: { removedModelKey: 'fast' } },
+      worker: { model: { removedModelKey: 'fast' } },
+    });
+    act(() => navButton('agent').click());
+    expect(selectFor('Controller 模型').value).toBe('');
+    expect(byTestId('agent-controller', container!).textContent).toContain('模型「fast」已删除');
   });
 
   it('editing a provider opens a dialog — the card itself stays read-only', async () => {
@@ -727,12 +731,16 @@ describe('SettingsPage', () => {
     click(button('model-add'));
     typeInto(inputFor('显示名称'), 'toggle');
     typeInto(inputFor('模型 ID'), 'my-model');
+    act(() => { inputFor('模型 ID').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
     // 默认收起；这个模型 ID 没有内置推荐，点开后什么都没勾。
     expect(queryByTestId('model-reasoning-body')).toBeNull();
     click(byTestId('model-reasoning-toggle'));
     expect(byTestId('model-reasoning-levels-source').textContent).toMatch(/^未设置/);
-    click(byTestId('model-reasoning-level-disabled'));
-    click(byTestId('model-reasoning-level-enabled'));
+    for (const level of ['disabled', 'enabled']) {
+      const field = byTestId('model-reasoning-add') as HTMLInputElement;
+      typeInto(field, level);
+      act(() => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    }
     typeIntoTextarea(
       controlFor('推理参数映射') as HTMLTextAreaElement,
       '{"disabled": {"enable_thinking": false}, "enabled": {"enable_thinking": true}}',
@@ -753,7 +761,7 @@ describe('SettingsPage', () => {
       select.value = 'toggle';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect([...selectFor('思考强度').options].map((o) => o.textContent)).toEqual(['', '默认（不发送）', 'disabled', 'enabled']);
+    expect([...selectFor('思考强度').options].map((o) => o.textContent)).toEqual(['', '模型厂商默认', 'disabled', 'enabled']);
   });
 
   it('高级配置: a registered model starts from the built-in recommendation and saves nothing unless something is touched', async () => {
@@ -766,9 +774,10 @@ describe('SettingsPage', () => {
     expect(byTestId('model-reasoning-levels-source').textContent).toMatch(/^未设置/);
     expect((controlFor('推理参数映射') as HTMLTextAreaElement).value).toBe('');
     typeInto(inputFor('模型 ID'), 'hy3');
-    // 改成登记过的 ID：推荐立刻出现——档位按钮勾上，推荐映射进了占位符。
-    expect(allByTestId('model-reasoning-level-none')[0]!.getAttribute('aria-pressed')).toBe('true');
-    expect(byTestId('model-reasoning-levels-source').textContent).toBe('来自内置推荐：none / low / high');
+    expect(allByTestId('model-reasoning-level-none')).toHaveLength(0);
+    act(() => { inputFor('模型 ID').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    expect(allByTestId('model-reasoning-level-none')).toHaveLength(1);
+    expect(byTestId('model-reasoning-levels-source').textContent).toBe('来自内置推荐');
     expect(JSON.parse((controlFor('推理参数映射') as HTMLTextAreaElement).placeholder)).toEqual({
       none: { reasoning_effort: 'no_think' },
       low: { reasoning_effort: 'low' },
@@ -779,6 +788,26 @@ describe('SettingsPage', () => {
     const saved = await lastSaved();
     expect(saved.models!.fast).not.toHaveProperty('reasoning');
     expect(saved.models!.fast.name).toBe('hy3');
+  });
+
+  it('restores the custom model profile on blur after saving another model ID', async () => {
+    const custom = { levels: ['custom'], map: { custom: { budget: 900 } } };
+    const initial = { ...config, models: { fast: { ...config.models!.fast, name: 'custom-a', reasoning: custom } } };
+    hoisted.readConfig.mockResolvedValue({ config: initial, desktop: { defaultWorkerWorkspace: '/Users/me/work' } });
+    await act(async () => { root!.render(<SettingsPage onClose={() => undefined} />); });
+    const blurName = () => act(() => { inputFor('模型 ID').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+    click(rowButton('model-edit', 'fast'));
+    typeInto(inputFor('模型 ID'), 'hy3');
+    expect(queryByTestId('model-reasoning-level-custom')).not.toBeNull();
+    blurName();
+    expect(queryByTestId('model-reasoning-level-custom')).toBeNull();
+    submitDialog();
+    expect((await lastSaved()).models!.fast.name).toBe('hy3');
+    click(rowButton('model-edit', 'fast'));
+    typeInto(inputFor('模型 ID'), 'custom-a');
+    blurName();
+    submitDialog();
+    expect((await lastSaved()).models!.fast.reasoning).toEqual(custom);
   });
 
   it('save feedback goes through toasts: a short one when it hot-applied, a sticky one with a restart button otherwise', async () => {
@@ -1178,8 +1207,8 @@ describe('SettingsPage', () => {
     // 一张卡里带说明入口的字段，按出现顺序（取标签文字，不带徽标）。
     const labelledHints = (el: Element): (string | undefined)[] =>
       [...el.querySelectorAll('[data-slot="help-hint"]')].map((hint) => hint.parentElement!.querySelector('label')?.textContent);
-    expect(labelledHints(byTestId('agent-controller', container!))).toEqual(['思考强度', '额外请求参数']);
-    expect(labelledHints(byTestId('agent-puppet', container!))).toEqual(['思考强度', '额外请求参数', '最大轮数', '工具选择']);
+    expect(labelledHints(byTestId('agent-controller', container!))).toEqual(['额外请求参数']);
+    expect(labelledHints(byTestId('agent-puppet', container!))).toEqual(['额外请求参数', '最大轮数', '工具选择']);
     // 第三方 worker（claude-code）展开的表单：只有能力标签带说明。
     expect(labelledHints(byTestId('agent-workers', container!))).toEqual(['能力标签']);
     // 「提示词」不加：文本域的 placeholder 已经说清了。

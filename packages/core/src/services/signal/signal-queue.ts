@@ -76,7 +76,7 @@ export class SignalQueue implements Subscribable {
    * and the placeholder complete in one call stack (the single-session write
    * lock of §2). Order of checks follows the five-row table of §2.
    */
-  submitUserInput(input: { text: string; uuid: string }): UserInputAcceptance {
+  submitUserInput(input: { text: string; uuid: string }, beforeAccept?: () => void): UserInputAcceptance {
     const { text, uuid } = input;
     if (!isMessageUuid(uuid)) {
       throw new UserInputUuidError('rejected', `submit_input: malformed message UUID`);
@@ -111,6 +111,7 @@ export class SignalQueue implements Subscribable {
       return { status: 'accepted', duplicate: true };
     }
 
+    beforeAccept?.();
     // Row 4: first acceptance — allocate a signal id, persist unread + high-water
     // mark atomically (the snapshot write covers both), then publish.
     try {

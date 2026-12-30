@@ -36,6 +36,10 @@ export function createModel(model: ResolvedModel): LanguageModel {
     name: 'wayang',
     baseURL: model.baseURL,
     apiKey: model.apiKey,
+    // A deleted binding must still let the session boot so it can be repaired.
+    ...(model.removedModelKey && {
+      fetch: async () => { throw new Error(`模型「${model.removedModelKey}」已删除，请重新选择模型。`); },
+    }),
     ...(patches.length > 0 && {
       transformRequestBody: (body: Record<string, unknown>) => patches.reduce((current, patch) => mergeJson(current, patch), body),
     }),
