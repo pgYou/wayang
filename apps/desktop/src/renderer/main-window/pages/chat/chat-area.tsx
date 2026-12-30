@@ -1,6 +1,9 @@
-import { NavigationProvider, countVirtualizableEntries, type TimelineNavigation } from './timeline-navigation';
+import { useOptionalUiStore } from '@/renderer/main-window/stores/ui-store';
+import { toggleGroupWithTransition } from './group-transition';
+import { flushSync } from 'react-dom';
+import { NavigationProvider, conversationWindow, countVirtualizableEntries, type TimelineNavigation } from './timeline-navigation';
 import { VirtualConversation } from './parts/virtual-conversation';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
@@ -173,16 +176,19 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // Signal 组（见 signal-groups.ts）：非用户、非正文的连续段落收成一组，默认收起。展开状态
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
-  const displayEntries = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
-  const virtualizableEntryCount = useMemo(() => countVirtualizableEntries(displayEntries, busy), [displayEntries, busy]);
-  const virtualEntryCount = virtualizableEntryCount > MAX_NON_VIRTUAL_CONVERSATION_ENTRIES ? virtualizableEntryCount : 0;
+  const groupedEntries = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const historyEnd = useMemo(() => countVirtualizableEntries(groupedEntries, busy), [groupedEntries, busy]);
   // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
-  const liveGroupId = useLiveGroupId(displayEntries, busy);
+  const liveGroupId = useLiveGroupId(groupedEntries, busy);
   // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
   // 标记行落位即退场。有它的时候不再画进行中圆点——同一件事不画两遍。
   const compaction = useCompactionLifecycle(conversation.entries);
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const groupStore = useOptionalUiStore()?.sessionView;
+  const [localGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const subscribeGroups = useCallback((notify: () => void) => groupStore?.subscribeGroups(notify) ?? (() => undefined), [groupStore]);
+  const openGroups = useSyncExternalStore(subscribeGroups, () => groupStore?.expandedGroups ?? localGroups);
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
+    if (groupStore) return groupStore.setGroupExpanded(id, open);
     setOpenGroups((prev) => {
       if (prev.has(id) === open) return prev;
       const next = new Set(prev);
@@ -190,8 +196,19 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       else next.delete(id);
       return next;
     });
-  }, []);
+  }, [groupStore]);
 
+  const { displayEntries, virtualEntryCount, collapsedPairs } = useMemo(
+    () => conversationWindow(groupedEntries, historyEnd, openGroups, MAX_NON_VIRTUAL_CONVERSATION_ENTRIES),
+    [groupedEntries, historyEnd, openGroups],
+  );
+  const revealPair = useCallback((key: string) => {
+    const id = collapsedPairs.get(key);
+    if (id) flushSync(() => setGroupOpen(id, true));
+  }, [collapsedPairs, setGroupOpen]);
+  const animateGroup = useCallback((id: string, open: boolean) => {
+    toggleGroupWithTransition(scrollRef.current, () => setGroupOpen(id, open));
+  }, [setGroupOpen]);
   // Attach the history and navigation to the same scroll container before paint.
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -286,7 +303,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       key={conversationEntryKey(displayEntry)}
       entry={displayEntry}
       open={displayEntry.kind === 'group' && openGroups.has(displayEntry.id)}
-      onOpenChange={setGroupOpen}
+      onOpenChange={displayEntry.kind === 'group' && displayEntry.headerOnly ? animateGroup : setGroupOpen}
       pairs={pairs}
       followingRole={displayEntries[index + 1] ? leadingRole(displayEntries[index + 1]) : followingCommittedRole}
       pinnedAssistantId={lastAssistantId}
@@ -340,6 +357,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
                   count={virtualEntryCount}
                   scroller={scrollEl}
                   pinned={pinnedRef}
+                  revealPair={revealPair}
                   renderEntry={renderEntry}
                 />
               )}

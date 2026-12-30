@@ -7,7 +7,7 @@ import { SignalGroup } from './signal-group';
 
 /** React key：普通行用它自己的 id，组用组 id。 */
 export function conversationEntryKey(entry: Entry): string {
-  return entry.kind === 'row' ? entry.item.id : entry.id;
+  return entry.kind === 'row' ? entry.item.id : 'group:' + entry.id;
 }
 
 /** 一个块之后紧跟的那一条的角色（下一个块的第一行；最后一个块看流式行 / 未读信号）。 */
@@ -43,7 +43,7 @@ export const ConversationDisplayEntry = memo(function ConversationDisplayEntry({
   const lastIndex = entry.items.length - 1;
   return (
     <SignalGroup id={entry.id} items={entry.items} open={open} onOpenChange={onOpenChange} live={live}>
-      {entry.items.map((item, offset) =>
+      {!entry.headerOnly && entry.items.map((item, offset) =>
         // 块内不是最后一行：下一行就在同一个组里。
         renderRow(item, (offset === lastIndex ? followingRole : entry.items[offset + 1].role) !== 'assistant', options(item.id)),
       )}

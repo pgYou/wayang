@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual';
 import type { ConversationDisplayEntry } from '../signal-groups';
 import { indexConversationEntries, useNavigation } from '../timeline-navigation';
 import { sessionHeights } from '../timeline-heights';
@@ -12,11 +12,12 @@ interface VirtualConversationProps {
   scroller: HTMLElement | null;
   pinned: RefObject<boolean>;
   sessionId?: string;
+  revealPair?: (key: string) => void;
   renderEntry: (displayEntry: ConversationDisplayEntry, index: number) => ReactNode;
 }
 
 /** Virtualizes the committed conversation entries before the active turn. The current turn and outbox follow in normal flow. */
-export function VirtualConversation({ displayEntries, count, scroller, pinned, sessionId, renderEntry }: VirtualConversationProps) {
+export function VirtualConversation({ displayEntries, count, scroller, pinned, sessionId, revealPair, renderEntry }: VirtualConversationProps) {
   const container = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(24);
   const [heights] = useState(() => sessionHeights(sessionId));
@@ -28,15 +29,52 @@ export function VirtualConversation({ displayEntries, count, scroller, pinned, s
   // Freeze estimates already used above the viewport. New pages can use newer
   // samples without silently changing the height of unrelated, unseen rows.
   const [estimates] = useState(() => new Map<string, number>());
+  const groups = useMemo(() => {
+    const bounds = new Map<string, { header: number; end: number }>();
+    displayEntries.slice(0, count).forEach((entry, index) => {
+      if (entry.kind === 'group') bounds.set(entry.id, { header: index, end: index });
+      else if (entry.groupId) {
+        const group = bounds.get(entry.groupId);
+        if (group) group.end = index;
+      }
+    });
+    return bounds;
+  }, [displayEntries, count]);
+  const rangeExtractor = useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    const first = displayEntries[range.startIndex];
+    const header = first?.kind === 'row' && first.groupId ? groups.get(first.groupId)?.header : undefined;
+    if (header !== undefined && header < indexes[0]) indexes.unshift(header);
+    return indexes;
+  }, [displayEntries, groups]);
+  // 组员是组头的兄弟节点。把组员占用的总高度交给 CSS 约束原生 sticky，
+  // 只在挂载和尺寸变化时更新，滚动期间无需逐帧移动组头。
+  const syncGroupExtents = (instance: Virtualizer<HTMLElement, HTMLDivElement>) => {
+    for (const { index, key, end } of instance.getVirtualItems()) {
+      const entry = displayEntries[index];
+      if (entry.kind !== 'group') continue;
+      const lastIndex = groups.get(entry.id)?.end;
+      if (lastIndex === undefined) continue;
+      const extent = instance.measurementsCache[lastIndex].end - end;
+      instance.elementsCache.get(key)?.style.setProperty('--signal-group-extent', `${extent}px`);
+    }
+  };
   const list = useVirtualizer<HTMLElement, HTMLDivElement>({
     count,
     getScrollElement: () => scroller,
     getItemKey,
     gap: 12,
     overscan: 8,
+    rangeExtractor,
+    onChange: (instance, scrolling) => {
+      if (!scrolling) syncGroupExtents(instance);
+    },
     scrollMargin: margin,
     scrollPaddingStart: 48,
+    useAnimationFrameWithResizeObserver: true,
     directDomUpdates: true,
+    // Chromium 按变换前的布局位置计算 sticky，translate3d 会让展开的组头贴到组底。
+    directDomUpdatesMode: 'position',
     initialRect: { width: 0, height: 800 },
     initialOffset: () => pinned.current ? Number.MAX_SAFE_INTEGER : scroller?.scrollTop ?? 0,
     estimateSize: (i) => {
@@ -53,6 +91,7 @@ export function VirtualConversation({ displayEntries, count, scroller, pinned, s
       return size;
     },
   });
+  useLayoutEffect(() => syncGroupExtents(list));
   const attach = useCallback((node: HTMLDivElement | null) => {
     container.current = node;
     list.containerRef(node);
@@ -112,6 +151,7 @@ export function VirtualConversation({ displayEntries, count, scroller, pinned, s
     if (!navigation || !scroller) return;
     let frame = 0;
     navigation.current = {
+      revealPair,
       turnStart: (id) => {
         const index = addresses.turns.get(id);
         return index === undefined ? undefined : list.measurementsCache[index]?.start;
@@ -137,12 +177,12 @@ export function VirtualConversation({ displayEntries, count, scroller, pinned, s
       cancelAnimationFrame(frame);
       navigation.current = null;
     };
-  }, [navigation, scroller, addresses, getItemKey, list, stopFollowing]);
+  }, [navigation, revealPair, scroller, addresses, getItemKey, list, stopFollowing]);
 
   return (
     <div ref={attach} className="relative w-full" data-testid="virtual-conversation">
       {list.getVirtualItems().map(({ index, key }) => (
-        <div key={key} data-index={index} ref={list.measureElement} className="absolute top-0 left-0 w-full">
+        <div key={key} data-conversation-key={key} data-index={index} ref={list.measureElement} className="absolute left-0 w-full">
           {renderEntry(displayEntries[index], index)}
         </div>
       ))}

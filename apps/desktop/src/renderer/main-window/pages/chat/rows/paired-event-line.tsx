@@ -211,6 +211,7 @@ export function PairJump({ target, label, testId }: { target: string; label: str
     // 否则锁置下了、列表却没动——回底按钮亮了，视线还停在原地。
     const row = findPairRow(target);
     if (!row) {
+      navigation?.current?.revealPair?.(target);
       navigation?.current?.jump('pair', target, () => {
         const mounted = findPairRow(target);
         if (mounted) locatePair(mounted);

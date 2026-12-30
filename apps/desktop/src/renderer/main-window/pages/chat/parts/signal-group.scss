@@ -11,3 +11,21 @@
 .wayang-signal-group-stuck {
   box-shadow: 0 -24px 0 0 var(--background);
 }
+
+/*
+ * 虚拟组的组员由列表逐行定位。用等高的空白延长 sticky 的包含块，再用负外边距
+ * 抵消这段高度，让虚拟列表测到的仍是组头本身。空白区要让组员接收点击。
+ */
+.wayang-signal-group-virtual {
+  margin-bottom: calc(-1 * var(--signal-group-extent, 0px));
+  pointer-events: none;
+
+  &::after {
+    content: '';
+    height: var(--signal-group-extent, 0px);
+  }
+
+  > .sticky {
+    pointer-events: auto;
+  }
+}

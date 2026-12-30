@@ -83,7 +83,7 @@ export function ChatPage() {
           <div className="wayang-chat-column chat-column relative flex min-w-0 flex-1 flex-col" data-panel={panel.mode === 'pinned' ? 'pinned' : undefined}>
             <ChatArea busy={busy} compacting={compacting} />
 
-            <div className="absolute inset-x-0 bottom-0 z-20">
+            <div className="wayang-chat-footer absolute inset-x-0 bottom-0 z-20">
               {pendingInquiry ? (
                 <AskPanel pending={pendingInquiry} onAnswer={(answer) => void wayang.answerInquiry(answer)} />
               ) : (

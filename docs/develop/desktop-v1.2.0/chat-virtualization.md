@@ -9,9 +9,10 @@
 ### 哪些内容留在 DOM
 
 - [ChatArea](../../../apps/desktop/src/renderer/main-window/pages/chat/chat-area.tsx) 先按既有规则生成展示项，每项是一条消息或一组连续信号。生成时从最后一条用户消息开始，整轮已提交块、流式行、乐观回显、压缩行和队列都按普通文档流渲染。找不到轮首时暂留已加载的活动内容。
-- 历史不超过 24 块时直接渲染。超过后由 [VirtualConversation](../../../apps/desktop/src/renderer/main-window/pages/chat/parts/virtual-conversation.tsx) 按块虚拟化，视口上下各多挂 8 块，块间距 12px。信号组内部仍整体挂载，单个超长组与超长活动轮次可能包含很多 DOM 节点。
+- 历史按分组前的 entry 数量判断。超过 24 条时，[VirtualConversation](../../../apps/desktop/src/renderer/main-window/pages/chat/parts/virtual-conversation.tsx) 使用一个虚拟列表，视口上下各多挂 8 行。执行组收起时仅保留组头；展开时组员逐条进入同一列表，滚动到组内时额外挂载吸顶组头。正在生成的轮次和较短的历史沿用原有布局。
+- 用户切换虚拟区执行组时直接提交最终布局，由 View Transition 对已挂载的行播放展开收起效果。滚轮或触摸滚动可打断动画，开启减少动态效果时直接切换。
 - [TimelineHeights](../../../apps/desktop/src/renderer/main-window/pages/chat/timeline-heights.ts) 保留最近 4 个会话、每会话 4000 个实测尺寸。初次估计读缓存，再读同类最近 64 个样本的中位数，最后用种子值。当前列表已使用的估计值保持稳定，避免新样本改变远处未测行的累计高度。
-- 组展开状态由 ChatArea 保持。常用工具卡、成对事件卡、用户长消息等通过 `useRowExpansion` 按 ID 在 `SessionViewStore` 里读写展开状态。同会话重连保留，切换会话清空，不落盘。更深层的临时状态（如卡内「原始数据」）仍会随卸载重置。浏览器全选、跨屏拖选只能覆盖已挂载内容。
+- 组展开状态由会话的 SessionViewStore 保存。常用工具卡、成对事件卡、用户长消息等通过 `useRowExpansion` 按 ID 在 `SessionViewStore` 里读写展开状态。同会话重连保留，切换会话清空，不落盘。更深层的临时状态（如卡内「原始数据」）仍会随卸载重置。浏览器全选、跨屏拖选只能覆盖已挂载内容。
 
 ### 滚动与跳转
 

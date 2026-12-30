@@ -1,4 +1,4 @@
-import { action, makeObservable, observable, reaction } from 'mobx';
+import { action, makeObservable, observable, observableRef, reaction } from 'mobx';
 import { browserStorage, createDebouncedWrite } from '@/renderer/shared/lib/local-storage';
 
 /**
@@ -37,6 +37,20 @@ export class SessionViewStore {
   // 只保留展开项，不落盘。按键订阅，开合一张卡不会通知其他消息行。
   private readonly expandedRows = observable.map<string, boolean>();
 
+  expandedGroups: ReadonlySet<string> = new Set();
+
+  setGroupExpanded(id: string, open: boolean): void {
+    if (this.expandedGroups.has(id) === open) return;
+    const next = new Set(this.expandedGroups);
+    if (open) next.add(id);
+    else next.delete(id);
+    this.expandedGroups = next;
+  }
+
+  subscribeGroups(notify: () => void): () => void {
+    return reaction(() => this.expandedGroups, notify);
+  }
+
   isRowExpanded(key: string): boolean {
     return this.expandedRows.has(key);
   }
@@ -60,6 +74,8 @@ export class SessionViewStore {
       appendComposerText: action,
       restoreComposerDraft: action,
       clearComposerDraft: action,
+      expandedGroups: observableRef,
+      setGroupExpanded: action,
       setRowExpanded: action,
       enterSession: action,
       reset: action,
@@ -126,6 +142,7 @@ export class SessionViewStore {
   /** 整组视图状态回到初始值。 */
   reset(): void {
     this.expandedRows.clear();
+    this.expandedGroups = new Set();
     this.composerText = '';
     this.composerState = null;
     this.writeDraft();

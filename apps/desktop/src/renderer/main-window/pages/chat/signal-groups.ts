@@ -23,8 +23,8 @@ import { parsePermissionDecision, parseWorkerAnswer } from './rows/paired-events
 
 /** 时间线上的一段：单独一行，或一个 signal 组。`index` 是它在 items 里的下标（组是首行的）。 */
 export type ConversationDisplayEntry =
-  | { kind: 'row'; item: DisplayItem; index: number }
-  | { kind: 'group'; id: string; items: DisplayItem[]; index: number };
+  | { kind: 'row'; groupId?: string; item: DisplayItem; index: number }
+  | { kind: 'group'; headerOnly?: boolean; id: string; items: DisplayItem[]; index: number };
 
 /** 不进组的行：自己占位，并把前后切成不同的组。 */
 export function isGroupAnchor(item: DisplayItem): boolean {

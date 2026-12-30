@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
 import { VirtualConversation } from '../parts/virtual-conversation';
-import { countVirtualizableEntries, indexConversationEntries, NavigationProvider, type TimelineNavigation } from '../timeline-navigation';
+import { conversationWindow, countVirtualizableEntries, indexConversationEntries, NavigationProvider, type TimelineNavigation } from '../timeline-navigation';
 import { buildSignalGroups, type ConversationDisplayEntry } from '../signal-groups';
 import { TimelineHeights, sessionHeights } from '../timeline-heights';
 import { StopFollowingProvider } from '../use-stop-following';
@@ -35,6 +35,24 @@ describe('virtual history addresses and measurements', () => {
     expect(pairs.get('inquiry:q')).toBe(1);
     expect(pairs.get('permission:q')).toBe(1);
     expect(pairs.has('2')).toBe(false);
+  });
+
+  it('projects a long execution group as one header and exposes individual pair targets when opened', () => {
+    const members: DisplayItem[] = Array.from({ length: 1000 }, (_, i) => ({
+      ...user(i), role: 'signal', inquiryMeta: { inquiryId: String(i), question: '?' },
+    }));
+    const entries = buildSignalGroups([...members, user(1000)]);
+    const closed = conversationWindow(entries, 1, new Set(), 24);
+    expect(closed.virtualEntryCount).toBe(1);
+    expect(closed.displayEntries).toHaveLength(2);
+    expect(closed.collapsedPairs.get('inquiry:999')).toBe('0');
+
+    const open = conversationWindow(entries, 1, new Set(['0']), 24);
+    expect(open.virtualEntryCount).toBe(1001);
+    expect(open.displayEntries[0]).toMatchObject({ kind: 'group', headerOnly: true });
+    expect(open.displayEntries[1000]).toMatchObject({ kind: 'row', groupId: '0', item: members[999] });
+    expect(open.displayEntries[1001]).toBe(entries[1]);
+    expect(indexConversationEntries(open.displayEntries, open.virtualEntryCount).pairs.get('inquiry:999')).toBe(1000);
   });
 
   it('uses measured sizes, class medians then seeds, and drops stale width measurements', () => {
@@ -89,7 +107,9 @@ describe('windowed history with the real virtualizer', () => {
               count={displayEntries.length}
               scroller={el}
               pinned={pinned}
-              renderEntry={(displayEntry) => displayEntry.kind === 'row' && <Card id={displayEntry.item.id} />}
+              renderEntry={(displayEntry) => displayEntry.kind === 'row'
+                ? <Card id={displayEntry.item.id} />
+                : <div data-testid="conversation-group-header" />}
             />
           </StoreProvider>
         </NavigationProvider>
@@ -134,6 +154,33 @@ describe('windowed history with the real virtualizer', () => {
     expect(allByTestId('conversation-entry-card', el).some((card) => card.dataset.id === '1000')).toBe(true);
     expect(allByTestId('conversation-entry-card', el).some((card) => card.dataset.id === '0')).toBe(false);
     expect(allByTestId('conversation-entry-card', el).length).toBeLessThan(30);
+  });
+
+  it('uses layout offsets so sticky group headers follow the scroll container', () => {
+    move(108000);
+    const card = allByTestId('conversation-entry-card', el).find((node) => node.dataset.id === '1000');
+    expect(card?.parentElement?.style.top).toBe('108000px');
+    expect(card?.parentElement?.style.transform).toBe('');
+  });
+
+  it('keeps a stationary header with the full sticky range while its members are virtualized', () => {
+    const members: DisplayItem[] = Array.from({ length: 1000 }, (_, i) => ({ ...user(i), id: 'signal-' + i, role: 'signal' }));
+    const entries = buildSignalGroups(members);
+    const renderGroup = (open: boolean) => {
+      const { displayEntries } = conversationWindow(entries, 1, new Set(open ? ['signal-0'] : []), 24);
+      act(() => root.render(<View displayEntries={displayEntries} />));
+    };
+    renderGroup(true);
+    const header = queryByTestId('conversation-group-header', el)?.parentElement;
+    move(20000);
+    expect(queryByTestId('conversation-group-header', el)?.parentElement).toBe(header);
+    expect(header?.style.translate).toBeFalsy();
+    expect(header?.style.getPropertyValue('--signal-group-extent')).toBe(`${members.length * (40 + 12)}px`);
+    expect(allByTestId('conversation-entry-card', el).length).toBeLessThan(40);
+    move(0);
+    renderGroup(false);
+    expect(header?.style.getPropertyValue('--signal-group-extent')).toBe('0px');
+    expect(allByTestId('conversation-entry-card', el)).toHaveLength(0);
   });
 
   it('restores expanded cards after unmount and remount', () => {
