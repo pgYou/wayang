@@ -287,3 +287,13 @@ ZCode、Codex、OpenCode、models.dev 是我从安装包、源码、官方文档
 - MiMo：[OpenAI API](https://mimo.mi.com/docs/en-US/api/chat/openai-api-post)
 - 讯飞：[HTTP 协议](https://www.xfyun.cn/doc/spark/X1http.html)
 - models.dev：[models.dev](https://models.dev)
+
+## 2026-12-30 预设复核（#153）
+
+内置表按模型 ID 精确匹配。48 个原有 ID 保留，新增 52 个 ID，其中包括托管平台的独立名称和快照。同一模型的不同服务可能接受不同参数，使用未列出的别名或自定义网关时，仍以模型高级配置为准。
+
+- [智谱深度思考](https://docs.bigmodel.cn/cn/guide/capabilities/thinking)明确列出 GLM-5.3-Flash / FlashX 的 API 三档 `low / high / max`。标准 API 不接受 `medium`。GLM-5.2 只列实际有区别的 `none / high / max`，更早的混合思考模型用 `thinking.type`。
+- [Kimi](https://platform.kimi.com/docs/api/chat) K3.2 Flash 支持五档，K3 和 K3.1 Pro 仍为三档。K2.6 用 `thinking.type`，K2.7 Code 不允许关闭。[阶跃](https://platform.stepfun.ai/docs/en/api-reference/chat/chat-completion-create) Step 3.5 Flash 2603 只有 low / high。
+- [百炼 Chat Completions](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)和[深度思考](https://help.aliyun.com/zh/model-studio/deep-thinking)列出了带前缀的直供 ID、千问开源版、快照及开关支持范围。Qwen3.7 Max 在 2026-05-20、Qwen Plus 在 2025-04-28、Qwen Flash 在 2025-07-28 前的日期快照不继承当前开关。Qwen3.8 2.4T 仅支持思考模式，保留原三档。
+- [火山方舟](https://docs.volcengine.com/docs/ark/deep-thinking)按平台 ID 登记豆包、GLM、Kimi 和 DeepSeek。[DeepSeek 原生 API](https://api-docs.deepseek.com/api/create-chat-completion)明确接受 `reasoning_effort: none`，保留现有四档。百炼的部分版本只列三档，按独立 ID 登记。
+- 复核上方来源中的 MiniMax、xAI、混元、MiMo、星火，未调整已有 ID 的档位。OpenAI 仍遵循原定的带工具调用验证要求，未启用未经验证的预设。

@@ -71,6 +71,13 @@ describe('BaseAgent → openai-compatible wire: the reasoning map (issue #153)',
     expect(body.reasoning_effort).toBe('low');
   });
 
+  it.each(['low', 'high', 'max'])('sends GLM-5.3-Flash effort %s without a thinking toggle', async reasoningEffort => {
+    const body = await bodyOf({ reasoningEffort, reasoning: resolveReasoning('GLM-5.3-Flash', undefined) });
+    expect(body.reasoning_effort).toBe(reasoningEffort);
+    expect(body).not.toHaveProperty('thinking');
+    expect(body).not.toHaveProperty('enable_thinking');
+  });
+
   it('a switch-only model sends its switch and no `reasoning_effort` at all', async () => {
     const on = await bodyOf({ reasoningEffort: 'enabled', reasoning: resolveReasoning('qwen-plus', undefined) });
     expect(on.enable_thinking).toBe(true);

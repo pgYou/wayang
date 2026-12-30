@@ -74,6 +74,42 @@ describe('the built-in lookups: exact match after normalising', () => {
     }
   });
 
+  it('uses effective levels and wire values for Flash, hosted IDs and earlier GLM', () => {
+    for (const id of ['GLM-5.3-Flash', 'glm-5.3-flashx', 'ZHIPU/GLM-5.3-Flash', 'glm-5-3-flash-260828']) {
+      const spec = resolveReasoning(id, undefined);
+      expect(spec?.levels, id).toEqual(['low', 'high', 'max']);
+      expect(spec?.map.high).toEqual({ reasoning_effort: 'high' });
+      expect(resolveReasoning(id, { levels: [] })).toBeUndefined();
+    }
+    expect(reasoningEffortsFor('glm-5.2')).toEqual(['none', 'high', 'max']);
+    for (const id of ['glm-5.1', 'glm-5', 'glm-4.7-flash', 'kimi-k2.6']) {
+      expect(resolveReasoning(id, undefined)?.map.disabled, id).toEqual({ thinking: { type: 'disabled' } });
+    }
+    expect(reasoningEffortsFor('kimi-k2.7-code')).toBeUndefined();
+  });
+
+  it('distinguishes model generations and endpoint-specific identifiers', () => {
+    expect(reasoningEffortsFor('kimi-k3.2-flash')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(reasoningEffortsFor('step-3.5-flash-2603')).toEqual(['low', 'high']);
+    expect(reasoningEffortsFor('doubao-seed-2-1-lite-260915')).toEqual(['minimal', 'low', 'medium', 'high']);
+    expect(reasoningEffortsFor('deepseek-v4-1-flash-261214')).toEqual(['none', 'low', 'high', 'max']);
+    expect(reasoningEffortsFor('deepseek-v4.1-flash')).toEqual(['low', 'high', 'max']);
+    expect(reasoningEffortsFor('qwen3.8-max-0902')).toEqual(['none', 'low', 'medium', 'xhigh']);
+    expect(reasoningMapFor('qwen3.5-27b')?.enabled).toEqual({ enable_thinking: true });
+  });
+
+  it('only offers the Qwen switch on hybrid-thinking snapshots', () => {
+    for (const [id, before, since] of [
+      ['qwen3.7-max', '2026-05-17', '2026-05-20'],
+      ['qwen-plus', '2025-04-27', '2025-04-28'],
+      ['qwen-flash', '2025-07-27', '2025-07-28'],
+    ]) {
+      expect(reasoningEffortsFor(id + '-' + before)).toBeUndefined();
+      expect(reasoningMapFor(id + '-' + before)).toBeUndefined();
+      expect(reasoningMapFor(id + '-' + since)?.disabled).toEqual({ enable_thinking: false });
+    }
+  });
+
   it('ignores surrounding whitespace and letter case, and strips a trailing date-snapshot suffix', () => {
     expect(reasoningEffortsFor('  GLM-5.3 ')).toEqual(['low', 'high', 'max']);
     expect(reasoningEffortsFor('DeepSeek-V4-Pro')).toEqual(['none', 'low', 'high', 'max']);
@@ -121,7 +157,7 @@ describe('the built-in lookups: exact match after normalising', () => {
   });
 
   it('is an exact match — no prefix / substring / look-alike hits', () => {
-    expect(reasoningEffortsFor('glm-5')).toBeUndefined();
+    expect(reasoningEffortsFor('glm-5.3-flash-preview')).toBeUndefined();
     expect(reasoningEffortsFor('glm-5.4x')).toBeUndefined();
     expect(reasoningEffortsFor('my-glm-5.4')).toBeUndefined();
     expect(reasoningMapFor('my-hy3')).toBeUndefined();
