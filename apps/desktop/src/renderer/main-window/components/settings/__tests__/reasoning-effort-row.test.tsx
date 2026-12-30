@@ -161,7 +161,7 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
   it('a model without levels: no effort can be added', async () => {
     const select = await render({ ...config, controller: { model: 'gpt' } }, 'controller', undefined);
     expect(select.disabled).toBe(true);
-    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位：在模型的「高级配置」里添加');
+    expect(byTestId('row', container).textContent).toContain('该模型无可选思考强度，可在模型高级配置中配置');
   });
 
   // The levels come from the model entry over the built-in recommendation.
@@ -184,7 +184,7 @@ describe('ReasoningEffortRow: four states (issue #153)', () => {
 
     const off = await render({ ...config, models: { ...config.models, glm: { provider: 'main', name: 'glm-5.4', reasoning: { levels: [] } } } }, 'controller', undefined);
     expect(off.disabled).toBe(true);
-    expect(byTestId('row', container).textContent).toContain('该模型没有可选的思考强度档位');
+    expect(byTestId('row', container).textContent).toContain('该模型无可选思考强度');
   });
 
   it('unregistered model whose effort comes from the extra request params: the hint names the value sent', async () => {

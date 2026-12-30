@@ -531,7 +531,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
-  it('plans consecutive saves against the running model, then picks up deferred efforts on restart', async () => {
+  it('hot updates the model and efforts across consecutive saves and persists them on restart', async () => {
     const service = makeService();
     await service.start(validConfig);
     const renamed = {
@@ -545,12 +545,13 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
       worker: { model: 'default', maxConcurrency: 4, reasoningEffort: 'low' },
     };
     const result = await service.saveConfig(tuned);
-    expect(result.restartRequired.join(' ')).toContain('controller.reasoningEffort');
-    expect(result.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+    expect(result.restartRequired).toEqual([]);
     expect(servers[0].updateRequests).toEqual([
-      { method: 'update_worker_settings', params: { patch: { maxConcurrency: 4 } } },
+      { method: 'update_model', params: { name: 'default', patch: { name: 'glm-5.4' } } },
+      { method: 'update_controller_model', params: { reasoningEffort: 'max' } },
+      { method: 'update_worker_settings', params: { patch: { maxConcurrency: 4, reasoningEffort: 'low' } } },
     ]);
-    expect(service.loadedConfig).toEqual({ ...validConfig, worker: { ...validConfig.worker, maxConcurrency: 4 } });
+    expect(service.loadedConfig).toEqual(tuned);
     expect((await service.readConfig()).config).toEqual(tuned);
     await service.restartServer();
     expect(service.loadedConfig).toEqual(tuned);
