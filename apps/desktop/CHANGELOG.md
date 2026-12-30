@@ -10,7 +10,7 @@
 
 | 事项 | 方案文档 | Issue | 状态 |
 |---|---|---|---|
-| Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | 实施中 |
+| Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | PR 待合（#186） |
 | 自定义思考档位与失效提示 | [reasoning-model-settings.md](../../docs/develop/desktop-v1.2.0/reasoning-model-settings.md) | #153 | 实施中 |
 | controller 对话页时间线虚拟列表 | [chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md) | [#146](https://github.com/pgYou/wayang/issues/146) | PR 待合（#184） |
 | 「最大并发」移入高级页「运行参数」+ 高级页文案整理 | [concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md) | [#163](https://github.com/pgYou/wayang/issues/163) | 已合入 release（PR #182，8f8e9f1） |
@@ -47,7 +47,7 @@
 
 #### 功能迭代
 
-- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。新装技能或更改技能目录后，重启 Server 生效。会话恢复完成后才开放消息和订阅，启动失败时提供具体阶段和原因。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)〔进展：实施中〕
+- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。新装技能或更改技能目录后，重启 Server 生效。会话恢复完成后才开放消息和订阅，启动失败时提供具体阶段和原因。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)〔进展：PR 待合（#186）〕
 - **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）〔进展：PR 待合（#184）〕
 - **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「模型厂商默认」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到别的型号时，思考强度换成那个型号上次的设置（见下一条）。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）〔进展：已完成合入release〕
 - **思考强度支持更多模型，没登记的模型可以自己写参数**：内置型号表新增 Kimi K3 系、MiniMax M3.1 / M4 系、阶跃 Step 5 系、xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系，这些模型可以直接在 Controller / Puppet 卡上下拉选思考强度。同时两张卡各新增「额外请求参数」：一段 JSON，原样发给厂商，两个角色绑同一个模型也可以各带各的参数，内置推荐覆盖不到的参数用它自己写。额外请求参数与温度、最大输出、思考强度重名时，以额外请求参数为准，设置页会提示哪些项被覆盖。角色换绑模型时，这两项不再沿用到新型号，改为恢复新型号上次用的设置，没有则清空，切回原型号自动还原；改绑不再弹确认框。此为 core / protocol 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md)；延续 #153）〔进展：已完成合入release〕
