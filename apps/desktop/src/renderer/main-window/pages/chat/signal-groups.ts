@@ -22,7 +22,7 @@ import { parsePermissionDecision, parseWorkerAnswer } from './rows/paired-events
  */
 
 /** 时间线上的一段：单独一行，或一个 signal 组。`index` 是它在 items 里的下标（组是首行的）。 */
-export type TimelineBlock =
+export type ConversationDisplayEntry =
   | { kind: 'row'; item: DisplayItem; index: number }
   | { kind: 'group'; id: string; items: DisplayItem[]; index: number };
 
@@ -46,29 +46,29 @@ export const MIN_GROUP = 2;
 
 /** 把时间线切成「行 / 组」交替的序列；顺序与 items 一致。组的 id 取组内第一行的 id——
  *  尾部的组不断追加时它不变，展开状态因此跟得住。 */
-export function buildSignalGroups(items: DisplayItem[]): TimelineBlock[] {
-  const blocks: TimelineBlock[] = [];
+export function buildSignalGroups(items: DisplayItem[]): ConversationDisplayEntry[] {
+  const displayEntries: ConversationDisplayEntry[] = [];
   let run: DisplayItem[] = [];
   let runStart = 0;
   const flush = (): void => {
     if (run.length >= MIN_GROUP) {
-      blocks.push({ kind: 'group', id: run[0].id, items: run, index: runStart });
+      displayEntries.push({ kind: 'group', id: run[0].id, items: run, index: runStart });
     } else {
-      run.forEach((item, offset) => blocks.push({ kind: 'row', item, index: runStart + offset }));
+      run.forEach((item, offset) => displayEntries.push({ kind: 'row', item, index: runStart + offset }));
     }
     run = [];
   };
   items.forEach((item, index) => {
     if (isGroupAnchor(item)) {
       flush();
-      blocks.push({ kind: 'row', item, index });
+      displayEntries.push({ kind: 'row', item, index });
       runStart = index + 1;
     } else {
       run.push(item);
     }
   });
   flush();
-  return blocks;
+  return displayEntries;
 }
 
 /** 概要里的一类事件计数。 */

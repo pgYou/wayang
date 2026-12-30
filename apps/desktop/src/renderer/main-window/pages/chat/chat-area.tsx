@@ -1,5 +1,5 @@
-import { NavigationProvider, historyCount, type TimelineNavigation } from './timeline-navigation';
-import { VirtualHistory } from './parts/virtual-history';
+import { NavigationProvider, countVirtualizableEntries, type TimelineNavigation } from './timeline-navigation';
+import { VirtualConversation } from './parts/virtual-conversation';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
@@ -25,7 +25,7 @@ import { renderRow } from './rows/render-row';
 import { usePairLookups } from './rows/use-pair-lookups';
 import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
-import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
+import { conversationEntryKey, leadingRole, ConversationDisplayEntry } from './parts/conversation-display-entry';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
 import { realUnreadUuids, reconcileByUuid } from './uuid-reconcile';
@@ -35,7 +35,7 @@ import { StopFollowingProvider } from './use-stop-following';
 import { WorkspaceRootContext } from './rows/tool-renderers';
 
 /** 历史块数超过此上限时启用虚拟列表。 */
-const MAX_NON_VIRTUAL_HISTORY_BLOCKS = 24;
+const MAX_NON_VIRTUAL_CONVERSATION_ENTRIES = 24;
 
 interface ChatAreaProps {
   busy: boolean;
@@ -173,11 +173,11 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // Signal 组（见 signal-groups.ts）：非用户、非正文的连续段落收成一组，默认收起。展开状态
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
-  const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
-  const history = useMemo(() => historyCount(blocks, busy), [blocks, busy]);
-  const virtualCount = history > MAX_NON_VIRTUAL_HISTORY_BLOCKS ? history : 0;
+  const displayEntries = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const virtualizableEntryCount = useMemo(() => countVirtualizableEntries(displayEntries, busy), [displayEntries, busy]);
+  const virtualEntryCount = virtualizableEntryCount > MAX_NON_VIRTUAL_CONVERSATION_ENTRIES ? virtualizableEntryCount : 0;
   // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
-  const liveGroupId = useLiveGroupId(blocks, busy);
+  const liveGroupId = useLiveGroupId(displayEntries, busy);
   // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
   // 标记行落位即退场。有它的时候不再画进行中圆点——同一件事不画两遍。
   const compaction = useCompactionLifecycle(conversation.entries);
@@ -281,16 +281,16 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     return () => observer.disconnect();
   }, [isEmpty, refreshAtBottom]);
 
-  const renderBlock = (block: (typeof blocks)[number], index: number) => (
-    <TimelineBlock
-      key={blockKey(block)}
-      block={block}
-      open={block.kind === 'group' && openGroups.has(block.id)}
+  const renderEntry = (displayEntry: (typeof displayEntries)[number], index: number) => (
+    <ConversationDisplayEntry
+      key={conversationEntryKey(displayEntry)}
+      entry={displayEntry}
+      open={displayEntry.kind === 'group' && openGroups.has(displayEntry.id)}
       onOpenChange={setGroupOpen}
       pairs={pairs}
-      followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
+      followingRole={displayEntries[index + 1] ? leadingRole(displayEntries[index + 1]) : followingCommittedRole}
       pinnedAssistantId={lastAssistantId}
-      live={block.kind === 'group' && block.id === liveGroupId}
+      live={displayEntry.kind === 'group' && displayEntry.id === liveGroupId}
     />
   );
 
@@ -332,18 +332,18 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
                   </Button>
                 </div>
               )}
-              {virtualCount > 0 && (
-                <VirtualHistory
+              {virtualEntryCount > 0 && (
+                <VirtualConversation
                   key={sessionId}
                   sessionId={sessionId}
-                  blocks={blocks}
-                  count={virtualCount}
+                  displayEntries={displayEntries}
+                  count={virtualEntryCount}
                   scroller={scrollEl}
                   pinned={pinnedRef}
-                  renderBlock={renderBlock}
+                  renderEntry={renderEntry}
                 />
               )}
-              {blocks.slice(virtualCount).map((block, i) => renderBlock(block, i + virtualCount))}
+              {displayEntries.slice(virtualEntryCount).map((displayEntry, i) => renderEntry(displayEntry, i + virtualEntryCount))}
               {streamingItems.map((item, i, arr) =>
                 item.role === 'assistant' ? (
                   <AssistantRow

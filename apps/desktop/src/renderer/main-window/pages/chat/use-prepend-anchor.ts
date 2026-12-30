@@ -19,7 +19,7 @@ export function usePrependAnchor(
     const el = scrollerRef.current;
     anchor.current = null;
     if (!saved || !el || firstKey === saved.from) return;
-    // VirtualHistory writes the sizer in its child layout effect, before this parent effect.
+    // VirtualConversation writes the sizer in its child layout effect, before this parent effect.
     el.scrollTop = saved.top + (el.scrollHeight - saved.height);
   }, [firstKey, scrollerRef]);
 

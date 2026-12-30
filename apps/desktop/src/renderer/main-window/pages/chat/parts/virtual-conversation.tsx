@@ -1,27 +1,27 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { TimelineBlock } from '../signal-groups';
-import { indexHistory, useNavigation } from '../timeline-navigation';
+import type { ConversationDisplayEntry } from '../signal-groups';
+import { indexConversationEntries, useNavigation } from '../timeline-navigation';
 import { sessionHeights } from '../timeline-heights';
 import { useStopFollowing } from '../use-stop-following';
-import { blockKey } from './timeline-block';
+import { conversationEntryKey } from './conversation-display-entry';
 
-interface HistoryProps {
-  blocks: readonly TimelineBlock[];
+interface VirtualConversationProps {
+  displayEntries: readonly ConversationDisplayEntry[];
   count: number;
   scroller: HTMLElement | null;
   pinned: RefObject<boolean>;
   sessionId?: string;
-  renderBlock: (block: TimelineBlock, index: number) => ReactNode;
+  renderEntry: (displayEntry: ConversationDisplayEntry, index: number) => ReactNode;
 }
 
-/** Only committed history is windowed. The current turn and outbox follow in normal flow. */
-export function VirtualHistory({ blocks, count, scroller, pinned, sessionId, renderBlock }: HistoryProps) {
+/** Virtualizes the committed conversation entries before the active turn. The current turn and outbox follow in normal flow. */
+export function VirtualConversation({ displayEntries, count, scroller, pinned, sessionId, renderEntry }: VirtualConversationProps) {
   const container = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(24);
   const [heights] = useState(() => sessionHeights(sessionId));
-  const addresses = useMemo(() => indexHistory(blocks, count), [blocks, count]);
-  const getItemKey = useCallback((i: number) => blockKey(blocks[i]), [blocks]);
+  const addresses = useMemo(() => indexConversationEntries(displayEntries, count), [displayEntries, count]);
+  const getItemKey = useCallback((i: number) => conversationEntryKey(displayEntries[i]), [displayEntries]);
   const navigation = useNavigation();
   const stopFollowing = useStopFollowing();
 
@@ -41,15 +41,15 @@ export function VirtualHistory({ blocks, count, scroller, pinned, sessionId, ren
     initialOffset: () => pinned.current ? Number.MAX_SAFE_INTEGER : scroller?.scrollTop ?? 0,
     estimateSize: (i) => {
       const key = getItemKey(i);
-      const size = estimates.get(key) ?? heights.estimate(blocks[i]);
+      const size = estimates.get(key) ?? heights.estimate(displayEntries[i]);
       estimates.set(key, size);
       return size;
     },
     measureElement: (element, entry) => {
-      const block = blocks[Number(element.dataset.index)];
+      const displayEntry = displayEntries[Number(element.dataset.index)];
       const size = entry?.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height;
-      if (!size) return heights.estimate(block);
-      heights.record(block, size);
+      if (!size) return heights.estimate(displayEntry);
+      heights.record(displayEntry, size);
       return size;
     },
   });
@@ -140,10 +140,10 @@ export function VirtualHistory({ blocks, count, scroller, pinned, sessionId, ren
   }, [navigation, scroller, addresses, getItemKey, list, stopFollowing]);
 
   return (
-    <div ref={attach} className="relative w-full" data-testid="timeline-history">
+    <div ref={attach} className="relative w-full" data-testid="virtual-conversation">
       {list.getVirtualItems().map(({ index, key }) => (
         <div key={key} data-index={index} ref={list.measureElement} className="absolute top-0 left-0 w-full">
-          {renderBlock(blocks[index], index)}
+          {renderEntry(displayEntries[index], index)}
         </div>
       ))}
     </div>
