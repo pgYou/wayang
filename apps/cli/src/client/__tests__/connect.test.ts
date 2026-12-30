@@ -58,6 +58,11 @@ function serveRpc(child: FakeChild): void {
       buffer = buffer.slice(nl + 1);
       if (!line) continue;
       const msg = JSON.parse(line) as { id: number; method: string };
+      if (msg.method === METHOD.HELLO) {
+        const result = { stage: 'initiated', serverId: 'cli-local', instanceId: 'i', serverVersion: '1',
+          protocolVersion: 1, capabilities: Object.values(METHOD) };
+        child.stdout.write(JSON.stringify({ id: msg.id, result }) + '\n');
+      }
       if (msg.method === METHOD.SHUTDOWN) {
         child.stdout.write(`${JSON.stringify({ id: msg.id, result: {} })}\n`);
         child.emit('exit', 0);
@@ -103,7 +108,9 @@ describe('connectRemoteServer — spawn contract', () => {
     const pending = connect({ session: { resume: '20260101-000000' }, logLevel: 'debug' });
 
     // Server becomes ready via the RPC ready notification.
-    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {} })}\n`);
+    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {
+      stage: 'sessionStarted', instanceId: 'i', sessionId: '20260101-000000', sessionDir: '/s', workspaceDir: '/w',
+    } })}\n`);
     const connection = await pending;
 
     expect(spawn).toHaveBeenCalledOnce();
@@ -136,7 +143,9 @@ describe('connectRemoteServer — spawn contract', () => {
     serveRpc(child);
     const pending = connect();
 
-    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {} })}\n`);
+    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {
+      stage: 'sessionStarted', instanceId: 'i', sessionId: '20260101-000000', sessionDir: '/s', workspaceDir: '/w',
+    } })}\n`);
     const connection = await pending;
 
     const args = vi.mocked(spawn).mock.calls[0][1];
@@ -152,7 +161,9 @@ describe('connectRemoteServer — spawn contract', () => {
     serveRpc(child);
     const pending = connect({ injectPreviousTasks: true });
 
-    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {} })}\n`);
+    child.stdout.write(`${JSON.stringify({ method: NOTIFY.READY, params: {
+      stage: 'sessionStarted', instanceId: 'i', sessionId: '20260101-000000', sessionDir: '/s', workspaceDir: '/w',
+    } })}\n`);
     const connection = await pending;
 
     const args = vi.mocked(spawn).mock.calls[0][1];

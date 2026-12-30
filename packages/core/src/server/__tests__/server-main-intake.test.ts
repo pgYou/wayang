@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { WayangConfig } from '@wayang-ai/protocol';
 
 const { runWayangServer } = vi.hoisted(() => ({ runWayangServer: vi.fn(async (_options: unknown) => undefined) }));
-vi.mock('../wayang-server', () => ({ runWayangServer }));
+vi.mock('../wayang-server', () => ({ runWayangServer: async (prepare: () => unknown) => runWayangServer(prepare()) }));
 
 import { ServerBootError, serverMain } from '../main';
 

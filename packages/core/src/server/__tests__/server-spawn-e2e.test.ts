@@ -124,9 +124,11 @@ async function spawnServer(extraArgs: string[] = []): Promise<SpawnedServer> {
     { onTransportError: (event) => transportErrors.push(event) },
   );
 
+  const stages: Record<string, unknown>[] = [];
+  client.on(NOTIFY.READY, p => stages.push(p));
   const ready = await Promise.race([
     new Promise<{ sessionId: string; sessionDir: string; workspaceDir: string }>((resolve) => {
-      client.on(NOTIFY.READY, (params) => resolve({
+      client.on(NOTIFY.READY, (params) => params.stage === 'sessionStarted' && resolve({
         sessionId: String(params.sessionId),
         sessionDir: String(params.sessionDir),
         workspaceDir: String(params.workspaceDir),
@@ -141,6 +143,10 @@ async function spawnServer(extraArgs: string[] = []): Promise<SpawnedServer> {
     child.on('exit', (code, signal) => resolve({ code, signal }));
   });
 
+  expect(stages.map(p => p.stage)).toEqual(['configLoaded', 'sessionStarted']);
+  expect(stages[0].instanceId).toBeTruthy();
+  expect(stages[1].instanceId).toBe(stages[0].instanceId);
+  expect(ready.workspaceDir).toBeTruthy();
   return { child, client, ready, exited, transportErrors, stderr: () => stderrText };
 }
 
@@ -221,6 +227,9 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
       { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv() },
     );
 
+    const failed: Record<string, unknown>[] = [];
+    const client = new RpcClient(createStreamTransport(child.stdout!, child.stdin!));
+    client.on(NOTIFY.FAILED, params => failed.push(params));
     let stderrText = '';
     child.stderr!.setEncoding('utf-8');
     child.stderr!.on('data', (chunk: string) => { stderrText += chunk; });
@@ -238,6 +247,7 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
     // The CLI's fatal() path exits 1 and prints the reason to stderr.
     expect(result.code).toBe(1);
     expect(stderrText).toMatch(/not found/i);
+    expect(failed).toEqual([expect.objectContaining({ phase: 'session', code: 'SESSION_NOT_FOUND' })]);
   }, 30_000);
 
   it('fails in-flight and subsequent requests when the server process is killed abruptly', async () => {

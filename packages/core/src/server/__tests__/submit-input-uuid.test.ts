@@ -55,7 +55,7 @@ describe('SUBMIT_INPUT with message UUID (issue #158)', () => {
     const serverOut = new PassThrough();
     const client = new RpcClient(createStreamTransport(serverOut, serverIn));
     const appended: ConversationEntry[] = [];
-    const ready = new Promise<string>((resolve) => client.on(NOTIFY.READY, (p) => resolve(String(p.sessionId))));
+    const ready = new Promise<string>((resolve) => client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve(String(p.sessionId))));
     void runWayangServer(
       { config, dataDir: join(root, 'home'), workspaceDir: join(root, 'ws'), session: { mode: 'new' }, logLevel: 'silent' },
       { stdin: serverIn, stdout: serverOut },

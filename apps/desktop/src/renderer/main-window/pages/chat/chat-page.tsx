@@ -55,7 +55,7 @@ export function ChatPage() {
 
   return (
     // skill 列表：composer 的 `/` 候选面板和用户气泡里的引用块共用（issue 128 2.6）。
-    <SkillCatalogProvider sessionKey={connection.sessionId}>
+    <SkillCatalogProvider sessionKey={connection.sessionId} phase={connection.phase}>
     <div className="flex h-full bg-background">
       {/* 左块：header + 对话区。worker 侧边页在它右边通到窗口顶，所以 header 只包住这一块。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">

@@ -150,7 +150,7 @@ async function bootServer(): Promise<Booted> {
   // READY is notified after every handler is registered — awaiting it
   // removes any registration race.
   const readyPromise = new Promise<void>((resolve) => {
-    client.on('ready', () => resolve());
+    client.on('ready', (p) => p.stage === 'sessionStarted' && resolve());
   });
 
   void runWayangServer(

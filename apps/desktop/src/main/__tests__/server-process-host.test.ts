@@ -80,7 +80,8 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     statuses = [];
     stateEvents = [];
     electronState.forkImpl = (_modulePath, argv) => {
-      const server = new LoopbackServer(`session-${servers.length + 1}`);
+      const arg = argv[argv.indexOf('--session') + 1];
+      const server = new LoopbackServer(arg.startsWith('resume:') ? arg.slice(7) : `session-${servers.length + 1}`);
       (server as unknown as { argv: string[] }).argv = argv;
       servers.push(server);
       if (readyMode === 'auto') setImmediate(() => server.notifyReady());
@@ -116,6 +117,38 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('makes Skills available while the session and its subscriptions are still unavailable', async () => {
+    setup('manual');
+    const host = makeHost();
+    const started = host.start();
+    const skills = host.listSkills();
+    servers[0].notifyConfigured();
+    expect(await skills).toEqual([{ name: 'deploy', description: 'Deploy the release' }]);
+    expect(host.currentPhase).toBe('starting');
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    expect(statuses).toHaveLength(0);
+    servers[0].notifyReady();
+    await started;
+    expect(servers[0].subscribeRequests).toHaveLength(Object.keys(SLICE).length);
+    await host.stop();
+  });
+
+  it('drops a stale snapshot slice if a newer event arrived during the read', async () => {
+    setup();
+    const host = makeHost();
+    await host.start();
+    const server = servers[0];
+    let release!: () => void;
+    server.snapshotGate = new Promise(resolve => { release = resolve; });
+    const snapshot = host.getSnapshotSlices();
+    const index = server.subscribeRequests.findIndex(req => req.path === 'tasks.history');
+    server.pushStateEvent(`sub-${index + 1}`, ['live'], 'engine', 'tasks.history');
+    await vi.waitFor(() => expect(stateEvents.at(-1)?.data).toEqual(['live']));
+    release();
+    expect((await snapshot)[SLICE.tasksHistory]).toBeUndefined();
+    await host.stop();
   });
 
   it('emits ready with the session id and subscribes the live task path', async () => {
@@ -160,10 +193,10 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
       expect(statuses.map((s) => s.phase)).toEqual(['ready', 'reconnecting', 'ready']);
     });
     expect(host.currentPhase).toBe('ready');
-    // Replay: every subscribed slice re-pulled via GET_SNAPSHOT and pushed
+    // Replay: every subscribed slice initialized via SUBSCRIBE and pushed
     // through the state channel (the renderer converges on resumed state).
     await vi.waitFor(() => {
-      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
+      expect(servers[1].subscribeRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
     });
     expect(stateEvents.length).toBeGreaterThan(0);
     await host.stop();
@@ -224,7 +257,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     // Cycle 1: crash → resume (ready again, budget reset).
     servers[0].emitExit(1);
     await vi.waitFor(() => expect(servers.length).toBe(2));
-    await vi.waitFor(() => expect(statuses.some((s) => s.phase === 'ready' && s.sessionId === 'session-2')).toBe(true));
+    await vi.waitFor(() => expect(statuses.filter(s => s.phase === 'ready' && s.sessionId === 'session-1')).toHaveLength(2));
     // Cycle 2: crash again → the budget was NOT consumed by cycle 1.
     servers[1].emitExit(1);
     await vi.waitFor(() => expect(servers.length).toBe(3));
@@ -271,18 +304,11 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     expect(host.currentPhase).toBe('fatal');
   });
 
-  it('an id-less ready means no session to resume: exit goes straight to fatal', async () => {
+  it('rejects an id-less ready before publishing any session', async () => {
     setup('no-session-id');
     const host = makeHost();
-    await host.start();
-    expect(statuses[0].phase).toBe('ready');
-    expect(statuses[0].sessionId).toBeUndefined();
-    servers[0].emitExit(1);
-    await vi.waitFor(() => {
-      expect(statuses.at(-1)?.phase).toBe('crashed');
-    });
-    expect(servers.length).toBe(1);
-    expect(statuses.some((s) => s.phase === 'reconnecting')).toBe(false);
+    await expect(host.start()).rejects.toThrow(/session identity/);
+    expect(statuses.map(s => s.phase)).toEqual(['crashed']);
     expect(host.currentPhase).toBe('fatal');
     await host.stop();
   });
@@ -317,10 +343,10 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     // User action: connecting → ready, no reconnecting, no crashed, no fatal.
     expect(statuses.map((s) => s.phase)).toEqual(['ready', 'connecting', 'ready']);
     expect(host.currentPhase).toBe('ready');
-    expect(host.currentSessionId).toBe('session-2');
+    expect(host.currentSessionId).toBe('target-9');
     // Snapshot replay restored the target session's slices.
     await vi.waitFor(() => {
-      expect(servers[1].snapshotRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
+      expect(servers[1].subscribeRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
     });
     await host.stop();
   });

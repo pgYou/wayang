@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ const supervisorOptions: unknown[] = [];
 
 vi.mock('@/services/supervisor', () => ({
   Supervisor: class MockSupervisor {
-    ctx = { sessionId: 's-fwd', sessionDir: '/tmp/s-fwd', workspaceDir: '/tmp/ws' };
+    ctx = { hooks: { on: () => () => {} }, sessionId: 's-fwd', sessionDir: '/tmp/s-fwd', workspaceDir: '/tmp/ws' };
     constructor(options: unknown) {
       supervisorOptions.push(options);
     }
@@ -31,7 +32,11 @@ vi.mock('@/services/supervisor', () => ({
   },
 }));
 
-import { serverMain } from '../main';
+import { serverMain as launch, type ServerMainOptions } from '../main';
+
+function serverMain(options: ServerMainOptions) {
+  return launch(options, { stdin: new PassThrough(), stdout: new PassThrough() });
+}
 
 const config: WayangConfig = {
   providers: { default: { baseURL: 'http://localhost:1', apiKey: 'k' } },
@@ -49,8 +54,6 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
       defaultWorkerWorkspace: join(root, 'tasks'),
     };
 
-    // A rejected SHUTDOWN is enough: runWayangServer boots the (mocked)
-    // supervisor and then serves — we stop the process after the boot.
     await serverMain({
       config,
       dataDir: root,
@@ -60,13 +63,7 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
       session: 'new',
       injectPreviousTasks: false,
       logLevel: 'silent',
-    }).then(async (runPromise) => {
-      // The server keeps the event loop alive; give the microtask queue a
-      // turn so construction lands, then let the suite proceed without
-      // awaiting the never-settling serve promise.
-      await new Promise((resolve) => setImmediate(resolve));
-      void runPromise;
-    }).catch(() => undefined);
+    });
 
     expect(supervisorOptions).toHaveLength(1);
     const forwarded = supervisorOptions[0] as { storagePaths?: StoragePaths; workspacePolicy?: WorkspacePolicy; dataDir?: string };
@@ -87,10 +84,7 @@ describe('serverMain storage/workspace forwarding (design 4.2)', () => {
       injectPreviousTasks: false,
       logLevel: 'silent',
       controllerReadLimit,
-    }).then(async (runPromise) => {
-      await new Promise((resolve) => setImmediate(resolve));
-      void runPromise;
-    }).catch(() => undefined);
+    });
 
     // The last construction is the read-limit one; the first was the suite's
     // original call (no controllerReadLimit).

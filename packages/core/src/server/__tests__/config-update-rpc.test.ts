@@ -78,7 +78,7 @@ async function bootServer(config: WayangConfig): Promise<Booted> {
 
   let lastConversation: unknown[] = [];
   const readyPromise = new Promise<void>((resolve) => {
-    client.on(NOTIFY.READY, () => resolve());
+    client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve());
   });
 
   void runWayangServer(

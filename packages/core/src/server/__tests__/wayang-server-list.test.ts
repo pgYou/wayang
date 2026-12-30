@@ -140,7 +140,7 @@ async function boot(): Promise<Session> {
   const client = new RpcClient(createStreamTransport(serverOut, serverIn));
   const events: Event[] = [];
   client.on(NOTIFY.STATE_EVENT, (params) => events.push(params as never));
-  const ready = new Promise<void>((resolve) => client.on('ready', () => resolve()));
+  const ready = new Promise<void>((resolve) => client.on('ready', (p) => p.stage === 'sessionStarted' && resolve()));
   void runWayangServer(
     { config, dataDir: tempRoot, workspaceDir: tempRoot, session: { mode: 'new' }, logLevel: 'silent' },
     { stdin: serverIn, stdout: serverOut },

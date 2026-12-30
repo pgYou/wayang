@@ -59,6 +59,7 @@ try {
     {
       // The desktop's own prompt line (issue #120) goes into `controller.prompt`
       // here, after the user's; core reads that one field.
+      serverId: 'desktop-local',
       config: withHostPrompts(resolveUtilityConfig(flags.config), HOST_PROMPT_TEXT),
       // The legacy dataDir/workspaceDir pair now mirrors the injected
       // contract members (§2.5 storage switch); core prefers the explicit

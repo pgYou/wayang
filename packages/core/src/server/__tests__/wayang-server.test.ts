@@ -57,7 +57,7 @@ async function bootServer(): Promise<Booted> {
 
   const client = new RpcClient(clientTransport);
   const readyPromise = new Promise<string>((resolve) => {
-    client.on(NOTIFY.READY, (params) => resolve(String(params.sessionId)));
+    client.on(NOTIFY.READY, (params) => params.stage === 'sessionStarted' && resolve(String(params.sessionId)));
   });
 
   void runWayangServer(

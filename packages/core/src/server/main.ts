@@ -58,6 +58,7 @@ export class ServerBootError extends Error {
 }
 
 export interface ServerMainOptions {
+  serverId?: string;
   /** Fully resolved config object, produced by the host. Never a file path. */
   config: WayangConfig;
   /** Wayang home dir (the `~/.wayang` equivalent). */
@@ -104,6 +105,10 @@ export interface ServerIo {
 }
 
 export async function serverMain(options: ServerMainOptions, io?: ServerIo): Promise<void> {
+  await runWayangServer(() => prepare(options), io, options.serverId);
+}
+
+function prepare(options: ServerMainOptions) {
   // Zero prompts, zero file reads: an absent config object is a structured
   // error the host can render however it wants (desktop takeover premise).
   if (typeof options.config !== 'object' || options.config === null || Array.isArray(options.config)) {
@@ -130,7 +135,7 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
   if (options.controllerReadLimit !== undefined) {
     assertValidControllerReadLimit(options.controllerReadLimit);
   }
-  await runWayangServer({
+  return {
     config: options.config,
     dataDir: options.dataDir,
     workspaceDir: options.workspaceDir,
@@ -140,7 +145,5 @@ export async function serverMain(options: ServerMainOptions, io?: ServerIo): Pro
     session,
     injectPreviousTasks: options.injectPreviousTasks,
     logLevel: options.logLevel,
-  }, io);
-
-  // The RPC transport, supervisor loop and logger keep the event loop alive.
+  };
 }

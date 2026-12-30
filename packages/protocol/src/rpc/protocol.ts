@@ -35,6 +35,7 @@ export interface RpcNotification {
 export type RpcMessage = RpcRequest | RpcResponse | RpcNotification;
 
 export const RPC_ERROR = {
+  STAGE_NOT_REACHED: -32003,
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32002,
   INTERNAL: -32000,
@@ -84,7 +85,22 @@ export function isRpcResponse(msg: RpcMessage): msg is RpcResponse {
 
 // --- Methods (client → server) ---
 
+export const PROTOCOL_VERSION = 1;
+
+export type SessionIdentity = { sessionId: string; sessionDir: string; workspaceDir: string };
+export type Progress = { stage: 'initiated' } | { stage: 'configLoaded' } | ({ stage: 'sessionStarted' } & SessionIdentity);
+export type HelloResult = Progress & {
+  protocolVersion: number; serverVersion: string; serverId: string; instanceId: string; capabilities: string[];
+};
+export type BootFailure = {
+  instanceId: string; phase: 'config' | 'session';
+  code: 'CONFIG_MISSING' | 'CONFIG_INVALID' | 'SESSION_NOT_FOUND' | 'SESSION_LOCKED' | 'INTERNAL';
+  message: string; data?: Record<string, unknown>;
+};
+
 export const METHOD = {
+  HELLO: 'hello',
+  LIST_SKILLS: 'list_skills',
   SUBMIT_INPUT: 'submit_input',
   RESOLVE_INQUIRY: 'resolve_inquiry',
   LIST_TASKS: 'list_tasks',
@@ -135,6 +151,7 @@ export const METHOD = {
 
 export const NOTIFY = {
   READY: 'ready',
+  FAILED: 'server.failed',
   STATE_EVENT: 'state.event',
 } as const;
 

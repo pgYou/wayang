@@ -131,7 +131,7 @@ export async function setupE2E(script: ScriptEntry[], options: E2EOptions = {}):
   const store = new RemoteStateStore(client);
 
   const ready = new Promise<Record<string, unknown>>((resolve) => {
-    client.on(NOTIFY.READY, (params) => resolve(params));
+    client.on(NOTIFY.READY, (params) => params.stage === 'sessionStarted' && resolve(params));
   });
   const readyParams = await Promise.race([
     ready,

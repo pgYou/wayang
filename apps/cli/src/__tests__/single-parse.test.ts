@@ -61,7 +61,7 @@ describe('single-parse flow: host loads once, server consumes the object', () =>
     const serverOut = new PassThrough();
     const client = new RpcClient(createStreamTransport(serverOut, serverIn));
     const readyPromise = new Promise<void>((resolve) => {
-      client.on(NOTIFY.READY, () => resolve());
+      client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve());
     });
 
     void runWayangServer(

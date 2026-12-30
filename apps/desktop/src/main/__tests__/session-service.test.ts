@@ -138,7 +138,8 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     electronState.handlers.clear();
     for (const fn of [windowControls.minimize, windowControls.toggleZoom, windowControls.close]) fn.mockClear();
     electronState.forkImpl = (_modulePath, argv) => {
-      const server = new LoopbackServer(`session-${servers.length + 1}`);
+      const arg = argv[argv.indexOf('--session') + 1];
+      const server = new LoopbackServer(arg.startsWith('resume:') ? arg.slice(7) : `session-${servers.length + 1}`);
       (server as unknown as { argv: string[] }).argv = argv;
       servers.push(server);
       setImmediate(() => server.notifyReady());
@@ -221,35 +222,16 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
-  it('listSkills reads the skill directories the way the server would — with no server behind it', async () => {
-    // 懒新会话在首条消息之前还没有 server，composer 的候选面板却要先列出 skill：
-    // 主进程用 core 的同一套目录规则现算。项目目录覆盖全局目录的同名 skill，按名字排序，
-    // 缺 description 的跳过。
-    const skill = (root: string, name: string, description: string): void => {
-      mkdirSync(join(root, name), { recursive: true });
-      writeFileSync(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
-    };
-    const global = join(options.dataDir, 'skills');
-    const project = join(options.workspaceDir, '.wayang', 'skills');
-    skill(global, 'deploy', 'Deploy the release');
-    skill(global, 'release-check', 'the global version');
-    skill(project, 'release-check', '项目里的版本');
-    mkdirSync(join(global, 'no-desc'), { recursive: true });
-    writeFileSync(join(global, 'no-desc', 'SKILL.md'), '---\nname: no-desc\n---\nbody\n');
-
+  it('listSkills requires a connection and wraps the server registry in the existing IPC result', async () => {
     const service = makeService();
     service.registerIpc();
+    await expect(service.listSkills()).rejects.toThrow(/暂不可用/);
+    await service.start(validConfig);
     expect(await invoke(IPC.listSkills, [])).toEqual({
       ok: true,
-      data: {
-        skills: [
-          { name: 'deploy', description: 'Deploy the release' },
-          { name: 'release-check', description: '项目里的版本' },
-        ],
-      },
+      data: { skills: [{ name: 'deploy', description: 'Deploy the release' }] },
     });
     expect(await invoke(IPC.listSkills, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
-    await service.start(null);
     await service.stop();
   });
 
@@ -351,7 +333,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     const service = makeService();
     await service.start(validConfig);
     const result = await invoke(IPC.switchSession, ['target-1']);
-    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-2' } });
+    expect(result).toMatchObject({ ok: true, data: { sessionId: 'target-1' } });
     // The old server was gracefully stopped; the new fork boots the target.
     expect(servers[0].shutdownRequests).toBe(1);
     const sessionIdx = servers[1].argv.indexOf('--session');
@@ -601,7 +583,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     };
     await invoke(IPC.saveConfig, [next]);
     const result = await invoke(IPC.restartServer, []);
-    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-2' } });
+    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-1' } });
     // Old server shut down gracefully; the new fork resumes the live session.
     expect(servers[0].shutdownRequests).toBe(1);
     const idx = servers[1].argv.indexOf('--session');
