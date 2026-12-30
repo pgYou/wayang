@@ -18,8 +18,7 @@ import './signal-group.scss';
  * - 展开时组头吸顶：贴在 header 下沿那 24px 渐隐遮罩之下（滚动容器的 padding-top 正好
  *   24px），底色不透明，行从它下面滚过去；下面一条细分隔线。点一下收起；贴顶后往上铺一条
  *   页面底色的阴影，把遮罩与组头之间会漏出来的那半截行盖掉；
- * - 组内的行常驻 DOM（Collapse 只裁切不卸载）：行里已经点开的工具卡不会因为收起组而
- *   丢，成对事件的跳转锚点（locatePair）也找得到收起组里的目标行，请它展开。
+ * - 虚拟区的组员由列表独立挂载，组头只负责吸顶。普通布局下由 Collapse 裁切组员。
  */
 export function SignalGroup({
   id,
@@ -91,7 +90,7 @@ export function SignalGroup({
   return (
     <div
       ref={rootRef}
-      className="wayang-signal-group flex flex-col"
+      className={cn('wayang-signal-group flex flex-col', !children && 'wayang-signal-group-virtual')}
       data-testid="signal-group"
       data-state={open ? 'open' : 'closed'}
       data-live={live ? 'true' : 'false'}
@@ -121,9 +120,9 @@ export function SignalGroup({
           <LineChevron open={open} />
         </button>
       </div>
-      <Collapse open={open} className="wayang-signal-group-panel">
+      {children && <Collapse open={open} className="wayang-signal-group-panel">
         <div className="flex flex-col gap-3 pt-3">{children}</div>
-      </Collapse>
+      </Collapse>}
     </div>
   );
 }

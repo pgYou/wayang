@@ -1,3 +1,4 @@
+import { useNavigation } from '../timeline-navigation';
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { TURN_BAR_MAX_SCALE, turnBarVisualState, type TurnDot } from '@/renderer/shared/lib/chat-metrics';
@@ -56,6 +57,7 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
   /** 山峰焦点：hover/focus 到的那根；undefined = 无交互，回落 scroll active 色。 */
   const [focusIndex, setFocusIndex] = useState<number | undefined>(undefined);
   const railRef = useRef<HTMLDivElement>(null);
+  const navigation = useNavigation();
   const stopFollowing = useStopFollowing();
   const getRailScrollElement = useCallback(() => railRef.current, []);
   const getRailItemKey = useCallback((index: number) => items[index]?.id ?? index, [items]);
@@ -69,41 +71,37 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
   });
   const virtualRows = railVirtualizer.getVirtualItems();
 
-  // scroll active：视口内最靠上的 user 轮次
+  // Binary search the full directory, including unmounted turns. The current
+  // turn (and short timelines) has no virtual address, so use its DOM anchor.
   useEffect(() => {
-    if (!scrollContainer || items.length === 0) return;
-    const anchors = items
-      .map((item) => scrollContainer.querySelector(anchorSelector(item.id)))
-      .filter((el): el is Element => el !== null);
-    if (anchors.length === 0) return;
-    const visible = new Map<Element, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) visible.set(entry.target, entry.intersectionRatio);
-          else visible.delete(entry.target);
-        }
-        if (visible.size === 0) return;
-        let best: Element | null = null;
-        let bestTop = Number.POSITIVE_INFINITY;
-        for (const el of visible.keys()) {
-          const top = el.getBoundingClientRect().top;
-          if (top < bestTop) {
-            bestTop = top;
-            best = el;
-          }
-        }
-        if (best) {
-          const uuid = best.getAttribute(TURN_ANCHOR_ATTR);
-          const index = items.findIndex((item) => item.id === uuid);
-          if (index >= 0) setActiveIndex(index);
-        }
-      },
-      { root: scrollContainer, threshold: [0, 0.25, 0.6] },
-    );
-    for (const anchor of anchors) observer.observe(anchor);
-    return () => observer.disconnect();
-  }, [items, scrollContainer]);
+    if (!scrollContainer || items.length < 2) return;
+    let frame = 0;
+    const update = (): void => {
+      const top = scrollContainer.scrollTop;
+      const origin = scrollContainer.getBoundingClientRect().top;
+      let lo = 0;
+      let hi = items.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const id = items[mid].id;
+        const start = navigation?.current?.turnStart(id)
+          ?? (scrollContainer.querySelector(anchorSelector(id))?.getBoundingClientRect().top ?? Infinity) - origin + top;
+        if (start <= top + 48) lo = mid + 1;
+        else hi = mid;
+      }
+      setActiveIndex(Math.max(0, lo - 1));
+    };
+    const schedule = (): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    };
+    schedule();
+    scrollContainer.addEventListener('scroll', schedule, { passive: true });
+    return () => {
+      scrollContainer.removeEventListener('scroll', schedule);
+      cancelAnimationFrame(frame);
+    };
+  }, [items, scrollContainer, navigation]);
 
   // active 变化时把该条滚入 rail 自身视口（长目录下高亮条始终可见）。
   // 目录从 tail 一次扩展到上千项时，scrollToIndex 与 virtualizer 的测量
@@ -123,6 +121,7 @@ export function TurnNav({ items, scrollContainer, className }: TurnNavProps) {
   if (items.length < 2) return null;
 
   const jumpTo = (item: TurnDot): void => {
+    if (navigation?.current?.jump('turn', item.id)) return;
     const el = scrollContainer?.querySelector(anchorSelector(item.id));
     if (!el) return;
     const reduceMotion =

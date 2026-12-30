@@ -26,9 +26,14 @@ export function StoreProvider({ store, children }: { store: UiStore; children: R
   return createElement(UiStoreContext.Provider, { value: store }, children);
 }
 
+/** 可独立于主窗口挂载的行组件允许没有 StoreProvider。 */
+export function useOptionalUiStore(): UiStore | null {
+  return useContext(UiStoreContext);
+}
+
 /** 取注入的 store。只能在 `StoreProvider` 内调用，Provider 外直接报错。 */
 export function useUiStore(): UiStore {
-  const store = useContext(UiStoreContext);
+  const store = useOptionalUiStore();
   if (store === null) {
     throw new Error('useUiStore must be used within <StoreProvider>: the main-window UI store is injected, there is no module-level singleton.');
   }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRowExpansion } from '../use-row-expansion';
 import { MailIcon } from 'lucide-react';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
@@ -147,7 +147,7 @@ const STATUS_COLOR: Record<PairedTool['status'], string> = {
 };
 
 export function ProgressReportItem({ tool }: { tool: PairedTool }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRowExpansion(tool.id);
   const detail = progressDetail(parseProgressReport(tool.callArgs));
   const rawArgs = rawArgsText(tool.callArgs);
 

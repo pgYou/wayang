@@ -1,4 +1,4 @@
-import { action, makeObservable, observable } from 'mobx';
+import { action, makeObservable, observable, observableRef, reaction } from 'mobx';
 import { browserStorage, createDebouncedWrite } from '@/renderer/shared/lib/local-storage';
 
 /**
@@ -34,6 +34,36 @@ export class SessionViewStore {
   /** 上一次进入的会话身份；`undefined` = 还没进入过任何会话。只用于判重，不参与渲染。 */
   private sessionId: string | undefined;
 
+  // 只保留展开项，不落盘。按键订阅，开合一张卡不会通知其他消息行。
+  private readonly expandedRows = observable.map<string, boolean>();
+
+  expandedGroups: ReadonlySet<string> = new Set();
+
+  setGroupExpanded(id: string, open: boolean): void {
+    if (this.expandedGroups.has(id) === open) return;
+    const next = new Set(this.expandedGroups);
+    if (open) next.add(id);
+    else next.delete(id);
+    this.expandedGroups = next;
+  }
+
+  subscribeGroups(notify: () => void): () => void {
+    return reaction(() => this.expandedGroups, notify);
+  }
+
+  isRowExpanded(key: string): boolean {
+    return this.expandedRows.has(key);
+  }
+
+  setRowExpanded(key: string, open: boolean): void {
+    if (open) this.expandedRows.set(key, true);
+    else this.expandedRows.delete(key);
+  }
+
+  subscribeRowExpansion(key: string, notify: () => void): () => void {
+    return reaction(() => this.isRowExpanded(key), () => notify());
+  }
+
   private readonly draftWrite = createDebouncedWrite(() => this.writeDraft());
 
   constructor() {
@@ -44,6 +74,9 @@ export class SessionViewStore {
       appendComposerText: action,
       restoreComposerDraft: action,
       clearComposerDraft: action,
+      expandedGroups: observableRef,
+      setGroupExpanded: action,
+      setRowExpanded: action,
       enterSession: action,
       reset: action,
     });
@@ -108,6 +141,8 @@ export class SessionViewStore {
 
   /** 整组视图状态回到初始值。 */
   reset(): void {
+    this.expandedRows.clear();
+    this.expandedGroups = new Set();
     this.composerText = '';
     this.composerState = null;
     this.writeDraft();

@@ -8,7 +8,7 @@ import {
   isGroupAnchor,
   signalGroupDuration,
   summarizeSignalGroup,
-  type TimelineBlock,
+  type ConversationDisplayEntry,
 } from '../signal-groups';
 
 /**
@@ -36,7 +36,7 @@ const signal = (subtype: ESignalSubtype, extra: Partial<DisplayItem> = {}): Disp
 const system = (subtype?: string): DisplayItem => item({ role: 'system', subtype, content: '系统行' });
 
 /** 一行写 id；一个组写成 group(成员…)@起始下标。 */
-const shape = (blocks: TimelineBlock[]): string[] =>
+const shape = (blocks: ConversationDisplayEntry[]): string[] =>
   blocks.map((b) => (b.kind === 'row' ? b.item.id : `group(${b.items.map((i) => i.id).join(',')})@${b.index}`));
 
 describe('signal groups — what stays outside', () => {

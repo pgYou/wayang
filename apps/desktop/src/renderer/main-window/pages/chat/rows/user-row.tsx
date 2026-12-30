@@ -1,3 +1,4 @@
+import { useRowExpansion } from '../use-row-expansion';
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CheckIcon, CopyIcon } from 'lucide-react';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
@@ -45,7 +46,7 @@ export const UserRow = memo(function UserRow({ item, variant = 'user' }: UserRow
   const fold = FOLD[variant];
   const contentRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useRowExpansion(item.id);
   const [clampOn, setClampOn] = useState(true);
   const [copied, setCopied] = useState(false);
   const clampTimer = useRef<number | undefined>(undefined);

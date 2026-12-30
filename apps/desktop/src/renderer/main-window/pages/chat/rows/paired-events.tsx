@@ -86,6 +86,7 @@ export function WorkerQuestionRow({
       emoji={item.emoji}
       noun="提问"
       summary={timeoutNotice ? '提问超时，worker 已自行继续' : <RequestSummary taskTitle={item.taskTitle} text={question} />}
+      expansionKey={item.id}
       pairKey={inquiry ? pairKey('inquiry', inquiry.inquiryId) : undefined}
     >
       <LineText testId={timeoutNotice ? 'inquiry-timeout-question' : 'worker-question-text'}>{question}</LineText>
@@ -125,6 +126,7 @@ export function PermissionRequestRow({
       emoji={item.emoji}
       noun="权限申请"
       summary={<RequestSummary taskTitle={item.taskTitle} text={description} />}
+      expansionKey={item.id}
       pairKey={meta ? pairKey('permission', meta.requestId) : undefined}
     >
       {description && <LineText testId="permission-request-description">{description}</LineText>}
@@ -151,6 +153,7 @@ export function WorkerReplyRow({ tool, inquiry }: { tool: PairedTool; inquiry?: 
   const answer = plainText(response.answer ?? '');
   return (
     <PairEventRow
+      expansionKey={tool.id}
       testId="worker-answer"
       cardTestId="worker-answer-card"
       state={responseState(response)}
@@ -191,6 +194,7 @@ export function PermissionDecisionRow({
   const decision = !decided ? '' : denied ? (response.reason ? `已拒绝 · ${response.reason}` : '已拒绝') : '已批准';
   return (
     <PairEventRow
+      expansionKey={tool.id}
       testId="permission-decision"
       cardTestId="permission-decision-card"
       state={responseState(response)}
