@@ -41,7 +41,7 @@ export const wayang = {
   onState: (callback: (update: StateUpdate) => void): (() => void) => bridge().onState(callback),
   onStatus: (callback: (status: ConnectionStatus) => void): (() => void) => bridge().onStatus(callback),
   onWindowState: (callback: (state: WindowStateUpdate) => void): (() => void) => bridge().onWindowState(callback),
-  sendInput: (text: string): Promise<void> => bridge().sendInput(text),
+  sendInput: (text: string, uuid?: string): ReturnType<WayangBridge['sendInput']> => bridge().sendInput(text, uuid),
   abort: (): Promise<void> => bridge().abort(),
   answerInquiry: (answer: string): Promise<void> => bridge().answerInquiry(answer),
   respondPermission: (requestId: string, approved: boolean, reason?: string): Promise<unknown> =>
@@ -68,7 +68,7 @@ export const wayang = {
     bridge().saveConfig(config, desktop),
   readConfig: (): Promise<ReadConfigResult> => bridge().readConfig(),
   chooseDirectory: (): Promise<ChooseDirectoryResult> => bridge().chooseDirectory(),
-  restartServer: (): Promise<{ sessionId: string }> => bridge().restartServer(),
+  restartServer: (): Promise<{ sessionId?: string }> => bridge().restartServer(),
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
   getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
   listSkills: (): Promise<ListSkillsResult> => bridge().listSkills(),

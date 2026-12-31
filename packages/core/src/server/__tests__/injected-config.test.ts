@@ -94,9 +94,10 @@ describe('injection-only config run — core has no config-source awareness', ()
     const serverIn = new PassThrough();
     const serverOut = new PassThrough();
     const client = new RpcClient(createStreamTransport(serverOut, serverIn));
+    client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
 
     const readyPromise = new Promise<void>((resolve) => {
-      client.on(NOTIFY.READY, () => resolve());
+      client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve());
     });
     const requestCountBefore = provider.requests.length;
     const validateCallsBefore = vi.mocked(validateConfig).mock.calls.length;

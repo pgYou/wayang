@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useOptionalUiStore } from '@/renderer/main-window/stores/ui-store';
+import { toggleGroupWithTransition } from './group-transition';
+import { flushSync } from 'react-dom';
+import { NavigationProvider, conversationWindow, countVirtualizableEntries, type TimelineNavigation } from './timeline-navigation';
+import { VirtualConversation } from './parts/virtual-conversation';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import {
   SLICE,
-  buildUnreadSignalItems,
   useConnectionStatus,
   useSliceValue,
 } from '@/renderer/shared/lib/store';
@@ -24,11 +28,17 @@ import { renderRow } from './rows/render-row';
 import { usePairLookups } from './rows/use-pair-lookups';
 import { buildSignalGroups } from './signal-groups';
 import { PendingDivider } from './parts/pending-divider';
-import { blockKey, leadingRole, TimelineBlock } from './parts/timeline-block';
+import { conversationEntryKey, leadingRole, ConversationDisplayEntry } from './parts/conversation-display-entry';
 import { TurnNav } from './parts/turn-nav';
 import { useScrollLock } from './use-scroll-lock';
+import { realUnreadUuids, reconcileByUuid } from './uuid-reconcile';
+import { useTakeoverGrace } from './use-takeover-grace';
+import { pendingOutbox, usePendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { StopFollowingProvider } from './use-stop-following';
 import { WorkspaceRootContext } from './rows/tool-renderers';
+
+/** 历史块数超过此上限时启用虚拟列表。 */
+const MAX_NON_VIRTUAL_CONVERSATION_ENTRIES = 24;
 
 interface ChatAreaProps {
   busy: boolean;
@@ -46,6 +56,8 @@ interface ChatAreaProps {
  * 空态建议卡片是「可点击交互容器」（非标准按钮样式），保留原生 button 承载无障碍。
  */
 export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
+  const navigation = useRef<TimelineNavigation | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -98,14 +110,49 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
     const item = conversation.pending ? entryToDisplayItem(conversation.pending) : null;
     return item ? [item] : [];
   }, [conversation.pending]);
-  const unreadSignalItems = useMemo(
-    () => buildUnreadSignalItems({ [SLICE.signals]: signals }),
-    [signals],
+  // issue #158 §3：生成展示项之前按消息 UUID 一次性对账。正式记录 > 已转正集合 > 未读信号 > 本地待发；
+  // 同一 UUID 每帧最多一行。待处理分区 = 带 UUID 的真实未读信号 + 点击时已知 busy 的本地项；
+  // 空闲路径的本地项先作普通尾部行，真实信号持续未读满宽限期再移入待处理分区。
+  // 本地待发表按视图/会话身份过滤（pending-outbox.scopeFor）：懒创建期是本地视图 id，
+  // 会话创建后是会话 id——切会话后上一场的待发行不渲染到这里。
+  const pendingInputs = usePendingOutbox(pendingOutbox.scopeFor(sessionId));
+  const userEntryUuids = useMemo(
+    () => new Set(conversation.entries.filter((e) => e.type === 'user').map((e) => e.uuid)),
+    [conversation.entries],
   );
+  // 扫全表而非当前 scope：`session:none`（会话 id 未知时发出）和其他会话的条目从不在
+  // pendingInputs 里，只按当前 scope 清理会让它们在正式行落地后永远留在表内。
+  useEffect(() => {
+    for (const p of pendingOutbox.all()) {
+      if (userEntryUuids.has(p.uuid)) pendingOutbox.remove(p.uuid);
+    }
+  }, [pendingInputs, userEntryUuids]);
+  const unreadSignals = useMemo(() => (signals ?? []).filter((s) => s.status === 'unread'), [signals]);
+  const realUuids = useMemo(() => realUnreadUuids(unreadSignals), [unreadSignals]);
+  const settled = useTakeoverGrace(pendingInputs, realUuids);
+  const { pendingItems: unreadSignalItems, tailItems } = useMemo(
+    () => {
+      // 已转正的 UUID 直接进 done（remove 时条目已离开待发表，交集本就为空）。
+      const done = new Set([...userEntryUuids, ...pendingOutbox.committedUuids()]);
+      return reconcileByUuid({ entries: [], unreadSignals, pending: pendingInputs, committed: done, settled });
+    },
+    [unreadSignals, pendingInputs, userEntryUuids, settled],
+  );
+  // 空闲路径防闪现（§3）：「发送中」只在 sending 持续 150ms 后出现，离开状态立即取消计时。
+  const idleSending = tailItems.some((t) => t.state === 'sending');
+  const [showSending, setShowSending] = useState(false);
+  useEffect(() => {
+    if (!idleSending) {
+      setShowSending(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSending(true), 150);
+    return () => clearTimeout(timer);
+  }, [idleSending]);
 
   // 拼接序列（conversation → streaming → unread）里最后一条 assistant：其操作行常驻展示。
   const lastAssistantId = useMemo(() => {
-    const seq = [...conversationItems, ...streamingItems, ...unreadSignalItems];
+    const seq = [...conversationItems, ...streamingItems, ...tailItems, ...unreadSignalItems];
     for (let i = seq.length - 1; i >= 0; i -= 1) {
       if (seq[i].role === 'assistant') return seq[i].id;
     }
@@ -129,14 +176,19 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   // Signal 组（见 signal-groups.ts）：非用户、非正文的连续段落收成一组，默认收起。展开状态
   // 按组 id（组内第一行）记——尾部的组不断追加时 id 不变，状态跟得住。只作用于已提交的
   // 会话：流式行和待处理段在下面单独渲染，永远不会被折进去。
-  const blocks = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const groupedEntries = useMemo(() => buildSignalGroups(conversationItems), [conversationItems]);
+  const historyEnd = useMemo(() => countVirtualizableEntries(groupedEntries, busy), [groupedEntries, busy]);
   // 走表的组见 use-live-group-id（docs/develop/desktop-v1.1.1/elapsed-timer-realtime.md §3.1）。
-  const liveGroupId = useLiveGroupId(blocks, busy);
+  const liveGroupId = useLiveGroupId(groupedEntries, busy);
   // 压缩生命周期行（ephemeral，compaction-queue-mid-turn §8）：切片派生，排在尾部队列里，
   // 标记行落位即退场。有它的时候不再画进行中圆点——同一件事不画两遍。
   const compaction = useCompactionLifecycle(conversation.entries);
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const groupStore = useOptionalUiStore()?.sessionView;
+  const [localGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const subscribeGroups = useCallback((notify: () => void) => groupStore?.subscribeGroups(notify) ?? (() => undefined), [groupStore]);
+  const openGroups = useSyncExternalStore(subscribeGroups, () => groupStore?.expandedGroups ?? localGroups);
   const setGroupOpen = useCallback((id: string, open: boolean): void => {
+    if (groupStore) return groupStore.setGroupExpanded(id, open);
     setOpenGroups((prev) => {
       if (prev.has(id) === open) return prev;
       const next = new Set(prev);
@@ -144,10 +196,21 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       else next.delete(id);
       return next;
     });
-  }, []);
+  }, [groupStore]);
 
-  // 把内部滚动容器交给 TurnNav（跳转落点要在同一个容器里滚）。
-  useEffect(() => {
+  const { displayEntries, virtualEntryCount, collapsedPairs } = useMemo(
+    () => conversationWindow(groupedEntries, historyEnd, openGroups, MAX_NON_VIRTUAL_CONVERSATION_ENTRIES),
+    [groupedEntries, historyEnd, openGroups],
+  );
+  const revealPair = useCallback((key: string) => {
+    const id = collapsedPairs.get(key);
+    if (id) flushSync(() => setGroupOpen(id, true));
+  }, [collapsedPairs, setGroupOpen]);
+  const animateGroup = useCallback((id: string, open: boolean) => {
+    toggleGroupWithTransition(scrollRef.current, () => setGroupOpen(id, open));
+  }, [setGroupOpen]);
+  // Attach the history and navigation to the same scroll container before paint.
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) setScrollEl(el);
   }, []);
@@ -186,7 +249,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
       if (el.isConnected) settle();
     });
     return () => cancelAnimationFrame(raf);
-  }, [conversationItems, streamingItems, unreadSignalItems, busy, refreshAtBottom]);
+  }, [conversationItems, streamingItems, tailItems, unreadSignalItems, busy, refreshAtBottom]);
 
   // 注册回底动作（useAtBottom 的 scrollToBottom 消费端）：直接把滚动
   // 容器压到底（scrollTop = scrollHeight），不依赖 bottomRef 锚点的
@@ -217,14 +280,43 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
   const isEmpty =
     conversationItems.length === 0 &&
     streamingItems.length === 0 &&
+    tailItems.length === 0 &&
     unreadSignalItems.length === 0 &&
     !busy;
 
+  // Late markdown layout, history measurements and changes in the live tail
+  // can all change content height without a React commit in ChatArea.
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const el = scrollRef.current;
+    if (!content || !el) return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current) el.scrollTop = el.scrollHeight;
+      refreshAtBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isEmpty, refreshAtBottom]);
+
+  const renderEntry = (displayEntry: (typeof displayEntries)[number], index: number) => (
+    <ConversationDisplayEntry
+      key={conversationEntryKey(displayEntry)}
+      entry={displayEntry}
+      open={displayEntry.kind === 'group' && openGroups.has(displayEntry.id)}
+      onOpenChange={displayEntry.kind === 'group' && displayEntry.headerOnly ? animateGroup : setGroupOpen}
+      pairs={pairs}
+      followingRole={displayEntries[index + 1] ? leadingRole(displayEntries[index + 1]) : followingCommittedRole}
+      pinnedAssistantId={lastAssistantId}
+      live={displayEntry.kind === 'group' && displayEntry.id === liveGroupId}
+    />
+  );
+
   return (
     <WorkspaceRootContext.Provider value={anchors ? { root: anchors.controllerWorkspace, home: anchors.home } : undefined}>
+      <NavigationProvider value={navigation}>
       <StopFollowingProvider value={onProgrammaticScroll}>
         <div className="relative min-h-0 flex-1 ">
-        <div ref={scrollRef} className="h-full overflow-y-auto py-6" data-testid="chat-scroller">
+        <div ref={scrollRef} className="h-full overflow-y-auto py-6 [overflow-anchor:none]" data-testid="chat-scroller">
           {isEmpty ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-start gap-6 pt-[20vh] px-6">
               {/* 与初始页同款：W 形标（带律动）+ 标题 + 两行小字，不套卡片。 */}
@@ -242,7 +334,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
             // 底部留白（--chat-bottom = 输入栏卡片实测高度 + 24px，chat-page.scss）：Composer 以
             // 悬浮卡片 fixed 在底部，滚动到底时最新内容不被遮挡；卡片长高留白跟着长。
             // 左右留白用对话区容器上的变量（chat-page.scss），和输入卡片在一起维护。
-            <div className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
+            <div ref={contentRef} className="mx-auto flex w-full max-w-250 flex-col gap-3 pb-(--chat-bottom) pl-(--chat-inset-left) pr-(--chat-inset-right)">
               {/* 还有更早的记录：露出来就自动取一页，也可以点。取回来接在最前面，视口不动。 */}
               {hasEarlier && (
                 <div ref={earlierRef} className="flex justify-center">
@@ -257,30 +349,45 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
                   </Button>
                 </div>
               )}
-              {blocks.map((block, index) => (
-                <TimelineBlock
-                  key={blockKey(block)}
-                  block={block}
-                  open={block.kind === 'group' && openGroups.has(block.id)}
-                  onOpenChange={setGroupOpen}
-                  pairs={pairs}
-                  followingRole={blocks[index + 1] ? leadingRole(blocks[index + 1]) : followingCommittedRole}
-                  pinnedAssistantId={lastAssistantId}
-                  live={block.kind === 'group' && block.id === liveGroupId}
+              {virtualEntryCount > 0 && (
+                <VirtualConversation
+                  key={sessionId}
+                  sessionId={sessionId}
+                  displayEntries={displayEntries}
+                  count={virtualEntryCount}
+                  scroller={scrollEl}
+                  pinned={pinnedRef}
+                  revealPair={revealPair}
+                  renderEntry={renderEntry}
                 />
-              ))}
+              )}
+              {displayEntries.slice(virtualEntryCount).map((displayEntry, i) => renderEntry(displayEntry, i + virtualEntryCount))}
               {streamingItems.map((item, i, arr) =>
                 item.role === 'assistant' ? (
                   <AssistantRow
                     key={`s-${item.id}`}
                     item={item}
                     streaming
-                    showActions={i === arr.length - 1 && (unreadSignalItems[0]?.role !== 'assistant')}
+                    showActions={i === arr.length - 1 && (tailItems[0]?.role ?? unreadSignalItems[0]?.role) !== 'assistant'}
                     pinnedActions={item.id === lastAssistantId}
                     pairs={pairs}
                   />
                 ) : null,
               )}
+              {/* 空闲路径的乐观正文（issue #158）：正常不透明度；「发送中」延迟 150ms，失败/结果未知及时展示。 */}
+              {tailItems.map((item) => (
+                <div key={`local-${item.id}`} data-testid="local-pending-item">
+                  {renderRow(item, false, { pairs })}
+                  {item.state === 'sending' && showSending && (
+                    <div data-testid="sending-indicator" className="px-1 pb-1 text-xs text-muted-foreground">发送中…</div>
+                  )}
+                  {item.state === 'failed' && (
+                    <div data-testid="send-failed" className="px-1 pb-1 text-xs text-destructive">
+                      {item.error}
+                    </div>
+                  )}
+                </div>
+              ))}
               {/* 进行中指示属于当前这一轮，排在待处理段之上（同 TUI：spinner 在分界线上方）。
                   只跳动圆点，不带文案。 */}
               {/* 压缩生命周期行：等待压缩 / 压缩中，紧跟流式行——标记行落位也在这个位置，由它接管。 */}
@@ -313,6 +420,7 @@ export function ChatArea({ busy, compacting = false }: ChatAreaProps) {
         <TurnNav items={turnDots} scrollContainer={scrollEl} />
       </div>
       </StopFollowingProvider>
+      </NavigationProvider>
     </WorkspaceRootContext.Provider>
   );
 }

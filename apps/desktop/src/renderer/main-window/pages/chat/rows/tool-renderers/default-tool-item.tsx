@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRowExpansion } from '../../use-row-expansion';
 import { CheckCircle2Icon, Loader2Icon, XCircleIcon } from 'lucide-react';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
@@ -20,7 +20,7 @@ function summarizeArgs(raw?: string): string {
  * 展开看原始参数 / 结果。登记过的工具走 ToolRendererItem 的结构化面板。
  */
 export function DefaultToolItem({ tool }: { tool: PairedTool }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRowExpansion(tool.id);
   const argPreview = summarizeArgs(tool.callArgs);
 
   return (

@@ -13,7 +13,7 @@ import { GenericAcpWorker } from '../agents/acp/generic-acp-worker';
 import { getWorkerMeta } from '../agents/worker-defaults';
 import { formatLlmError } from '../../utils/llm-error';
 import { generateId } from '../../utils/id';
-import { resolveModelRef, type ResolvedModel } from '../config/model-resolution';
+import { roleModelProblem, resolveModelRef, type ResolvedModel } from '../config/model-resolution';
 import { WorkerWiringEngine } from './worker-wiring';
 import { PUPPET_WORKER_TYPE } from './engine-base';
 
@@ -153,8 +153,11 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     const workspaceDir = this.taskWorkspaceDir(task);
 
     if (type === PUPPET_WORKER_TYPE) {
+      const model = this.workerModel;
+      const problem = roleModelProblem(model, 'Puppet');
+      if (problem) throw new Error(problem);
       return new WorkerAgent(
-        this.workerModel,
+        model,
         this.ctx,
         this.skills,
         own,
@@ -279,6 +282,11 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
 
     const workerType = task.workerType ?? PUPPET_WORKER_TYPE;
     const meta = getWorkerMeta(workerType, this.workerConfigs);
+
+    if (worker instanceof WorkerAgent) {
+      const problem = roleModelProblem(this.workerModel, 'Puppet');
+      if (problem) throw new Error(problem);
+    }
 
     // Cancel the idle reaper — worker is being reused
     this.clearIdleTimer(workerId);

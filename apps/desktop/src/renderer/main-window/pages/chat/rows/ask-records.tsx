@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRowExpansion } from '../use-row-expansion';
 import { CheckCircle2Icon, CircleQuestionMarkIcon } from 'lucide-react';
 import {
   INQUIRE_CUSTOM_ANSWER_PREFIX,
@@ -108,7 +108,7 @@ export function parseAskRecord(callArgs?: string, resultText?: string): AskRecor
  * 点开看每题一行的「问 → 答」（与工具行、「已答复」行同一个套路）。
  */
 export function AskRecordItem({ tool }: { tool: PairedTool }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRowExpansion(tool.id);
   const record = parseAskRecord(tool.callArgs, tool.resultText);
   const waiting = record?.pending ?? tool.status === 'loading';
   const answered = record?.pairs.filter((pair) => !pair.skipped).length ?? 0;

@@ -1,5 +1,5 @@
 import type { OnStepFinishEvent } from 'ai';
-import type { AssistantEntry, ToolCallRecord, ToolResultRecord } from '@wayang-ai/protocol';
+import type { AssistantEntry, ReasoningEffort, ToolCallRecord, ToolResultRecord } from '@wayang-ai/protocol';
 import { EEntryType } from '@wayang-ai/protocol';
 import { generateId } from '../../../utils/id';
 import { nowISO } from '../../../utils/time';
@@ -28,6 +28,12 @@ export interface BuildAssistantEntryExtras {
    * when configured. Metadata-only: not fabricated when absent.
    */
   maxOutputTokens?: number;
+  /**
+   * Reasoning effort the step ran with (#153, D4) — recorded on
+   * AssistantEntry.model when the role sets it, so replay can be matched
+   * against `reasoningTokens`. Metadata-only: omitted when not sent.
+   */
+  reasoningEffort?: ReasoningEffort;
   /** Distributed tracing id, when the caller has telemetry context. Never fabricated. */
   traceId?: string;
   /** Distributed tracing span id, when the caller has telemetry context. Never fabricated. */
@@ -175,18 +181,20 @@ export function buildAssistantEntry(
     : undefined;
 
   // --- Model metadata (best effort) ---
-  // provider/model come from the SDK event; temperature/maxOutputTokens are
-  // backfilled from the resolved model via extras. Any source missing → omitted.
+  // provider/model come from the SDK event; temperature/maxOutputTokens/
+  // reasoningEffort are backfilled from the resolved model via extras. Any source missing → omitted.
   const modelInfo = (event as { model?: { provider?: string; modelId?: string } }).model;
   const model =
     (modelInfo && (modelInfo.provider !== undefined || modelInfo.modelId !== undefined))
       || extras?.temperature !== undefined
       || extras?.maxOutputTokens !== undefined
+      || extras?.reasoningEffort !== undefined
       ? {
           ...(modelInfo?.provider !== undefined && { provider: modelInfo.provider }),
           ...(modelInfo?.modelId !== undefined && { model: modelInfo.modelId }),
           ...(extras?.temperature !== undefined && { temperature: extras.temperature }),
           ...(extras?.maxOutputTokens !== undefined && { maxOutputTokens: extras.maxOutputTokens }),
+          ...(extras?.reasoningEffort !== undefined && { reasoningEffort: extras.reasoningEffort }),
         }
       : undefined;
 

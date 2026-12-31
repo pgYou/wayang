@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PencilIcon, PlusIcon } from 'lucide-react';
 import type { ModelRef, WayangConfig } from '@wayang-ai/protocol';
 import type { PromptAgent } from '@/renderer/shared/lib/config-draft';
-import { agentPrompt, setAgentPrompt, setControllerModel, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import { agentPrompt, planModelChange, setAgentPrompt, setControllerModel, setReasoningEffort, setWorkerModel } from '@/renderer/shared/lib/config-draft';
+import { roleModelMemory, saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import {
   FormField,
   ModelBindingSelect,
   PuppetDefaultsForm,
+  TOOL_CHOICE_LABELS,
   applyPuppetDefaultsForm,
   puppetDefaultsForm,
   puppetDefaultsFormProblem,
@@ -20,17 +22,21 @@ import { FormDialog } from './form-dialog';
 import { RestartBadge, SaveCancelBar } from './field-controls';
 import { PromptField } from './prompt-field';
 import { promptBytesProblem } from './prompt-text';
+import { ReasoningEffortRow } from './reasoning-effort-row';
+import { RequestParamsRow } from './request-params-row';
 import { FieldLabel, SectionTitle, SettingsRow, SettingsSection } from './settings-section';
 import { NewWorkerCard, WorkerCard } from './worker-card';
 import type { ConfigCommit } from './commit';
 
 /**
  * Agent 分组：谁在干活、用什么模型、照着什么提示词。两张卡——Controller 与
- * Puppet，各自的卡里是模型、提示词（Puppet 的默认参数也在它那张卡里），其下是
- * 第三方 worker 列表（每个 worker 的提示词在它自己的表单里）。
+ * Puppet，各自的卡里是模型、思考强度、额外请求参数、提示词（Puppet 的默认参数
+ * 也在它那张卡里），其下是第三方 worker 列表（每个 worker 的提示词在它自己的
+ * 表单里）。
  *
  * 设置页整组展示；onboard 向导的「Agent」一步也是这一组，只是不摆第三方
- * worker（thirdPartyWorkers={false}）、不摆提示词行（showPrompts={false}）。
+ * worker（thirdPartyWorkers={false}）、不摆提示词行（showPrompts={false}）、不摆
+ * 额外请求参数行（showRequestParams={false}）。
  */
 export interface AgentGroupProps {
   config: WayangConfig;
@@ -39,6 +45,8 @@ export interface AgentGroupProps {
   thirdPartyWorkers?: boolean;
   /** 是否摆「提示词」行。默认摆；onboard 向导不摆。 */
   showPrompts?: boolean;
+  /** 是否摆「额外请求参数」行。默认摆；onboard 向导不摆（首次配置用不到这个兜底）。 */
+  showRequestParams?: boolean;
   /**
    * 追加到每张卡片上的类。卡片的边框 / 投影默认按灰底的设置页调，放在白底
    * 页面上（onboard 向导）时传 `border-border` 补一个边框。
@@ -46,31 +54,69 @@ export interface AgentGroupProps {
   cardClassName?: string;
 }
 
-export function AgentGroup({ config, commit, thirdPartyWorkers = true, showPrompts = true, cardClassName }: AgentGroupProps) {
+export function AgentGroup({
+  config,
+  commit,
+  thirdPartyWorkers = true,
+  showPrompts = true,
+  showRequestParams = true,
+  cardClassName,
+}: AgentGroupProps) {
   return (
     <>
-      <ControllerSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
-      <PuppetSection config={config} commit={commit} showPrompts={showPrompts} cardClassName={cardClassName} />
+      <ControllerSection config={config} commit={commit} showPrompts={showPrompts} showRequestParams={showRequestParams} cardClassName={cardClassName} />
+      <PuppetSection config={config} commit={commit} showPrompts={showPrompts} showRequestParams={showRequestParams} cardClassName={cardClassName} />
       {thirdPartyWorkers && <ThirdPartyWorkersSection config={config} commit={commit} cardClassName={cardClassName} />}
     </>
   );
 }
 
-function ControllerSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
+function ControllerSection({
+  config,
+  commit,
+  showPrompts,
+  showRequestParams,
+  cardClassName,
+}: {
+  config: WayangConfig;
+  commit: ConfigCommit;
+  showPrompts: boolean;
+  showRequestParams: boolean;
+  cardClassName?: string;
+}) {
   return (
-    <SettingsSection title="Controller" cardClassName={cardClassName} testId="agent-controller">
-      <ModelRow
-        label="Controller 模型"
-        config={config}
-        value={config.controller?.model}
-        onCommit={(model) => commit(setControllerModel(config, model))}
-      />
+    <SettingsSection title="Controller" cardClassName={cn(cardClassName, 'divide-y-0')} testId="agent-controller">
+      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 [&>div]:min-w-0 [&>div]:p-0">
+        <ModelRow label="Controller 模型" role="controller" config={config} commit={commit} />
+        {/* 思考强度（#153）与额外请求参数：紧跟模型行，与 Puppet 那两行互相独立。 */}
+        <ReasoningEffortRow
+          label="思考强度"
+          config={config}
+          role="controller"
+          value={config.controller?.reasoningEffort}
+          onCommit={(effort) => commit(setReasoningEffort(config, 'controller', effort))}
+          testId="agent-reasoning-effort-controller"
+        />
+      </div>
+      {showRequestParams && <RequestParamsRow config={config} commit={commit} role="controller" testId="agent-request-params-controller" />}
       {showPrompts && <PromptAppendRow config={config} commit={commit} role="controller" title="Controller" />}
     </SettingsSection>
   );
 }
 
-function PuppetSection({ config, commit, showPrompts, cardClassName }: { config: WayangConfig; commit: ConfigCommit; showPrompts: boolean; cardClassName?: string }) {
+function PuppetSection({
+  config,
+  commit,
+  showPrompts,
+  showRequestParams,
+  cardClassName,
+}: {
+  config: WayangConfig;
+  commit: ConfigCommit;
+  showPrompts: boolean;
+  showRequestParams: boolean;
+  cardClassName?: string;
+}) {
   const [editValues, setEditValues] = useState<PuppetDefaultsFormValues | null>(null);
   const action = useAutoSaveAction();
   const worker = config.worker;
@@ -94,7 +140,7 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
     <>
       <SettingsSection
         title="Puppet"
-        cardClassName={cardClassName}
+        cardClassName={cn(cardClassName, 'divide-y-0')}
         testId="agent-puppet"
         action={
           <IconButton
@@ -109,29 +155,37 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
           </IconButton>
         }
       >
-        <ModelRow
-          label="Worker 模型"
-          config={config}
-          value={config.worker?.model}
-          onCommit={(model) => commit(setWorkerModel(config, model))}
-        />
+        <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 [&>div]:min-w-0 [&>div]:p-0">
+          <ModelRow label="Worker 模型" role="puppet" config={config} commit={commit} />
+          <ReasoningEffortRow
+            label="思考强度"
+            config={config}
+            role="puppet"
+            value={worker?.reasoningEffort}
+            onCommit={(effort) => commit(setReasoningEffort(config, 'puppet', effort))}
+            testId="agent-reasoning-effort-puppet"
+          />
+        </div>
+        {showRequestParams && <RequestParamsRow config={config} commit={commit} role="puppet" testId="agent-request-params-puppet" />}
         {/*
-          默认参数三项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
-          表单（与 provider / 模型一致）。
+          默认参数两项是只读的：标题行右侧的「编辑」打开弹窗改，卡片本身不展开
+          表单（与 provider / 模型一致）。最大并发是全局槽位，在高级页「运行参数」（issue #163）。
         */}
-        <PuppetRow
-          testId="puppet-max-concurrency"
-          label="最大并发"
-          value={worker?.maxConcurrency !== undefined ? String(worker.maxConcurrency) : undefined}
-        />
         <PuppetRow
           testId="puppet-max-turns"
           label="最大轮数"
           restart
+          help="单个任务最多跑多少轮，留空不限。"
           value={worker?.maxTurns !== undefined ? String(worker.maxTurns) : undefined}
           unset="不限"
         />
-        <PuppetRow testId="puppet-tool-choice" label="工具选择" value={worker?.toolChoice} unset="未设置" />
+        <PuppetRow
+          testId="puppet-tool-choice"
+          label="工具选择"
+          help="puppet 每一步是否必须调用工具。"
+          value={worker?.toolChoice !== undefined ? TOOL_CHOICE_LABELS[worker.toolChoice] : undefined}
+          unset="未设置"
+        />
         {showPrompts && <PromptAppendRow config={config} commit={commit} role="puppet" title="Puppet" />}
       </SettingsSection>
 
@@ -140,7 +194,7 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
         open={editValues !== null}
         onClose={close}
         title="编辑 Puppet 默认参数"
-        description="puppet worker 的并发数、轮数上限与工具调用模式。"
+        description="puppet worker 的轮数上限与工具调用模式。"
         submitLabel="保存"
         onSubmit={save}
         submitDisabled={!dirty || problem !== null}
@@ -153,27 +207,36 @@ function PuppetSection({ config, commit, showPrompts, cardClassName }: { config:
   );
 }
 
-/** 一行「模型」：选了即提交（热更），失败的原因就近显示在下面。 */
-function ModelRow({
-  label,
-  value,
-  config,
-  onCommit,
-}: {
+/**
+ * 模型行：选了即提交。换型号时这个角色的思考强度与额外请求参数按型号记忆走
+ * （`planModelChange`）：换成新型号上次的设置、没有就清空，切回来还原。设置不会丢，
+ * 结果就在同一张卡紧挨着的下面两行，所以不弹确认。
+ */
+function ModelRow({ label, role, config, commit }: {
   label: string;
-  value: ModelRef | undefined;
+  role: PromptAgent;
   config: WayangConfig;
-  onCommit: (model: ModelRef | undefined) => Promise<void>;
+  commit: ConfigCommit;
 }) {
   const action = useAutoSaveAction();
+  const value = role === 'controller' ? config.controller?.model : config.worker?.model;
+  const removed = typeof value === 'object' ? value.removedModelKey : undefined;
+  const bind = role === 'controller' ? setControllerModel : setWorkerModel;
+
+  const choose = (model: ModelRef | undefined): void => {
+    const plan = planModelChange(config, bind(config, model), roleModelMemory());
+    action.run(async () => {
+      await commit(plan.config);
+      saveRoleModelMemory(plan.memory);
+    });
+  };
+
   return (
     <SettingsRow>
-      {/* 字段下面不挂说明文字：标签本身已经说清楚是给谁选模型。 */}
       <FormField label={label}>
-        {(id) => (
-          <ModelBindingSelect id={id} config={config} value={value} disabled={action.pending} onChange={(model) => action.run(() => onCommit(model))} />
-        )}
+        {(id) => <ModelBindingSelect id={id} config={config} value={removed ? undefined : value} disabled={action.pending} onChange={choose} />}
       </FormField>
+      {removed && <p className="text-xs text-destructive">模型「{removed}」已删除，请重新选择模型。</p>}
       {action.error && <p className="text-xs text-destructive">{action.error}</p>}
     </SettingsRow>
   );
@@ -197,21 +260,21 @@ function PromptAppendRow({
   title: string;
 }) {
   const section = useDraftSection(agentPrompt(config, role), async (text) => {
-    await commit(setAgentPrompt(config, role, text));
+    const next = setAgentPrompt(config, role, text);
+    await commit(next);
+    // 只含空白的草稿保存等于清空（键被删，已提交值是 ''），与草稿不严格相等：提交成功后把
+    // 草稿对齐成已提交值，保存条才收得起来。非空白草稿原样写入（issue #161），保存前后严格
+    // 相等，不走这里。
+    const saved = agentPrompt(next, role);
+    if (saved !== text) section.setValue(saved);
   });
-  // 保存会去掉首尾空白；草稿若还带着空白，保存成功后仍算「有改动」，保存条不消失。
-  // 所以已提交值一到，就把只差首尾空白的草稿对齐过去。
-  const committed = agentPrompt(config, role);
-  const { value: draft, setValue: setDraft } = section;
-  useEffect(() => {
-    if (draft !== committed && draft.trim() === committed) setDraft(committed);
-  }, [draft, committed, setDraft]);
   // 有改动但不合法时就近说明原因（保存条同时不出现为可点）。
   const liveProblem = section.dirty ? promptBytesProblem(section.value) : null;
   const error = section.error ?? liveProblem;
 
   return (
     <SettingsRow data-testid={`agent-prompt-${role}`}>
+      {/* 不加说明入口：文本域的 placeholder 已经说清了它是干什么的。 */}
       <FieldLabel restart>提示词</FieldLabel>
       <PromptField
         value={section.value}
@@ -235,23 +298,25 @@ function PromptAppendRow({
   );
 }
 
-/** 只读的一行：左边标签（可带重启徽标），右边值；没设置的值显示 `unset`（灰色）。 */
+/** 只读的一行：左边标签（可带说明入口与重启徽标），右边值；没设置的值显示 `unset`（灰色）。 */
 function PuppetRow({
   testId,
   label,
   restart = false,
+  help,
   value,
   unset,
 }: {
   testId: string;
   label: string;
   restart?: boolean;
+  help?: string;
   value: string | undefined;
   unset?: string;
 }) {
   return (
     <SettingsRow data-testid={testId} className="flex-row flex-wrap items-center gap-3">
-      <FieldLabel restart={restart} className="w-36 shrink-0">
+      <FieldLabel restart={restart} help={help} className="w-40 shrink-0">
         {label}
       </FieldLabel>
       <span className={cn('text-base', value === undefined && 'text-muted-foreground')}>{value ?? unset ?? '—'}</span>

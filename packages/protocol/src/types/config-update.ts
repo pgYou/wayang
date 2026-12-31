@@ -12,6 +12,8 @@
 
 import { RpcError, RPC_ERROR } from '../rpc/protocol';
 import type { ModelRef, ToolChoice, WayangConfig } from './config';
+import { isReasoningEffort, type ModelReasoning, type ReasoningEffort } from './reasoning-effort';
+import type { RequestParams } from './request-params';
 
 // --- Request payloads (field whitelists, design 4.1 table) ---
 
@@ -22,12 +24,14 @@ export interface ProviderPatch {
   type?: 'openai-compatible';
 }
 
-/** `updateModel(name, patch)` — `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?}`. */
+/** `updateModel(name, patch)` — `{name?, provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`. Replaced whole, never merged. */
 export interface ModelPatch {
+  name?: string;
   provider?: string;
   contextWindowTokens?: number;
   temperature?: number;
   maxOutputTokens?: number;
+  reasoning?: ModelReasoning;
 }
 
 /** `addProvider(name, def)` — `{type, baseURL, apiKey}`. */
@@ -39,7 +43,7 @@ export interface ProviderDefinition {
 
 /**
  * `addModel(name, def)`. The design table's whitelist is
- * `{provider, contextWindowTokens, temperature?, maxOutputTokens?}`; `name`
+ * `{provider, contextWindowTokens, temperature?, maxOutputTokens?, reasoning?}`; `name`
  * (the model name sent to the provider) is additionally REQUIRED because
  * `validateConfig` rejects a nameless `models.<key>` row — a definition
  * without it could never pass the shared protocol validator.
@@ -51,11 +55,23 @@ export interface ModelDefinition {
   contextWindowTokens: number;
   temperature?: number;
   maxOutputTokens?: number;
+  reasoning?: ModelReasoning;
 }
 
-/** `updateWorkerSettings(patch)` — `{model?, maxConcurrency?, toolChoice?}`. */
-export interface WorkerSettingsPatch {
+/**
+ * Shared wire fields for both role updates. Omission keeps the current value,
+ * null deletes the field, and 'none' is a literal effort sent to the model.
+ * `requestParams` is replaced whole (no deep merge). The stored config never
+ * contains null.
+ */
+export interface RoleModelPatch {
   model?: ModelRef;
+  reasoningEffort?: ReasoningEffort | null;
+  /** Extra request-body fields — same contract as `reasoningEffort`: omit keeps, null deletes, an object replaces. */
+  requestParams?: RequestParams | null;
+}
+
+export interface WorkerSettingsPatch extends RoleModelPatch {
   maxConcurrency?: number;
   toolChoice?: ToolChoice;
 }
@@ -68,7 +84,7 @@ export type ConfigUpdateRequest =
   | { method: 'add_model'; name: string; def: ModelDefinition }
   | { method: 'remove_provider'; name: string }
   | { method: 'remove_model'; name: string }
-  | { method: 'update_controller_model'; model: ModelRef }
+  | ({ method: 'update_controller_model' } & RoleModelPatch)
   | { method: 'update_worker_settings'; patch: WorkerSettingsPatch };
 
 // --- Responses ---
@@ -198,6 +214,12 @@ const isString = (value: unknown): boolean => typeof value === 'string' && value
 const isCompatType = (value: unknown): boolean => value === 'openai-compatible';
 const isFiniteNumber = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value);
 const isPositiveInteger = (value: unknown): boolean => typeof value === 'number' && Number.isInteger(value) && value > 0;
+const isEffortUpdate = (value: unknown): value is ReasoningEffort | null => value === null || isReasoningEffort(value);
+/** Shape only (an object or null); the reserved-key check runs with the config validation. */
+const isRequestParamsUpdate = (value: unknown): value is RequestParams | null =>
+  value === null || (typeof value === 'object' && value !== null && !Array.isArray(value));
+/** Shape only (an object); levels, map keys and coverage run with the config validation. */
+const isModelReasoning = (value: unknown): value is ModelReasoning => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isToolChoice = (value: unknown): boolean => value === 'auto' || value === 'required' || value === 'none';
 const isModelRef = (value: unknown): boolean =>
   (typeof value === 'string' && value.length > 0) ||
@@ -222,10 +244,12 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
     }
     case 'update_model': {
       const patch = pickWhitelist(method, 'patch', requireObject(params, method, 'patch'), {
+        name: isString,
         provider: isString,
         contextWindowTokens: isFiniteNumber,
         temperature: isFiniteNumber,
         maxOutputTokens: isFiniteNumber,
+        reasoning: isModelReasoning,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, name: requireString(params, method, 'name'), patch };
@@ -248,6 +272,7 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         contextWindowTokens: isPositiveInteger,
         temperature: isFiniteNumber,
         maxOutputTokens: isFiniteNumber,
+        reasoning: isModelReasoning,
       });
       for (const key of ['provider', 'name', 'contextWindowTokens'] as const) {
         if (def[key] === undefined) invalid(`${method}: def.${key} is required`);
@@ -258,9 +283,26 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
     case 'remove_model':
       return { method, name: requireString(params, method, 'name') };
     case 'update_controller_model': {
-      const model = params.model;
-      if (!isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
-      return { method, model: model as ModelRef };
+      // #153: `model`, `reasoningEffort` and `requestParams` are all optional,
+      // at least one must be present. A present-but-undefined key counts as
+      // "not set".
+      const { model, reasoningEffort, requestParams } = params;
+      if (model === undefined && reasoningEffort === undefined && requestParams === undefined) {
+        invalid(`${method}: at least one of "model", "reasoningEffort" or "requestParams" is required`);
+      }
+      if (model !== undefined && !isModelRef(model)) invalid(`${method}: "model" must be a model reference (string or inline object)`);
+      if (reasoningEffort !== undefined && !isEffortUpdate(reasoningEffort)) {
+        invalid(`${method}: "reasoningEffort" has an invalid value (got ${JSON.stringify(reasoningEffort)})`);
+      }
+      if (requestParams !== undefined && !isRequestParamsUpdate(requestParams)) {
+        invalid(`${method}: "requestParams" has an invalid value (got ${JSON.stringify(requestParams)})`);
+      }
+      return {
+        method,
+        ...(model !== undefined && { model: model as ModelRef }),
+        ...(reasoningEffort !== undefined && { reasoningEffort }),
+        ...(requestParams !== undefined && { requestParams }),
+      };
     }
     case 'update_worker_settings': {
       const raw = requireObject(params, method, 'patch');
@@ -268,6 +310,8 @@ export function parseConfigUpdateRequest(method: string, params: Record<string, 
         model: isModelRef,
         maxConcurrency: isPositiveInteger,
         toolChoice: isToolChoice,
+        reasoningEffort: isEffortUpdate,
+        requestParams: isRequestParamsUpdate,
       });
       if (Object.keys(patch).length === 0) invalid(`${method}: patch must set at least one field`);
       return { method, patch: patch as unknown as WorkerSettingsPatch };

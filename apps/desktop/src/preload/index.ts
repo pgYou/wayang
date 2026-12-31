@@ -19,6 +19,7 @@ import {
   type IpcResult,
   type IpcSubscribeContract,
   type InvokeChannel,
+  type SendInputResult,
   type SubscribeChannel,
 } from '../shared/ipc-contract';
 
@@ -65,7 +66,8 @@ const api = {
   /** Window state (§2.1 custom header): native fullscreen transitions. */
   onWindowState: (callback: (state: IpcSubscribeContract[typeof IPC_SUBSCRIBE.window]['payload']) => void): (() => void) =>
     typedSubscribe(IPC_SUBSCRIBE.window, callback),
-  sendInput: (text: string): Promise<void> => typedInvoke(IPC.sendInput, text),
+  sendInput: (text: string, uuid?: string): Promise<SendInputResult> =>
+    typedInvoke(IPC.sendInput, text, ...(uuid === undefined ? [] : [uuid])),
   abort: (): Promise<void> => typedInvoke(IPC.abort),
   answerInquiry: (answer: string): Promise<void> => typedInvoke(IPC.answerInquiry, answer),
   respondPermission: (requestId: string, approved: boolean, reason?: string): Promise<unknown> =>

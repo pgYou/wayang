@@ -103,7 +103,11 @@ describe('IPC arg validators', () => {
 
   it('rejects malformed arguments with a precise message', () => {
     expect(IPC_ARG_VALIDATORS[IPC.sendInput]([42])).toMatch(/text/);
-    expect(IPC_ARG_VALIDATORS[IPC.sendInput]([])).toMatch(/exactly one/);
+    expect(IPC_ARG_VALIDATORS[IPC.sendInput]([])).toMatch(/one or two/);
+    expect(IPC_ARG_VALIDATORS[IPC.sendInput](['hello', 42])).toMatch(/uuid must be a string/);
+    expect(IPC_ARG_VALIDATORS[IPC.sendInput](['a', 'b', 'c'])).toMatch(/one or two/);
+    // issue #158: an optional message UUID rides along.
+    expect(IPC_ARG_VALIDATORS[IPC.sendInput](['hello', '3f2b8c1e-9d4a-4f6b-8a2c-1e3d5b7a9c0f'])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.respondPermission]([{ requestId: 'r1' }])).toMatch(/approved/);
     expect(IPC_ARG_VALIDATORS[IPC.switchSession]([''])).toMatch(/non-empty/);
     expect(IPC_ARG_VALIDATORS[IPC.rendererLog]([{ level: 'loud', message: 'x' }])).toMatch(/level/);

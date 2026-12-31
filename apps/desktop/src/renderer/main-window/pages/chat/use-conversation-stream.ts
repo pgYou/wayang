@@ -36,12 +36,13 @@ function useConversationAt(key: string): ConversationStream {
  * 取上一页，接在 `key` 这份对话的最前面（issue 124）。游标对不上（页面还在时换了会话）就放弃：
  * 什么都不接，下一次尾部快照会把列表整个换掉。
  */
-function loadEarlierInto(key: string, list: ListRef): Promise<void> | null {
+function loadEarlierInto(key: string, list: ListRef, beforePrepend?: () => void): Promise<void> | null {
   const stream = wayangStore.conversationOf(key);
   if (!hasEarlier(stream)) return null;
   return wayang
     .readList({ list, before: stream.before ?? undefined, limit: CONVERSATION_PAGE_LIMIT })
     .then((page) => {
+      beforePrepend?.();
       wayangStore.prependConversation(key, page);
     })
     .catch(() => {
@@ -57,11 +58,11 @@ function useLoadEarlier(
   key: string,
   list: ListRef | null,
   onBusyChange?: (busy: boolean) => void,
-): () => void {
+): (beforePrepend?: () => void) => void {
   const inFlight = useRef(false);
-  return useCallback(() => {
+  return useCallback((beforePrepend?: () => void) => {
     if (list === null || inFlight.current) return;
-    const request = loadEarlierInto(key, list);
+    const request = loadEarlierInto(key, list, beforePrepend);
     if (request === null) return; // nothing earlier to fetch: the gate stays open
     inFlight.current = true;
     onBusyChange?.(true);
@@ -84,7 +85,7 @@ export function useConversationStream(): {
   /** 正在取上一页。 */
   loadingEarlier: boolean;
   /** 取上一页（没有更早的、或正在取的时候是空操作）。 */
-  loadEarlier: () => void;
+  loadEarlier: (beforePrepend?: () => void) => void;
 } {
   const stream = useConversationAt(SLICE.conversation);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -104,7 +105,7 @@ export interface WorkerConversationState {
   /** 还有没有更早的记录可以取。 */
   hasEarlier: boolean;
   /** 取上一页（没有更早的、或正在取的时候是空操作）。 */
-  loadEarlier: () => void;
+  loadEarlier: (beforePrepend?: () => void) => void;
 }
 
 /**

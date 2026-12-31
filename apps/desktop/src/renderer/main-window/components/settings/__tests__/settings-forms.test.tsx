@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { createRoot, type Root } from 'react-dom/client';
-import { act, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode } from 'react';
+import { act, useState, type ButtonHTMLAttributes, type LabelHTMLAttributes, type ReactNode } from 'react';
 import type { WayangConfig, WorkerConfig } from '@wayang-ai/protocol';
 
 /**
@@ -68,15 +68,18 @@ vi.mock('lucide-react', () => ({
   EyeIcon: () => <span data-icon="eye" />,
   EyeOffIcon: () => <span data-icon="eye-off" />,
   Maximize2Icon: () => <span data-icon="maximize" />,
+  ChevronRightIcon: () => <span data-icon="chevron" />,
+  CircleHelpIcon: () => <span data-icon="circle-help" />,
 }));
 
-import { utf8ByteLength } from '@wayang-ai/protocol';
+import { utf8ByteLength, type ReasoningEffort } from '@wayang-ai/protocol';
 
 import {
   FormField,
   ModelBindingSelect,
   ModelForm,
   PROMPT_MAX_BYTES,
+  PromptField,
   ProviderForm,
   PuppetDefaultsForm,
   ReadonlyField,
@@ -98,6 +101,7 @@ import {
   workerForm,
   workerFormProblem,
 } from '../index';
+import { FormDialog } from '../form-dialog';
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
@@ -236,6 +240,46 @@ describe('model form values', () => {
     expect(modelFormProblem({ ...ok, temperature: 'abc' })).toMatch(/温度/);
     expect(modelFormProblem({ ...ok, temperature: '2' })).toBeNull();
   });
+
+  // 高级配置（issue #153 续篇）：推理档位 / 参数映射。表单值是稀疏的——没手写就不进条目。
+  const levels = (...picked: ReasoningEffort[]): ReasoningEffort[] => picked;
+
+  it('reasoning: nothing written stays absent, so the entry keeps following the built-in recommendation', () => {
+    expect(modelFromForm(ok)).not.toHaveProperty('reasoning');
+    expect(modelFromForm({ ...ok, name: 'glm-5.4' })).not.toHaveProperty('reasoning');
+    expect(modelForm('fast', { provider: 'hub', name: 'glm-5.4' })).not.toHaveProperty('reasoningLevels');
+    expect(modelForm('fast', { provider: 'hub', name: 'glm-5.4' })).not.toHaveProperty('reasoningMap');
+  });
+
+  it('reasoning: what is written goes into the entry and round-trips through a re-opened form', () => {
+    const toggle = { ...ok, name: 'my-model', reasoningLevels: levels('disabled', 'enabled'), reasoningMap: '{"enabled":{"thinking":{"type":"enabled"}},"disabled":{"thinking":{"type":"disabled"}}}' };
+    const entry = modelFromForm(toggle).reasoning;
+    expect(entry).toEqual({
+      levels: ['disabled', 'enabled'],
+      map: { disabled: { thinking: { type: 'disabled' } }, enabled: { thinking: { type: 'enabled' } } },
+    });
+    // Re-opened: the levels are a copy and the map is shown lowest level first.
+    const reopened = modelForm('m', modelFromForm(toggle));
+    expect(reopened.reasoningLevels).toEqual(['disabled', 'enabled']);
+    expect(JSON.parse(reopened.reasoningMap!)).toEqual(entry!.map);
+    // Levels only; an entry that turns its levels off.
+    expect(modelFromForm({ ...ok, name: 'glm-5.4', reasoningLevels: levels('low') }).reasoning).toEqual({ levels: ['low'] });
+    expect(modelFromForm({ ...ok, name: 'glm-5.4', reasoningLevels: [] }).reasoning).toEqual({ levels: [] });
+  });
+
+  it('validates the reasoning settings with a reason next to the field', () => {
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '{' })).toMatch(/不是合法的 JSON/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '[]' })).toMatch(/必须是一个 JSON 对象/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningMap: '{}' })).toMatch(/没有可选档位/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none', 'high'), reasoningMap: '{"none":{"reasoning_effort":"none"}}' })).toMatch(/档位「high」在映射里没有对应项/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"reasoning_effort":"none"},"low":{"reasoning_effort":"low"}}' })).toMatch(/「low」不在档位里/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"none":{"stream":true}}' })).toMatch(/不能写 "stream"/);
+    expect(modelFormProblem({ ...ok, name: 'my-model', reasoningLevels: levels('none'), reasoningMap: '{"off":{"reasoning_effort":"none"}}' })).toMatch(/「off」不在档位里/);
+    // Only the levels changed, on a model whose recommended map does not know the extra level.
+    expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'low', 'high', 'max') })).toMatch(/档位「max」在内置映射里没有对应项/);
+    expect(modelFormProblem({ ...ok, name: 'hy3', reasoningLevels: levels('none', 'high') })).toBeNull();
+    expect(modelFormProblem({ ...ok, name: 'glm-5.4', reasoningLevels: levels('low') })).toBeNull();
+  });
 });
 
 describe('worker form values', () => {
@@ -355,20 +399,20 @@ describe('puppet defaults form values', () => {
     worker: { maxConcurrency: 3, maxTurns: 12, toolChoice: 'auto' },
   };
 
-  it('round-trips worker defaults; empty maxTurns / unset toolChoice are removed', () => {
-    expect(puppetDefaultsForm(config.worker)).toEqual({ maxConcurrency: '3', maxTurns: '12', toolChoice: 'auto' });
-    const next = applyPuppetDefaultsForm(config, { maxConcurrency: '5', maxTurns: '', toolChoice: '__unset__' });
-    expect(next.worker).toEqual({ maxConcurrency: 5, maxTurns: undefined, toolChoice: undefined });
-    expect(JSON.parse(JSON.stringify(next.worker))).toEqual({ maxConcurrency: 5 });
-    expect(puppetDefaultsForm(undefined)).toEqual({ maxConcurrency: '', maxTurns: '', toolChoice: '__unset__' });
+  it('round-trips worker defaults; empty maxTurns / unset toolChoice are removed; maxConcurrency is left alone', () => {
+    // 最大并发不归这张表（issue #163：它是全局槽位，在高级页改）——表单看不到它，也不碰它。
+    expect(puppetDefaultsForm(config.worker)).toEqual({ maxTurns: '12', toolChoice: 'auto' });
+    const next = applyPuppetDefaultsForm(config, { maxTurns: '', toolChoice: '__unset__' });
+    expect(next.worker).toEqual({ maxConcurrency: 3, maxTurns: undefined, toolChoice: undefined });
+    expect(JSON.parse(JSON.stringify(next.worker))).toEqual({ maxConcurrency: 3 });
+    expect(puppetDefaultsForm(undefined)).toEqual({ maxTurns: '', toolChoice: '__unset__' });
   });
 
-  it('validates both numbers', () => {
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '', toolChoice: 'auto' })).toBeNull();
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '2.5', maxTurns: '', toolChoice: 'auto' })).toMatch(/最大并发/);
-    expect(puppetDefaultsFormProblem({ maxConcurrency: '3', maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
-    expect(() => applyPuppetDefaultsForm(config, { maxConcurrency: '', maxTurns: '', toolChoice: 'auto' })).toThrow(/最大并发/);
+  it('validates the number it still owns', () => {
+    expect(puppetDefaultsFormProblem({ maxTurns: '', toolChoice: 'auto' })).toBeNull();
+    expect(puppetDefaultsFormProblem({ maxTurns: '0', toolChoice: 'auto' })).toMatch(/最大轮数/);
+    expect(puppetDefaultsFormProblem({ maxTurns: '2.5', toolChoice: 'auto' })).toMatch(/最大轮数/);
+    expect(() => applyPuppetDefaultsForm(config, { maxTurns: '0', toolChoice: 'auto' })).toThrow(/最大轮数/);
   });
 });
 
@@ -580,14 +624,101 @@ describe('WorkerForm', () => {
 });
 
 describe('PuppetDefaultsForm', () => {
-  it('renders the three defaults and reports edits', () => {
+  it('renders the two defaults and reports edits', () => {
     const onChange = vi.fn();
-    render(<PuppetDefaultsForm value={{ maxConcurrency: '3', maxTurns: '', toolChoice: '__unset__' }} onChange={onChange} />);
-    expect(labels()).toEqual(['最大并发', '最大轮数', '工具选择']);
-    expect(inputFor('最大并发').value).toBe('3');
-    typeInto(inputFor('最大并发'), '6');
-    expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '6', maxTurns: '', toolChoice: '__unset__' });
+    render(<PuppetDefaultsForm value={{ maxTurns: '12', toolChoice: '__unset__' }} onChange={onChange} />);
+    expect(labels()).toEqual(['最大轮数', '工具选择']);
+    expect(inputFor('最大轮数').value).toBe('12');
+    typeInto(inputFor('最大轮数'), '6');
+    expect(onChange).toHaveBeenCalledWith({ maxTurns: '6', toolChoice: '__unset__' });
     choose(selectFor('工具选择'), 'required');
-    expect(onChange).toHaveBeenCalledWith({ maxConcurrency: '3', maxTurns: '', toolChoice: 'required' });
+    expect(onChange).toHaveBeenCalledWith({ maxTurns: '12', toolChoice: 'required' });
+  });
+});
+
+describe('PromptField 放大弹窗：同一份草稿，关闭即保留（issue #161）', () => {
+  // Controller / Puppet 卡的形态：传 onSave，弹窗主按钮是「保存」。
+  const Harness = ({ initial }: { initial: string }) => {
+    const [value, setValue] = useState(initial);
+    return (
+      <PromptField
+        value={value}
+        onChange={setValue}
+        onSave={() => undefined}
+        dirty={value !== initial}
+        dialogTitle="编辑提示词"
+        testId="pf"
+      />
+    );
+  };
+  const rowText = (): HTMLTextAreaElement => byTestId('pf', container!) as HTMLTextAreaElement;
+  const zoomText = (): HTMLTextAreaElement => byTestId('pf-zoom-text') as HTMLTextAreaElement;
+  const mount = (initial: string): void => render(<Harness initial={initial} />);
+  const openZoom = (): void => click(byTestId('pf-zoom', container!));
+
+  it('editing in the dialog is the row draft: editing then 关闭 keeps the text, nothing is rolled back', () => {
+    mount('原稿');
+    openZoom();
+    typeIntoTextarea(zoomText(), '原稿\n改了一行');
+    expect(rowText().value).toBe('原稿\n改了一行');
+    // 关闭不再叫「取消」：它不丢弃改动。
+    expect(byTestId('dialog-cancel').textContent).toBe('关闭');
+    click(byTestId('dialog-cancel'));
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('原稿\n改了一行');
+  });
+
+  it('Esc and a click on the overlay close the same way — the text stays', async () => {
+    mount('原稿');
+    openZoom();
+    typeIntoTextarea(zoomText(), 'Esc 关');
+    act(() => byTestId('pf-dialog').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('Esc 关');
+
+    openZoom();
+    typeIntoTextarea(zoomText(), '遮罩关');
+    // 点遮罩：Radix 在下一个宏任务里才挂上 pointerdown 监听，先让它挂好，再按下、点击。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const overlay = document.body.querySelector('[data-slot="dialog-overlay"]');
+    if (!overlay) throw new Error('overlay not found');
+    act(() => overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })));
+    act(() => overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })));
+    await act(async () => undefined);
+    expect(queryByTestId('pf-dialog')).toBeNull();
+    expect(rowText().value).toBe('遮罩关');
+  });
+
+  it('a newline typed at the end stays in the dialog and in the row; Enter in the textarea neither submits nor closes', () => {
+    const onSave = vi.fn();
+    render(
+      <PromptField
+        value={'原稿\n'}
+        onChange={() => undefined}
+        onSave={onSave}
+        dirty
+        dialogTitle="编辑提示词"
+        testId="pf"
+      />,
+    );
+    openZoom();
+    expect(zoomText().value).toBe('原稿\n');
+    // 焦点在文本域里按 Enter：只是按键事件，没有表单提交、没有保存，弹窗还开着。
+    act(() => zoomText().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    act(() => zoomText().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })));
+    expect(onSave).not.toHaveBeenCalled();
+    expect(queryByTestId('pf-dialog')).not.toBeNull();
+    expect(rowText().value).toBe('原稿\n');
+  });
+
+  it('FormDialog on its own still labels the dismiss button 取消 — other dialogs keep cancel = discard', () => {
+    render(
+      <FormDialog open onClose={() => undefined} title="t" submitLabel="保存" onSubmit={() => undefined}>
+        x
+      </FormDialog>,
+    );
+    expect(byTestId('dialog-cancel').textContent).toBe('取消');
   });
 });

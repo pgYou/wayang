@@ -29,6 +29,7 @@ import {
   type ConfigUpdateRejection,
   type ConfigUpdateRequest,
   type ConfigUpdateResult,
+  type RoleModelPatch,
   type ModelDefinition,
   type ModelPatch,
   type ProviderDefinition,
@@ -110,8 +111,23 @@ export function removeModelBlockers(config: WayangConfig, key: string): ConfigUp
 
 /** Fields a provider patch may set — the design 4.1 whitelist. */
 const PROVIDER_PATCH_KEYS = ['baseURL', 'apiKey', 'type'] as const;
-const MODEL_PATCH_KEYS = ['provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens'] as const;
-const WORKER_SETTINGS_KEYS = ['model', 'maxConcurrency', 'toolChoice'] as const;
+const MODEL_PATCH_KEYS = ['name', 'provider', 'contextWindowTokens', 'temperature', 'maxOutputTokens', 'reasoning'] as const;
+
+/** Apply the same role patch to the validation candidate and the live config. Omitted keeps, null deletes. */
+function applyRoleModel(target: WayangConfig['controller'] | WayangConfig['worker'], patch: RoleModelPatch): void {
+  if (patch.model !== undefined) target.model = patch.model;
+  if (patch.reasoningEffort === null) delete target.reasoningEffort;
+  else if (patch.reasoningEffort !== undefined) target.reasoningEffort = patch.reasoningEffort;
+  // Replaced whole — never merged into the previous object.
+  if (patch.requestParams === null) delete target.requestParams;
+  else if (patch.requestParams !== undefined) target.requestParams = patch.requestParams;
+}
+
+function applyWorkerSettings(target: WayangConfig['worker'], patch: WorkerSettingsPatch): void {
+  applyRoleModel(target, patch);
+  if (patch.maxConcurrency !== undefined) target.maxConcurrency = patch.maxConcurrency;
+  if (patch.toolChoice !== undefined) target.toolChoice = patch.toolChoice;
+}
 
 /** Copy only whitelisted keys from a patch into a target record. */
 function applyWhitelist<K extends string>(target: Record<string, unknown>, patch: Record<string, unknown>, keys: readonly K[]): void {
@@ -260,27 +276,24 @@ export class ConfigUpdateService {
     );
   }
 
-  /** updateControllerModel(model) — rebinds the controller binding; effective next turn. */
-  updateControllerModel(model: WayangConfig['controller']['model']): ConfigUpdateResult {
+  /** Binding, effort and extra request fields take effect together on the next turn. */
+  updateControllerModel(update: RoleModelPatch): ConfigUpdateResult {
     return this.apply(
       'updateControllerModel',
-      (candidate) => {
-        candidate.controller.model = model;
-      },
-      () => {
-        this.config.controller.model = model;
-      },
+      (candidate) => applyRoleModel(candidate.controller, update),
+      () => applyRoleModel(this.config.controller, update),
       // The controller binding itself — it switches at the NEXT turn boundary.
-      () => [{ kind: 'controller', via: refSpelling(model), effective: 'next-turn' }],
+      // `via` spells the binding as it stands after the update.
+      () => [{ kind: 'controller', via: refSpelling(this.config.controller.model), effective: 'next-turn' }],
     );
   }
 
-  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?}`; effective next spawn. */
+  /** updateWorkerSettings(patch) — `{model?, maxConcurrency?, toolChoice?, reasoningEffort?, requestParams?}`; effective next spawn. */
   updateWorkerSettings(patch: WorkerSettingsPatch): ConfigUpdateResult {
     return this.apply(
       'updateWorkerSettings',
-      (candidate) => applyWhitelist(candidate.worker as unknown as Record<string, unknown>, patch as Record<string, unknown>, WORKER_SETTINGS_KEYS),
-      () => applyWhitelist(this.config.worker as unknown as Record<string, unknown>, patch as Record<string, unknown>, WORKER_SETTINGS_KEYS),
+      (candidate) => applyWorkerSettings(candidate.worker, patch),
+      () => applyWorkerSettings(this.config.worker, patch),
       // The default puppet worker binding — it switches at the NEXT spawn.
       () => [{
         kind: 'worker',
@@ -303,7 +316,7 @@ export function applyConfigUpdate(service: ConfigUpdateService, request: ConfigU
     case 'add_model': return service.addModel(request.name, request.def);
     case 'remove_provider': return service.removeProvider(request.name);
     case 'remove_model': return service.removeModel(request.name);
-    case 'update_controller_model': return service.updateControllerModel(request.model);
+    case 'update_controller_model': return service.updateControllerModel(request);
     case 'update_worker_settings': return service.updateWorkerSettings(request.patch);
   }
 }

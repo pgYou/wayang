@@ -142,3 +142,27 @@ describe('buildAssistantEntry tool-error slimming (issue #133)', () => {
     expect(value).toContain('… [omitted ');
   });
 });
+
+// issue #153 (D4): the step's reasoning effort is recorded next to
+// temperature / maxOutputTokens — and, like them, never fabricated.
+describe('buildAssistantEntry model metadata: reasoningEffort (issue #153)', () => {
+  const step = (part: Record<string, unknown>) =>
+    ({ content: [part], model: { provider: 'wayang', modelId: 'glm-5.4' } }) as unknown as Parameters<typeof buildAssistantEntry>[0];
+  const textPart = { type: 'text', text: 'hi' };
+
+  it('records extras.reasoningEffort on entry.model', () => {
+    const entry = buildAssistantEntry(step(textPart), 's', undefined, { reasoningEffort: 'high' });
+    expect(entry.model).toEqual({ provider: 'wayang', model: 'glm-5.4', reasoningEffort: 'high' });
+  });
+
+  it('omits the key when no effort was sent', () => {
+    const entry = buildAssistantEntry(step(textPart), 's', undefined, {});
+    expect(entry.model).toEqual({ provider: 'wayang', model: 'glm-5.4' });
+  });
+
+  it('records the effort even when the SDK event carries no model info', () => {
+    const bare = { content: [textPart] } as unknown as Parameters<typeof buildAssistantEntry>[0];
+    const entry = buildAssistantEntry(bare, 's', undefined, { reasoningEffort: 'low' });
+    expect(entry.model).toEqual({ reasoningEffort: 'low' });
+  });
+});

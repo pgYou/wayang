@@ -1,8 +1,12 @@
-import type { ModelConfig } from '@wayang-ai/protocol';
+import { useRef, useState } from 'react';
+import { profile, rememberedProfile } from './model-memory';
+import type { ModelConfig, ReasoningEffort } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Input } from '@/renderer/shared/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/shared/components/ui/select';
+import { formatReasoningMap, reasoningFormProblem, reasoningFromForm } from '@/renderer/shared/lib/reasoning-form';
 import { FormField } from './form-field';
+import { ModelReasoningFields } from './model-reasoning-fields';
 import { parseDecimal, parsePositiveInt } from './form-values';
 
 /**
@@ -19,6 +23,10 @@ export interface ModelFormValues {
   contextWindowTokens: string;
   maxOutputTokens: string;
   temperature: string;
+  /** 高级配置里手动勾选的推理档位；缺省 = 沿用内置推荐。 */
+  reasoningLevels?: ReasoningEffort[];
+  /** 高级配置里推理参数映射的 JSON 文本；缺省 / 空串 = 沿用推荐。 */
+  reasoningMap?: string;
 }
 
 /**
@@ -37,6 +45,7 @@ export function emptyModelForm(provider: string): ModelFormValues {
 }
 
 export function modelForm(key: string, model: ModelConfig): ModelFormValues {
+  // 高级配置的两项只在条目真的写了时出现：没写的保持缺省（沿用推荐），表单的「动过没有」比较才准。
   return {
     key,
     provider: model.provider,
@@ -44,6 +53,8 @@ export function modelForm(key: string, model: ModelConfig): ModelFormValues {
     contextWindowTokens: String(model.contextWindowTokens ?? ''),
     maxOutputTokens: String(model.maxOutputTokens ?? ''),
     temperature: String(model.temperature ?? ''),
+    ...(model.reasoning?.levels !== undefined && { reasoningLevels: [...model.reasoning.levels] }),
+    ...(model.reasoning?.map !== undefined && { reasoningMap: formatReasoningMap(model.reasoning.map) }),
   };
 }
 
@@ -56,6 +67,8 @@ export function modelFromForm(values: ModelFormValues): ModelConfig {
   if (window !== undefined) def.contextWindowTokens = window;
   if (maxOutput !== undefined) def.maxOutputTokens = maxOutput;
   if (temperature !== undefined) def.temperature = temperature;
+  const reasoning = reasoningFromForm(values.name.trim(), values.reasoningLevels, values.reasoningMap ?? '');
+  if (reasoning !== undefined) def.reasoning = reasoning;
   return def;
 }
 
@@ -77,7 +90,7 @@ export function modelFormProblem(
   if (temperature.invalid || (temperature.value !== undefined && (temperature.value < 0 || temperature.value > 2))) {
     return '温度需为 0–2 之间的数字，留空表示用模型默认';
   }
-  return null;
+  return reasoningFormProblem(values.name.trim(), values.reasoningLevels, values.reasoningMap ?? '');
 }
 
 export interface ModelFormProps {
@@ -94,6 +107,20 @@ export interface ModelFormProps {
 }
 
 export function ModelForm({ value, onChange, providers, keyEditable = false, disabled = false }: ModelFormProps) {
+  const original = useRef(value);
+  const drafts = useRef(new Map<string, ReturnType<typeof profile>>());
+  const [editingName, setEditingName] = useState<string>();
+  const [previous, setPrevious] = useState<ReturnType<typeof profile>>();
+  const commitName = (name: string) => {
+    setEditingName(undefined);
+    name = name.trim();
+    if (name === value.name.trim()) return;
+    const old = profile(value);
+    drafts.current.set(value.name.trim(), old);
+    const target = drafts.current.get(name.trim()) ?? rememberedProfile(original.current.key, name.trim());
+    setPrevious(old.reasoningLevels || old.reasoningMap ? old : undefined);
+    onChange({ ...value, name, reasoningLevels: target?.reasoningLevels, reasoningMap: target?.reasoningMap });
+  };
   const set = (patch: Partial<ModelFormValues>): void => onChange({ ...value, ...patch });
   return (
     <div className="flex flex-col gap-3">
@@ -124,11 +151,19 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
       )}
       <FormField label="模型 ID" hint="provider 那边的名字，原样发过去">
         {(id) => (
-          <Input id={id} allowClear value={value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false} onChange={(e) => set({ name: e.target.value })} />
+          <Input id={id} allowClear value={editingName ?? value.name} disabled={disabled} placeholder="gpt-x" spellCheck={false}
+            onChange={(event) => setEditingName(event.target.value)}
+            onBlur={(event) => commitName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }} />
         )}
       </FormField>
-      {/* 三个数字字段各占一行；上下文窗口带常用档位的快捷选项。 */}
-      <FormField label="上下文窗口（tokens）" hint="留空按 256K">
+      {/* 三个数字字段各占一行；上下文窗口带常用档位的快捷选项。「是什么」放标签旁的说明入口，控件下只留「怎么填」。 */}
+      <FormField label="上下文窗口（tokens）" help="模型一次最多能处理多少内容，含对话和工具输出。" hint="留空按 256K">
         {(id) => (
           <div className="flex flex-wrap items-center gap-2">
             <Input id={id} fieldSize="sm" inputMode="numeric" value={value.contextWindowTokens} disabled={disabled} onChange={(e) => set({ contextWindowTokens: e.target.value })} />
@@ -147,13 +182,24 @@ export function ModelForm({ value, onChange, providers, keyEditable = false, dis
           </div>
         )}
       </FormField>
-      <FormField label="最大输出 tokens">
+      <FormField label="最大输出 tokens" help="单次回复的长度上限，留空由模型服务决定。">
         {(id) => <Input id={id} fieldSize="sm" inputMode="numeric" value={value.maxOutputTokens} disabled={disabled} onChange={(e) => set({ maxOutputTokens: e.target.value })} />}
       </FormField>
       {/* 温度不填时 core 不会把它发给模型服务——用哪家的默认值由服务端定，所以只能手输。 */}
       <FormField label="温度" hint="0–2，留空用模型服务的默认值">
         {(id) => <Input id={id} fieldSize="sm" inputMode="decimal" value={value.temperature} disabled={disabled} onChange={(e) => set({ temperature: e.target.value })} />}
       </FormField>
+      {previous && <Button type="button" variant="link" className="self-start" onClick={() => {
+        set(previous);
+        setPrevious(undefined);
+      }}>沿用上一型号的高级配置</Button>}
+      <ModelReasoningFields
+        modelId={value.name.trim()}
+        picked={value.reasoningLevels}
+        mapText={value.reasoningMap ?? ''}
+        disabled={disabled}
+        onChange={set}
+      />
     </div>
   );
 }

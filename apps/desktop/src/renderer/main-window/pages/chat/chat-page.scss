@@ -50,3 +50,32 @@
     transition: none;
   }
 }
+
+html.wayang-group-transition {
+  view-transition-name: none;
+  [data-conversation-key] {
+    view-transition-name: match-element;
+    view-transition-class: conversation-entry;
+  }
+  &::view-transition {
+    pointer-events: none;
+    clip-path: var(--conversation-clip);
+  }
+
+  // Header 下沿的渐隐和输入栏一起盖在消息快照上，只绘制一次，避免半透明区域叠色。
+  .wayang-app-header::after { view-transition-name: chat-header-fade; }
+  .wayang-chat-footer { view-transition-name: chat-footer; }
+  .wayang-app-header::after,
+  .wayang-chat-footer { view-transition-class: chat-overlay; }
+  &::view-transition-group(.chat-overlay) { z-index: 1; }
+  &::view-transition-old(.chat-overlay) { display: none; }
+  &::view-transition-new(.chat-overlay) { animation: none; }
+
+  &::view-transition-group(.conversation-entry) { animation-duration: 240ms; }
+  &::view-transition-new(.conversation-entry):only-child { animation: wayang-group-open 240ms ease-out both; }
+  &::view-transition-old(.conversation-entry):only-child { animation: wayang-group-open 240ms ease-in reverse both; }
+}
+@keyframes wayang-group-open {
+  from { clip-path: inset(0 0 100%); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
+}

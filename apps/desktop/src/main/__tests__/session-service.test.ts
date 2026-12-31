@@ -138,7 +138,8 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     electronState.handlers.clear();
     for (const fn of [windowControls.minimize, windowControls.toggleZoom, windowControls.close]) fn.mockClear();
     electronState.forkImpl = (_modulePath, argv) => {
-      const server = new LoopbackServer(`session-${servers.length + 1}`);
+      const arg = argv[argv.indexOf('--session') + 1];
+      const server = new LoopbackServer(arg.startsWith('resume:') ? arg.slice(7) : `session-${servers.length + 1}`);
       (server as unknown as { argv: string[] }).argv = argv;
       servers.push(server);
       setImmediate(() => server.notifyReady());
@@ -152,7 +153,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
       cacheDir: join(dir, 'caches'),
       workspaceDir: join(dir, 'workspace'),
       defaultWorkerWorkspace: join(dir, 'agents-workspace'),
-      session: 'new',
+      session: 'resume:session-1',
       logLevel: 'info',
     };
     writeFileSync(options.configPath, JSON.stringify(makeEnvelope(validConfig)));
@@ -221,35 +222,16 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
-  it('listSkills reads the skill directories the way the server would — with no server behind it', async () => {
-    // 懒新会话在首条消息之前还没有 server，composer 的候选面板却要先列出 skill：
-    // 主进程用 core 的同一套目录规则现算。项目目录覆盖全局目录的同名 skill，按名字排序，
-    // 缺 description 的跳过。
-    const skill = (root: string, name: string, description: string): void => {
-      mkdirSync(join(root, name), { recursive: true });
-      writeFileSync(join(root, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
-    };
-    const global = join(options.dataDir, 'skills');
-    const project = join(options.workspaceDir, '.wayang', 'skills');
-    skill(global, 'deploy', 'Deploy the release');
-    skill(global, 'release-check', 'the global version');
-    skill(project, 'release-check', '项目里的版本');
-    mkdirSync(join(global, 'no-desc'), { recursive: true });
-    writeFileSync(join(global, 'no-desc', 'SKILL.md'), '---\nname: no-desc\n---\nbody\n');
-
+  it('listSkills requires a connection and wraps the server registry in the existing IPC result', async () => {
     const service = makeService();
     service.registerIpc();
+    await expect(service.listSkills()).rejects.toThrow(/暂不可用/);
+    await service.start(validConfig);
     expect(await invoke(IPC.listSkills, [])).toEqual({
       ok: true,
-      data: {
-        skills: [
-          { name: 'deploy', description: 'Deploy the release' },
-          { name: 'release-check', description: '项目里的版本' },
-        ],
-      },
+      data: { skills: [{ name: 'deploy', description: 'Deploy the release' }] },
     });
     expect(await invoke(IPC.listSkills, ['x'])).toMatchObject({ ok: false, error: expect.stringContaining('no arguments') });
-    await service.start(null);
     await service.stop();
   });
 
@@ -351,14 +333,9 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     const service = makeService();
     await service.start(validConfig);
     const result = await invoke(IPC.switchSession, ['target-1']);
-    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-2' } });
-    // The old server was gracefully stopped; the new fork boots the target.
-    expect(servers[0].shutdownRequests).toBe(1);
-    const sessionIdx = servers[1].argv.indexOf('--session');
-    expect(servers[1].argv[sessionIdx + 1]).toBe('resume:target-1');
-    // The window saw the switch as connecting → ready (no reconnecting).
-    const phases = statusEvents().map((s) => s.phase);
-    expect(phases).toEqual(['connecting', 'ready', 'connecting', 'ready']);
+    expect(result).toMatchObject({ ok: true, data: { sessionId: 'target-1' } });
+    expect(servers[0].shutdownRequests).toBe(0);
+    expect(servers).toHaveLength(1);
     await service.stop();
   });
 
@@ -531,6 +508,67 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.stop();
   });
 
+  it('hot updates the model and efforts across consecutive saves and persists them on restart', async () => {
+    const service = makeService();
+    await service.start(validConfig);
+    const renamed = {
+      ...validConfig,
+      models: { default: { provider: 'default', name: 'glm-5.4' } },
+    };
+    await service.saveConfig(renamed);
+    const tuned: WayangConfig = {
+      ...renamed,
+      controller: { model: 'default', reasoningEffort: 'max' },
+      worker: { model: 'default', maxConcurrency: 4, reasoningEffort: 'low' },
+    };
+    const result = await service.saveConfig(tuned);
+    expect(result.restartRequired).toEqual([]);
+    expect(servers[0].updateRequests).toEqual([
+      { method: 'update_model', params: { name: 'default', patch: { name: 'glm-5.4' } } },
+      { method: 'update_controller_model', params: { reasoningEffort: 'max' } },
+      { method: 'update_worker_settings', params: { patch: { maxConcurrency: 4, reasoningEffort: 'low' } } },
+    ]);
+    expect(service.loadedConfig).toEqual(tuned);
+    expect((await service.readConfig()).config).toEqual(tuned);
+    await service.restartServer();
+    expect(service.loadedConfig).toEqual(tuned);
+
+    // Only the effort resets should cross the wire now. Neither the disk nor
+    // the effective config should retain null or the previous effort.
+    const cleared = { ...renamed, worker: { ...validConfig.worker, maxConcurrency: 4 } };
+    expect((await service.saveConfig(cleared)).restartRequired).toEqual([]);
+    expect(servers[1].updateRequests).toEqual([
+      { method: 'update_controller_model', params: { reasoningEffort: null } },
+      { method: 'update_worker_settings', params: { patch: { reasoningEffort: null } } },
+    ]);
+    expect(service.loadedConfig).toStrictEqual(cleared);
+    expect((await service.readConfig()).config).toStrictEqual(cleared);
+    expect((await service.saveConfig(cleared)).applied).toEqual([]);
+    await service.stop();
+  });
+
+  it('keeps a deferred rename and the new effort together across saves', async () => {
+    const service = makeService();
+    await service.start(validConfig);
+    const next: WayangConfig = {
+      ...validConfig,
+      models: { renamed: { provider: 'default', name: 'glm-5.4' } },
+      controller: { model: 'renamed' },
+      worker: { ...validConfig.worker, model: 'renamed' },
+    };
+    await service.saveConfig(next);
+    const result = await service.saveConfig({
+      ...next,
+      controller: { ...next.controller, reasoningEffort: 'high' },
+      worker: { ...next.worker, reasoningEffort: 'low' },
+    });
+    expect(result.restartRequired.join(' ')).toContain('worker.reasoningEffort');
+    expect(result.restartRequired.join(' ')).toContain('controller.reasoningEffort');
+    expect(servers[0].updateRequests).toEqual([]);
+    expect(service.loadedConfig).toEqual(validConfig);
+    await service.stop();
+  });
+
   it('restartServer gracefully stops and re-boots the current session with the envelope config', async () => {
     const service = makeService();
     await service.start(validConfig);
@@ -540,7 +578,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     };
     await invoke(IPC.saveConfig, [next]);
     const result = await invoke(IPC.restartServer, []);
-    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-2' } });
+    expect(result).toMatchObject({ ok: true, data: { sessionId: 'session-1' } });
     // Old server shut down gracefully; the new fork resumes the live session.
     expect(servers[0].shutdownRequests).toBe(1);
     const idx = servers[1].argv.indexOf('--session');

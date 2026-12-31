@@ -6,7 +6,7 @@
  * and the sensitive list: a hit in EITHER direction — read or write — is an
  * approval prompt carrying the matched entry, and only `sensitiveMode: 'deny'`
  * turns it into a hard refusal. What the list always guarantees is that no
- * allow rule (workspace, task allowedDirs, config allowedDirs / autoAllowRoots)
+ * allow rule (workspace, task allowedDirs, config globalAllowedDirs)
  * can make a sensitive hit pass silently. The policy's `read-within-home` allow is narrowed for workers —
  * anything outside the workspace / task allowedDirs / configured roots still
  * asks, reads included.
@@ -366,7 +366,7 @@ describe('evaluateBashAccess', () => {
 
     it('the allow rules cannot launder a sensitive hit, in either direction', () => {
       for (const command of ['cat ~/.ssh/id_rsa', 'tee ~/.ssh/authorized_keys v']) {
-        const withAllowed = evaluateBashAccess(scope({ permission: { allowedDirs: [home] } }), command);
+        const withAllowed = evaluateBashAccess(scope({ permission: { globalAllowedDirs: [home] } }), command);
         expect(withAllowed.decision).toBe('ask');
         expect(withAllowed.matchedRule).toBe('sensitive-list');
         expect(withAllowed.matchedEntry).toBe('.ssh');
@@ -379,7 +379,7 @@ describe('evaluateBashAccess', () => {
       // A workspace that IS the home directory does not help either: the
       // workspace allow sits BELOW the sensitive list in the rule order.
       const wsIsHome = evaluateBashAccess(
-        scope({ workspace: home, taskAllowedDirs: [home], permission: { autoAllowRoots: [home] } }),
+        scope({ workspace: home, taskAllowedDirs: [home], permission: { globalAllowedDirs: [home] } }),
         'tee ~/.ssh/authorized_keys v',
       );
       expect(wsIsHome.decision).toBe('ask');
@@ -1301,18 +1301,19 @@ describe('evaluateFileAccess', () => {
     expect(verdict.matchedRule).toBe('task-allowed');
   });
 
-  it('config allowedDirs / autoAllowRoots are honoured', () => {
-    const allowed = evaluateFileAccess(scope({ permission: { allowedDirs: [join(home, 'docs')] } }), 'write_file', {
+  it('config globalAllowedDirs is honoured (absolute and relative entries)', () => {
+    const allowed = evaluateFileAccess(scope({ permission: { globalAllowedDirs: [join(home, 'docs')] } }), 'write_file', {
       path: join(home, 'docs', 'a.md'),
     });
     expect(allowed.decision).toBe('allow');
     expect(allowed.matchedRule).toBe('config-allowed');
 
-    const auto = evaluateFileAccess(scope({ permission: { autoAllowRoots: ['docs'] } }), 'write_file', {
+    // A relative entry resolves against the user's home.
+    const relative = evaluateFileAccess(scope({ permission: { globalAllowedDirs: ['docs'] } }), 'write_file', {
       path: join(home, 'docs', 'a.md'),
     });
-    expect(auto.decision).toBe('allow');
-    expect(auto.matchedRule).toBe('auto-allow-root');
+    expect(relative.decision).toBe('allow');
+    expect(relative.matchedRule).toBe('config-allowed');
   });
 
   it('config sensitiveDirs extend the sensitive list (both directions ask)', () => {
@@ -1557,7 +1558,7 @@ describe("wayang's own paths are released (0.8.3)", () => {
   });
 
   it('a workspace-level config granting ~/.wayang now allows writes there', () => {
-    const verdict = evaluateFileAccess(scope({ permission: { allowedDirs: [join(home, '.wayang')] } }), 'write_file', {
+    const verdict = evaluateFileAccess(scope({ permission: { globalAllowedDirs: [join(home, '.wayang')] } }), 'write_file', {
       path: '~/.wayang/tmp/b.txt',
     });
     expect(verdict.decision).toBe('allow');
@@ -1668,7 +1669,7 @@ describe("wayang's own paths are released (0.8.3)", () => {
  * `sensitiveMode: 'ask'` every direction asks (with `matchedEntry` /
  * `matchedSource` / `resolvedPath` / `access`), and only `sensitiveMode: 'deny'`
  * refuses. NO path is ever allowed because every allow rule — workspace, task
- * allowedDirs, config allowedDirs, autoAllowRoots — sits BELOW the sensitive
+ * allowedDirs, config globalAllowedDirs — sits BELOW the sensitive
  * list, so the choice is always "ask or refuse", never "pass silently".
  */
 describe('sensitive writes go through approval (0.8.4)', () => {
@@ -1716,9 +1717,9 @@ describe('sensitive writes go through approval (0.8.4)', () => {
     const grants: Partial<WorkerAccessScope>[] = [
       { workspace: home },
       { taskAllowedDirs: [join(home, '.ssh')] },
-      { permission: { allowedDirs: [join(home, '.ssh')] } },
-      { permission: { autoAllowRoots: [home] } },
-      { workspace: home, taskAllowedDirs: [home], permission: { allowedDirs: [home], autoAllowRoots: [home] } },
+      { permission: { globalAllowedDirs: [join(home, '.ssh')] } },
+      { permission: { globalAllowedDirs: [home] } },
+      { workspace: home, taskAllowedDirs: [home], permission: { globalAllowedDirs: [home] } },
     ];
     for (const grant of grants) {
       const verdict = evaluateBashAccess(scope(grant), 'tee ~/.ssh/authorized_keys x');

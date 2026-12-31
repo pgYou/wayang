@@ -12,10 +12,13 @@ import { PROMPT_MAX_BYTES, promptBytesProblem } from '@/renderer/main-window/com
 const base: WayangConfig = { providers: {}, models: {}, controller: { model: 'c' }, worker: { model: 'w', maxConcurrency: 3 } };
 
 describe('setAgentPrompt / agentPrompt', () => {
-  it('writes the trimmed text into controller.prompt and leaves the rest of the section alone', () => {
+  it('writes the text verbatim into controller.prompt — leading/trailing whitespace and newlines stay (issue #161) — and leaves the rest of the section alone', () => {
     const next = setAgentPrompt(base, 'controller', '  汇报先给结论。  ');
-    expect(next.controller).toEqual({ model: 'c', prompt: '汇报先给结论。' });
-    expect(agentPrompt(next, 'controller')).toBe('汇报先给结论。');
+    expect(next.controller).toEqual({ model: 'c', prompt: '  汇报先给结论。  ' });
+    expect(agentPrompt(next, 'controller')).toBe('  汇报先给结论。  ');
+    // 末尾的空行留得住（core 注入时自己 trim，模型收到的不变）。
+    expect(setAgentPrompt(base, 'controller', 'x\n').controller.prompt).toBe('x\n');
+    expect(setAgentPrompt(base, 'puppet', 'x\n\n').worker.prompt).toBe('x\n\n');
     // 输入的配置对象没有被改动。
     expect(base.controller).toEqual({ model: 'c' });
   });
@@ -27,11 +30,15 @@ describe('setAgentPrompt / agentPrompt', () => {
     expect(next.controller).toEqual(base.controller);
   });
 
-  it('blank text removes the key', () => {
+  it('blank text — spaces only or newlines mixed in — removes the key', () => {
     const withPrompt = setAgentPrompt(base, 'puppet', 'x');
     const cleared = setAgentPrompt(withPrompt, 'puppet', '   ');
     expect('prompt' in cleared.worker).toBe(false);
     expect(cleared).toEqual(base);
+    // 空白里带换行也算空：等于清空，恢复默认。
+    expect(setAgentPrompt(withPrompt, 'puppet', '  \n  ')).toEqual(base);
+    const withBoth = setAgentPrompt(withPrompt, 'controller', 'x\n');
+    expect(setAgentPrompt(withBoth, 'controller', '\n')).toEqual(withPrompt);
   });
 
   it('reads an absent prompt as an empty string', () => {

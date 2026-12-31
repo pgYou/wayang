@@ -66,7 +66,9 @@ type SignalConverter = (sig: ControllerSignal, ts: string, sessionId: string) =>
 const signalConverters: Record<string, SignalConverter> = {
   input: (sig, ts, sessionId) => ({
     type: EEntryType.User,
-    uuid: generateId('u'),
+    // Issue #158: a client-chosen message UUID becomes the formal row's UUID;
+    // legacy inputs still get a generated one.
+    uuid: (sig.payload as InputSignalPayload).uuid ?? generateId('u'),
     parentUuid: null,
     sessionId,
     timestamp: ts,

@@ -35,6 +35,7 @@ export interface RpcNotification {
 export type RpcMessage = RpcRequest | RpcResponse | RpcNotification;
 
 export const RPC_ERROR = {
+  STAGE_NOT_REACHED: -32003,
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32002,
   INTERNAL: -32000,
@@ -46,6 +47,23 @@ export const RPC_ERROR = {
  * JSON-RPC standard slot), e.g. the reference list that blocks a config
  * removal; older clients simply ignore it.
  */
+/** `submit_input` request params. `uuid` is optional (issue #158): legacy callers omit it. */
+export interface SubmitInputParams {
+  text: string;
+  uuid?: string;
+}
+
+/**
+ * `submit_input` response. Legacy calls (no `uuid`) get `{}`. Calls carrying a
+ * UUID get `{ uuid, status }` (issue #158): `accepted` = the unread signal is
+ * durably in `signals.json`; `committed` = a formal user row with that UUID
+ * already exists and matched the text.
+ */
+export interface SubmitInputResult {
+  uuid?: string;
+  status?: 'accepted' | 'committed';
+}
+
 export class RpcError extends Error {
   constructor(
     readonly code: number,
@@ -67,7 +85,30 @@ export function isRpcResponse(msg: RpcMessage): msg is RpcResponse {
 
 // --- Methods (client → server) ---
 
+export const PROTOCOL_VERSION = 1;
+
+export type SessionIdentity = { sessionId: string; sessionDir: string; workspaceDir: string };
+export type Progress = { stage: 'initiated' } | { stage: 'configLoaded' } | ({ stage: 'sessionStarted' } & SessionIdentity);
+export type HelloResult = Progress & {
+  protocolVersion: number; serverVersion: string; serverId: string; instanceId: string; capabilities: string[];
+};
+export type BootFailure = {
+  instanceId: string; phase: 'config' | 'session';
+  code: 'CONFIG_MISSING' | 'CONFIG_INVALID' | 'SESSION_NOT_FOUND' | 'SESSION_LOCKED' | 'INTERNAL';
+  message: string; data?: Record<string, unknown>;
+};
+
+export interface SessionPreviewMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 export const METHOD = {
+  HELLO: 'hello',
+  LIST_SESSIONS: 'list_sessions',
+  GET_LATEST_SESSION: 'get_latest_session',
+  ACTIVATE_SESSION: 'activate_session',
+  LIST_SKILLS: 'list_skills',
   SUBMIT_INPUT: 'submit_input',
   RESOLVE_INQUIRY: 'resolve_inquiry',
   LIST_TASKS: 'list_tasks',
@@ -105,9 +146,12 @@ export const METHOD = {
   REMOVE_PROVIDER: 'remove_provider',
   /** removeModel(name) — rejected with a reference list when still bound. */
   REMOVE_MODEL: 'remove_model',
-  /** updateControllerModel(model) — rebinds the controller binding (next turn). */
+  /**
+   * updateControllerModel({model?, reasoningEffort?, requestParams?}) — next turn. A null
+   * effort or requestParams deletes the field.
+   */
   UPDATE_CONTROLLER_MODEL: 'update_controller_model',
-  /** updateWorkerSettings(patch) — default worker binding + settings (next spawn). */
+  /** updateWorkerSettings(patch) — next spawn. A null effort or requestParams deletes the field. */
   UPDATE_WORKER_SETTINGS: 'update_worker_settings',
 } as const;
 
@@ -115,6 +159,7 @@ export const METHOD = {
 
 export const NOTIFY = {
   READY: 'ready',
+  FAILED: 'server.failed',
   STATE_EVENT: 'state.event',
 } as const;
 

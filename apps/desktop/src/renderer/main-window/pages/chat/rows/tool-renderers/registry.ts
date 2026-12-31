@@ -49,7 +49,7 @@ export interface WorkspaceAnchor {
 
 /**
  * 会话锚点的注入通道：chat-area（controller 时间线）与 worker-conversation（worker 会话）
- * 各自 Provider 一个值，中间的 timeline-block / render-row / AssistantRow 不用改签名。
+ * 各自 Provider 一个值，中间的 conversation-display-entry / render-row / AssistantRow 不用改签名。
  * root 管相对路径与缺省；home 管 `~`——worker 会话里两者不相等（任务 workspace ≠ 用户 home）。
  */
 export const WorkspaceRootContext: Context<WorkspaceAnchor | undefined> = createContext<WorkspaceAnchor | undefined>(undefined);

@@ -1,4 +1,5 @@
-import { memo, useState } from 'react';
+import { useRowExpansion } from '../use-row-expansion';
+import { memo } from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
@@ -47,7 +48,7 @@ function labelFor(subtype?: string): string {
  * 事件类型用一枚小标签表示（完成 / 失败带语义色），不再另放状态圆点。
  */
 function GenericSignalRow({ item }: { item: DisplayItem }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRowExpansion(item.id);
   const hasDetail = Boolean(item.content || item.permissionMeta);
 
   return (

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { WayangConfig } from '@wayang-ai/protocol/types/config';
-import { resolveModelRef, ConfigError } from '@/services/config/model-resolution';
+import { resolveModelRef, withReasoningEffort, withRequestParams, ConfigError } from '@/services/config/model-resolution';
 
 /**
  * core resolves canonical model references only (issue #88). The pre-#88
@@ -178,5 +178,100 @@ describe('resolveModelRef: workers.<id>.model', () => {
     };
     const ref = config.workers?.['claude-code']?.model;
     expect(resolveModelRef(config, ref)).toMatchObject({ providerKey: 'openai', modelName: 'gpt-4o', source: 'models' });
+  });
+});
+
+// #153: the role-level effort is overlaid AFTER the ref resolves — never a
+// property of the model entry (`fromModelConfig` does not read it).
+describe('withReasoningEffort (#153)', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: { 'gpt-4o': { provider: 'openai', name: 'gpt-4o', temperature: 0.2 } },
+    controller: { model: 'gpt-4o' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('overlays the effort on a resolved model without touching the rest', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    const withEffort = withReasoningEffort(resolved, 'high');
+    expect(withEffort).toEqual({ ...resolved, reasoningEffort: 'high' });
+    expect(withEffort).not.toBe(resolved);
+    // The input is left intact — callers may share a resolved model.
+    expect(resolved.reasoningEffort).toBeUndefined();
+  });
+
+  it('returns the very same model when no effort is set (the unset role resolves exactly as before)', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    expect(resolveModelRef(config, 'gpt-4o').reasoningEffort).toBeUndefined();
+    expect(withReasoningEffort(resolved, undefined)).toBe(resolved);
+  });
+});
+
+// #153 follow-up: a role's extra request-body fields are overlaid the same
+// way — never a property of the model entry.
+describe('withRequestParams', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: { 'gpt-4o': { provider: 'openai', name: 'gpt-4o', temperature: 0.2 } },
+    controller: { model: 'gpt-4o' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('overlays the params on a resolved model without touching the rest, and leaves the input intact', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    const params = { enable_thinking: false };
+    expect(withRequestParams(resolved, params)).toEqual({ ...resolved, requestParams: params });
+    expect(resolved.requestParams).toBeUndefined();
+  });
+
+  it('returns the very same model when the role sets none', () => {
+    const resolved = resolveModelRef(config, 'gpt-4o');
+    expect(resolved.requestParams).toBeUndefined();
+    expect(withRequestParams(resolved, undefined)).toBe(resolved);
+  });
+});
+
+// #153 follow-up: a model's reasoning levels and what each sends resolve with
+// the model — the entry's declaration over the built-in recommendation.
+describe('resolveModelRef: a model\'s reasoning spec', () => {
+  const config: WayangConfig = {
+    providers: { openai: { baseURL: 'https://api.openai.com/v1', apiKey: 'sk-x' } },
+    models: {
+      glm: { provider: 'openai', name: 'glm-5.4' },
+      plain: { provider: 'openai', name: 'gpt-4o' },
+      off: { provider: 'openai', name: 'glm-5.4', reasoning: { levels: [] } },
+      custom: {
+        provider: 'openai',
+        name: 'my-model',
+        reasoning: { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } },
+      },
+    },
+    controller: { model: 'glm' },
+    worker: { maxConcurrency: 1 },
+  };
+
+  it('carries the built-in recommendation for a registered ID, and nothing for an unregistered one', () => {
+    expect(resolveModelRef(config, 'glm').reasoning).toEqual({
+      levels: ['low', 'high', 'max'],
+      map: { low: { reasoning_effort: 'low' }, high: { reasoning_effort: 'high' }, max: { reasoning_effort: 'max' } },
+      source: { levels: 'recommended', map: 'default' },
+    });
+    expect(resolveModelRef(config, 'plain').reasoning).toBeUndefined();
+  });
+
+  it('carries the entry\'s own declaration, and honours an entry that turns its levels off', () => {
+    expect(resolveModelRef(config, 'custom').reasoning).toEqual({
+      levels: ['disabled', 'enabled'],
+      map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } },
+      source: { levels: 'entry', map: 'entry' },
+    });
+    expect(resolveModelRef(config, 'off').reasoning).toBeUndefined();
+  });
+
+  it('a composite reference gets the recommendation of its model ID; an inline object carries its own', () => {
+    expect(resolveModelRef(config, 'openai/glm-5.4').reasoning).toEqual(resolveModelRef(config, 'glm').reasoning);
+    expect(resolveModelRef(config, 'openai/gpt-x').reasoning).toBeUndefined();
+    const inline = resolveModelRef(config, { ...config.models!.custom, name: 'my-model', provider: 'openai' });
+    expect(inline.reasoning?.source).toEqual({ levels: 'entry', map: 'entry' });
   });
 });

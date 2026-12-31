@@ -620,3 +620,31 @@ describe('BaseAgent.streamLoop: provider-error surfacing', () => {
     ).rejects.toBe(other);
   });
 });
+
+// issue #153: the role's reasoning level is no longer a streamText option. It
+// rides the model instance — `createModel` lays the level's request fields (the
+// model's reasoning map) on the request body — so that every call made with the
+// model sends it, not only this loop. The wire itself is pinned by
+// reasoning-effort-wire.test.ts against a real SDK call.
+describe('BaseAgent.streamLoop: role-level reasoning effort (issue #153)', () => {
+  beforeEach(() => {
+    vi.mocked(streamText).mockReset();
+  });
+
+  async function drain(gen: AsyncGenerator<unknown, unknown>): Promise<void> {
+    while (true) {
+      const { done } = await gen.next();
+      if (done) break;
+    }
+  }
+
+  it('passes no providerOptions whether or not the role sets an effort', async () => {
+    for (const resolved of [mockModel, { ...mockModel, reasoningEffort: 'high' as const }]) {
+      vi.mocked(streamText).mockReturnValue(fakeStream('ok') as any);
+      await drain(new TestAgent(resolved).runLoop({ system: 'sys', messages: [], tools: {} }));
+
+      const opts = vi.mocked(streamText).mock.calls[0]![0] as Record<string, unknown>;
+      expect('providerOptions' in opts).toBe(false);
+    }
+  });
+});

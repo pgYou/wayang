@@ -1,4 +1,6 @@
 import type { ModelConfig, ModelRef, ProviderConfig, WayangConfig } from '@wayang-ai/protocol/types/config';
+import type { RequestParams } from '@wayang-ai/protocol/types/request-params';
+import { resolveReasoning, type ReasoningEffort, type ReasoningSpec } from '@wayang-ai/protocol/types/reasoning-effort';
 
 /**
  * Where a resolved model came from (issue #88):
@@ -15,6 +17,7 @@ export type ResolvedModelSource = 'models' | 'composite' | 'inline';
 
 /** A fully resolved model, ready for `createModel`. */
 export interface ResolvedModel {
+  removedModelKey?: string;
   /** Key of `providers` the model runs on. */
   providerKey: string;
   /** Model name sent to the provider. */
@@ -31,7 +34,40 @@ export interface ResolvedModel {
    */
   maxOutputTokens?: number;
   temperature?: number;
+  /**
+   * Reasoning effort (#153) — overlaid by the ROLE binding
+   * (`controller.reasoningEffort` / `worker.reasoningEffort`) via
+   * `withReasoningEffort`, never from the model entry. Undefined = not sent.
+   */
+  reasoningEffort?: ReasoningEffort;
+  /**
+   * Role-level extra request-body fields (`controller.requestParams` /
+   * `worker.requestParams`) — overlaid by the ROLE binding via
+   * `withRequestParams`, never from the model entry. `createModel` lays them
+   * over the body the SDK builds. Undefined = nothing extra.
+   */
+  requestParams?: RequestParams;
+  /**
+   * The model's reasoning levels and what each one sends (#153 follow-up) —
+   * from the model entry over the built-in recommendation. `createModel` sends
+   * `reasoningEffort`'s entry of it. Undefined = the model offers no levels.
+   */
+  reasoning?: ReasoningSpec;
   source: ResolvedModelSource;
+}
+
+/**
+ * Overlay a role-level reasoning effort onto a resolved model (issue #153).
+ * `undefined` returns the model untouched, so a role without the field
+ * resolves exactly as before.
+ */
+export function withReasoningEffort(model: ResolvedModel, effort: ReasoningEffort | undefined): ResolvedModel {
+  return effort === undefined ? model : { ...model, reasoningEffort: effort };
+}
+
+/** Same overlay for the role's extra request-body fields — `undefined` leaves the model untouched. */
+export function withRequestParams(model: ResolvedModel, params: RequestParams | undefined): ResolvedModel {
+  return params === undefined ? model : { ...model, requestParams: params };
 }
 
 /** Thrown when a model reference cannot be resolved from the config. */
@@ -86,9 +122,11 @@ function fromModelConfig(config: WayangConfig, model: ModelConfig, source: Resol
   if (typeof model.name !== 'string' || model.name.length === 0) {
     throw new ConfigError(`model for provider "${model.provider}" must declare a non-empty name`);
   }
+  const reasoning = resolveReasoning(model.name, model.reasoning);
   return {
     providerKey: model.provider,
     modelName: model.name,
+    ...(model.removedModelKey && { removedModelKey: model.removedModelKey }),
     baseURL: requireBaseURL(model.provider, provider),
     apiKey: requireApiKey(model.provider, provider),
     // The entry's own settings, nothing inherited: an undeclared window stays
@@ -97,6 +135,7 @@ function fromModelConfig(config: WayangConfig, model: ModelConfig, source: Resol
     contextWindowTokens: model.contextWindowTokens,
     maxOutputTokens: model.maxOutputTokens,
     temperature: model.temperature,
+    reasoning,
     source,
   };
 }
@@ -129,12 +168,15 @@ export function resolveModelRef(config: WayangConfig, ref: ModelRef | undefined)
       }
       const provider = requireProvider(config, providerKey);
       // A composite reference has no per-model declaration surface: neither a
-      // window budget nor request parameters come with it.
+      // window budget nor request parameters come with it. The built-in
+      // reasoning recommendation still applies — it is keyed by the model ID.
+      const reasoning = resolveReasoning(modelName, undefined);
       return {
         providerKey,
         modelName,
         baseURL: requireBaseURL(providerKey, provider),
         apiKey: requireApiKey(providerKey, provider),
+        ...(reasoning !== undefined && { reasoning }),
         source: 'composite',
       };
     }
@@ -146,4 +188,12 @@ export function resolveModelRef(config: WayangConfig, ref: ModelRef | undefined)
     throw new ConfigError('model reference must be a model name, "provider/model", or an inline model object');
   }
   return fromModelConfig(config, ref, 'inline');
+}
+
+export function roleModelProblem(model: ResolvedModel, role: string): string | undefined {
+  if (model.removedModelKey) return `${role} 的模型「${model.removedModelKey}」已删除，请在 Agent 设置中重新选择模型。`;
+  const level = model.reasoningEffort;
+  if (level !== undefined && !model.reasoning?.levels.includes(level)) {
+    return `${role} 的模型 ${model.modelName} 没有「${level}」档位，请在 Agent 设置中重新选择思考强度。`;
+  }
 }

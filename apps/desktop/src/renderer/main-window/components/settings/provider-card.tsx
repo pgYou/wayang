@@ -1,9 +1,11 @@
+import { saveProfiles } from './model-memory';
 import { useState } from 'react';
 import { ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import type { ProviderConfig, WayangConfig } from '@wayang-ai/protocol';
 import {
   modelRefSites,
   modelRemovalProblem,
+  planModelChange,
   providerRemovalProblem,
   removeModel,
   removeProvider,
@@ -14,6 +16,7 @@ import {
   upsertModel,
   upsertProvider,
 } from '@/renderer/shared/lib/config-draft';
+import { roleLabel, roleModelMemory, saveRoleModelMemory } from '@/renderer/shared/lib/role-model-memory';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
@@ -112,21 +115,29 @@ export function ProviderCard({
       requireWindow: originalKey === null,
     });
 
+  const modelChange = (() => {
+    if (!modelEditor || !modelDirty || modelProblem(modelEditor)) return null;
+    const { originalKey, value } = modelEditor;
+    const key = value.key.trim();
+    // 改条目名 = 重命名：同步改写绑定。
+    const renamed = originalKey !== null && originalKey !== key;
+    const base = renamed ? renameModel(config, originalKey, key) : config;
+    let next = upsertModel(base, key, modelFromForm({ ...value, provider: providerKey }));
+    // 还没绑定的位置先用这个模型补上（第一次添加模型时 controller / worker
+    // 都指向它，之后可以再改）；已经绑好的不动。设置页上绑定始终在，这里
+    // 等于不生效——主要是给 onboard 向导用的。
+    if (next.controller?.model === undefined) next = setControllerModel(next, key);
+    if (next.worker?.model === undefined) next = setWorkerModel(next, key);
+    // 改了模型 ID 就等于给绑定它的角色换了型号：它们的思考强度与额外请求参数按型号记忆走。
+    return planModelChange(config, next, roleModelMemory());
+  })();
+
   const saveModel = (): void => {
-    if (!modelEditor || !modelDirty || modelProblem(modelEditor)) return;
+    if (!modelChange || !modelEditor) return;
     saveAction.run(async () => {
-      const { originalKey, value } = modelEditor;
-      const key = value.key.trim();
-      // 改条目名 = 重命名：同步改写绑定。
-      const renamed = originalKey !== null && originalKey !== key;
-      const base = renamed ? renameModel(config, originalKey, key) : config;
-      let next = upsertModel(base, key, modelFromForm({ ...value, provider: providerKey }));
-      // 还没绑定的位置先用这个模型补上（第一次添加模型时 controller / worker
-      // 都指向它，之后可以再改）；已经绑好的不动。设置页上绑定始终在，这里
-      // 等于不生效——主要是给 onboard 向导用的。
-      if (next.controller?.model === undefined) next = setControllerModel(next, key);
-      if (next.worker?.model === undefined) next = setWorkerModel(next, key);
-      await commit(next);
+      await commit(modelChange.config);
+      saveRoleModelMemory(modelChange.memory);
+      if (modelEditor.originalKey !== null) saveProfiles(modelEditor.initial, modelEditor.value);
       setModelEditor(null);
     });
   };
@@ -148,9 +159,16 @@ export function ProviderCard({
 
   const deleteModel = (key: string): void =>
     deleteAction.run(async () => {
-      const problem = modelRemovalProblem(config, key);
+      const model = config.models![key];
+      // 删除前把内置角色转为不可调用的内联引用，保留原型号供重新绑定时恢复设置。
+      const removed = { provider: model.provider, name: model.name, removedModelKey: key };
+      let next = config;
+      if (config.controller.model === key) next = setControllerModel(next, removed);
+      if (config.worker.model === key) next = setWorkerModel(next, removed);
+      const problem = modelRemovalProblem(next, key);
       if (problem) throw new Error(problem);
-      await commit(removeModel(config, key));
+      await commit(removeModel(next, key));
+      saveProfiles(modelForm(key, model));
     });
 
   return (
@@ -266,12 +284,18 @@ export function ProviderCard({
         description={`所属 provider：${providerKey}`}
         submitLabel={modelEditor?.originalKey === null ? '添加' : '保存'}
         onSubmit={saveModel}
-        submitDisabled={!modelDirty || (modelEditor !== null && modelProblem(modelEditor) !== null)}
+        submitDisabled={!modelChange}
         problem={saveAction.error ?? (modelDirty && modelEditor ? modelProblem(modelEditor) : null)}
         saving={saveAction.pending}
-        className="max-w-xl"
+        scrollBody
+        className="h-[min(660px,90dvh)] max-w-xl grid-rows-[auto_minmax(0,1fr)]"
       >
         {modelEditor && <ModelForm keyEditable value={modelEditor.value} onChange={(value) => setModelEditor({ ...modelEditor, value })} />}
+        {!!modelChange?.changedRoles.length && (
+          <p className="text-sm text-muted-foreground" data-testid="model-role-settings-notice">
+            {`型号变了：${modelChange.changedRoles.map(roleLabel).join('、')} 的思考强度与额外请求参数会换成新型号上次的设置，没有则清空；切回原型号自动还原。`}
+          </p>
+        )}
       </FormDialog>
     </>
   );

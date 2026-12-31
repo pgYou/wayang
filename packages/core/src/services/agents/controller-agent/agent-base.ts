@@ -50,6 +50,14 @@ export class ControllerAgentBase extends BaseAgent {
    */
   protected readonly titleRepairTracker?: TitleRepairTracker;
   /**
+   * Formal entries just appended to the conversation (issue #158): the queue
+   * releases the UUID signals' protection through it. Injected by `create()`
+   * as a direct call, not a lifecycle hook — the protection release is core
+   * flow (AGENTS.md: hooks are for non-core side effects only). Undefined when
+   * not wired; turn-run still emits `conversation:appended` as a notification.
+   */
+  protected readonly onEntriesAppended?: (entries: ConversationEntry[]) => void;
+  /**
    * Summarizing compactions since restore. The worker's per-run budget is
    * per task; the controller's analog is the session: a context that keeps
    * refilling past every compaction must not summarize forever, so past the
@@ -116,6 +124,8 @@ export class ControllerAgentBase extends BaseAgent {
     readBudget?: TurnReadBudget,
     /** see {@link titleRepairTracker} — optional, feature wiring (issue #133). */
     titleRepairTracker?: TitleRepairTracker,
+    /** see {@link onEntriesAppended} — optional, feature wiring (issue #158). */
+    onEntriesAppended?: (entries: ConversationEntry[]) => void,
   ) {
     super(model);
     this.ctx = ctx;
@@ -123,6 +133,7 @@ export class ControllerAgentBase extends BaseAgent {
     this.recorder = recorder;
     this.readBudget = readBudget;
     this.titleRepairTracker = titleRepairTracker;
+    this.onEntriesAppended = onEntriesAppended;
     this.tools = recordToolCalls(
       readBudget !== undefined ? wrapReadBudget(tools, readBudget) : tools,
       recorder,

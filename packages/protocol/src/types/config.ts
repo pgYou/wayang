@@ -2,6 +2,8 @@
 
 import type { AcpTimeouts, AcpCapabilities } from './acp';
 import { promptTextProblem, PROMPT_MAX_BYTES } from './prompts';
+import { isReasoningEffort, modelReasoningProblem, type ModelReasoning, type ReasoningEffort } from './reasoning-effort';
+import { requestParamsProblem, type RequestParams } from './request-params';
 
 /**
  * LLM tool-choice mode passed through to the provider (OpenAI `tool_choice`).
@@ -21,6 +23,8 @@ export type ToolChoice = 'auto' | 'required' | 'none';
  * are this model's own settings.
  */
 export interface ModelConfig {
+  /** An inline binding left by deleting a named model. Never usable for inference. */
+  removedModelKey?: string;
   /** Key of `providers` this model runs on. */
   provider: string;
   /** Model name sent to the provider (the OpenAI `model` field). */
@@ -35,6 +39,12 @@ export interface ModelConfig {
   maxOutputTokens?: number;
   /** Sampling temperature for this model. Optional. */
   temperature?: number;
+  /**
+   * Reasoning levels this model offers and what each one sends (#153
+   * follow-up). Each half overrides the built-in recommendation independently;
+   * omitted entirely = the recommendation (no levels for an unregistered ID).
+   */
+  reasoning?: ModelReasoning;
 }
 
 /**
@@ -226,7 +236,7 @@ export interface WorkerConfig {
  *
  * Neither mode can make a sensitive hit pass without review: the sensitive list
  * outranks every allow rule (workspace, task `allowedDirs`, config
- * `allowedDirs` / `autoAllowRoots`), so the only choice is "ask or refuse".
+ * `globalAllowedDirs`), so the only choice is "ask or refuse".
  */
 export type SensitiveMode = 'ask' | 'deny';
 
@@ -249,10 +259,15 @@ export type ApprovalMemoryMode = 'task' | 'off';
  * home directory.
  */
 export interface PermissionConfig {
-  /** Directories always allowed, for both reads and writes. */
-  allowedDirs?: string[];
-  /** Extra roots auto-allowed (no approval prompt). */
-  autoAllowRoots?: string[];
+  /**
+   * Directories every worker may read and write without approval, in every task
+   * — the global counterpart of a task's own `allowedDirs` (add_task), which
+   * grants the same access to ONE task only. Both are path-level grants only:
+   * what a command DOES (exec, network, destructive…) is still judged on top of
+   * them. Replaces the two equivalent keys `allowedDirs` / `autoAllowRoots`
+   * (issue #163): hosts fold both into this key once at their config entry.
+   */
+  globalAllowedDirs?: string[];
   /**
    * Extra sensitive directories, appended to the built-in sensitive list
    * (which cannot be removed). Reads AND writes there ask for approval, or are
@@ -297,8 +312,9 @@ export interface LoggingConfig {
 /**
  * The canonical configuration (issue #88 and later). Pre-#88 spellings — the
  * provider `endpoint` alias and default-model fields, the `controller.provider`
- * / `worker.provider` key binding, `permission.deniedDirs` — are not part of
- * this type: hosts translate them once at their config entry
+ * / `worker.provider` key binding, `permission.deniedDirs` — and the retired
+ * `permission.allowedDirs` / `permission.autoAllowRoots` (issue #163) are not
+ * part of this type: hosts translate them once at their config entry
  * (`normalizeConfig`, config-normalize.ts), and core refuses any config that
  * still carries one (`validateCanonicalConfig`).
  */
@@ -319,11 +335,34 @@ export interface WayangConfig {
      * so it takes effect on the next start. Blank counts as unset.
      */
     prompt?: string;
+    /**
+     * Reasoning level for the controller's model calls (issue #153): what the
+     * bound model sends for that level — `reasoning_effort` for most, a
+     * thinking switch for some (the model's `reasoning`, see `ModelConfig`).
+     * Role-level, not a property of the model entry — controller and worker
+     * may pick their own even when bound to the same entry. Unset = not sent.
+     * Validated as a label; whether the model offers
+     * the level is the model's call (desktop lists the model's levels).
+     */
+    reasoningEffort?: ReasoningEffort;
+    /**
+     * Extra request-body fields for the controller's model calls: merged
+     * verbatim into the OpenAI-compatible request body, ON TOP of what the SDK
+     * builds — a same-named key here wins over Wayang's own temperature, max
+     * output and `reasoning_effort`. Role-level like `reasoningEffort`; unset =
+     * nothing extra is sent. The endpoint's own error shows when it rejects a
+     * field.
+     */
+    requestParams?: RequestParams;
   };
   worker: {
     /** Model reference (a `models` key, `"provider/name"`, or inline object). */
     model?: ModelRef;
     maxConcurrency: number;
+    /** Reasoning effort for puppet workers — same contract as `controller.reasoningEffort`. */
+    reasoningEffort?: ReasoningEffort;
+    /** Extra request-body fields for puppet workers — same contract as `controller.requestParams`. */
+    requestParams?: RequestParams;
     /** Extra instructions for every puppet worker (issue #120) — same contract as `controller.prompt`. */
     prompt?: string;
     /**
@@ -573,6 +612,8 @@ export function validateConfig(config: WayangConfig): string | null {
     if (window !== undefined && !(Number.isInteger(window) && window > 0)) {
       return `models.${key}.contextWindowTokens must be a positive integer (got ${JSON.stringify(window)})`;
     }
+    const reasoningProblem = modelReasoningProblem(model.name, model.reasoning, `models.${key}.reasoning`);
+    if (reasoningProblem) return reasoningProblem;
   }
   // String refs must name a `models` entry or be a `"provider/name"`
   // composite; unknown names are rejected here (before any resolution) and
@@ -595,7 +636,7 @@ export function validateConfig(config: WayangConfig): string | null {
   if (permission !== undefined && permission !== null) {
     // `extraWorkspaceRoots` extends the add_task workspace boundary (issue
     // #77) and gets the same shape check as the directory lists.
-    const keys = ['allowedDirs', 'autoAllowRoots', 'sensitiveDirs', 'extraWorkspaceRoots'] as const;
+    const keys = ['globalAllowedDirs', 'sensitiveDirs', 'extraWorkspaceRoots'] as const;
     for (const key of keys) {
       const value = permission[key];
       if (value === undefined) continue;
@@ -631,6 +672,13 @@ export function validateConfig(config: WayangConfig): string | null {
   ] as const) {
     const promptProblem = promptTextProblem(section.prompt, `${at}.prompt`, PROMPT_MAX_BYTES);
     if (promptProblem) return promptProblem;
+    // Role-level reasoning effort (#153): a label checked on load
+    // and on every hot-update candidate. `null` is a value too — it fails the guard.
+    if (section.reasoningEffort !== undefined && !isReasoningEffort(section.reasoningEffort)) {
+      return `${at}.reasoningEffort must be a valid non-empty label (got ${JSON.stringify(section.reasoningEffort)})`;
+    }
+    const paramsProblem = requestParamsProblem(section.requestParams, `${at}.requestParams`);
+    if (paramsProblem) return paramsProblem;
   }
   return null;
 }

@@ -243,6 +243,8 @@ describe('Composer — the draft lives in the UI store', () => {
 
   it('entering another session empties the composer on screen', () => {
     mount();
+    // The first entry never resets (a restored draft belongs to it); the switch is what clears.
+    act(() => store.sessionView.enterSession('s-1'));
     act(() => type('只属于上一个会话'));
     act(() => store.sessionView.enterSession('s-2'));
     expect(sendText(editor())).toBe('');

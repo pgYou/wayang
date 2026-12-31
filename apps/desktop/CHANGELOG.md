@@ -2,6 +2,38 @@
 
 桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
+## v1.2.0 (未发布)
+
+1.2.0 共 13 个事项、17 条条目：Server 分阶段启动、连接握手与 `list_skills`（#145）；controller 对话页时间线虚拟列表（#146）；发送消息即时回显并按 UUID 去重（#158）；Markdown 表格长单元格换行（#143）；设置页提示词编辑体验（#161）；「最大并发」移入高级页运行参数与设置页文案整理（#163）；Controller / Puppet 思考强度及其后续扩展——更多模型预设、额外请求参数、自定义推理档位（#153，延续项 #169 / #170）；release 包屏蔽开发者快捷键（#164）；另有两项维护者直下、无 issue：对话正文字重 500、controller 派工指引补 worktree 场景。方案文档见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
+
+### 桌面端
+
+#### 问题修复
+
+- **发送后立即显示消息正文**。桌面端提前生成消息 UUID，排队和正式入库时更新同一行。Server 在入队前按会话和 UUID 去重，断线或重启后先核对已接收的消息，再用原 UUID 重试。详见 [#158 方案](../../docs/develop/desktop-v1.2.0/state-event-coalescing.md)
+- **会话里的 Markdown 表格不再截断**：assistant 正文（含 ask 面板）的表格长单元格改为换行完整显示，表格宽度仍封顶在正文列、装不下时横向滚动；短单元格外观不变。宿主提示词同步把「小表格」列进允许的基础 Markdown 语法（方案：[docs/develop/desktop-v1.2.0/markdown-table-wrap.md](../../docs/develop/desktop-v1.2.0/markdown-table-wrap.md)；#143）
+- **提示词放大编辑与输入框共享草稿，关闭弹框不再丢失未保存内容**：设置页 Controller / Puppet 卡与第三方 worker 表单的「提示词」放大弹框，此前「取消」、右上角 ×、Esc、点遮罩关闭都会把文字回滚到打开时的样子，弹框里改的内容随之丢失；现在弹框与输入框编辑的是同一份草稿，关闭只是关闭，改动原样留在输入框里（保存条随之出现）。「保存」仍提交到配置并在成功后自动关窗，失败时错误留在弹框、草稿不丢；弹框主按钮旁的「取消」改名为「关闭」（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）
+- **提示词末尾可以回车，保存不再去掉首尾换行**：设置页 Controller / Puppet 的提示词，此前在末尾敲的空行一敲就被还原（草稿与已保存值只差首尾空白时会被立刻对齐回去），保存时还会去掉首尾空白，所以底部加不了空行；现在所见即所存，首尾换行按得出来、留得住，原样写入配置，只含空白的提示词仍等于清空（恢复默认）。模型实际收到的注入文本不变（Wayang 在注入时仍会去掉首尾空白）；已保存的旧提示词不受影响（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）
+
+#### 体验优化
+
+- **对话正文默认字重调为 500**：controller 会话页与 worker 会话页的用户消息与 assistant 正文改为 medium（500），长段落更易读；markdown 标题 h1–h3 相应由 500 加重至 700 保持层级，代码与表格保持原字重（方案：[docs/develop/desktop-v1.2.0/list-font-weight-500.md](../../docs/develop/desktop-v1.2.0/list-font-weight-500.md)）
+- **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG
+- **设置页「最大并发」移入高级页「运行参数」，各面板 label 与说明整理**：「最大并发」从 Puppet 卡与「编辑 Puppet 默认参数」弹窗移到设置「高级」→「运行参数」（它是所有 worker 类型共用的全局并发槽位，保存即热生效，下次派发按新值）；高级页的「Tavily API Key」改名「网页搜索 API Key」；各面板 label 不再缀代码字段名（权限页「始终允许（allowedDirs）」等、下拉项「询问（ask）」等），下拉项改为人话（工具选择、权限模式、敏感目录策略、审批记忆）；不好懂的字段旁加 help 图标、悬停出一两句解释（高级页五个、额外请求参数、最大轮数、工具选择、能力标签、权限模式、审批记忆与目录、模型弹窗的上下文窗口 / 最大输出 / 推理档位 / 推理参数映射），自解释的（模型、名称、API Key、提示词——placeholder 已说明）和分区标题不加。设置页重组：原「权限」页整个并入「工作区」页（导航去掉「权限」）——「默认工作区」一节改名「工作区」，里面是带标签的「默认工作区」与「额外可用工作区」；「共享访问目录」「敏感目录」「敏感目录策略」「Skills 目录」同在「目录」一节（策略紧跟敏感目录、中间无分割线，两项不加说明）；「策略」（审批记忆）挪到「高级」页最顶端；返回按钮改「返回应用」。需重启生效的 toast 改为「「{label}」修改已保存，需要重启应用内核生效。」并在描述里列出配置项字段名（方案：[docs/develop/desktop-v1.2.0/concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md)；#163）
+- **权限配置 `allowedDirs` / `autoAllowRoots` 合并为 `globalAllowedDirs`**：两个键在 core 里是同一条规则（同一种包含判断、读写都放行），合并成一个；设置页由「始终允许」「自动允许根目录」两行合为「共享访问目录」一行。protocol / core 同步：旧键由 `normalizeConfig` 在配置入口折叠进新键，core 只认新键；桌面 ≤1.1 自己写下的旧键在读取时自动迁移并写回，CLI 配置文件不必手改（#163）
+- **设置页提示词输入框留白放宽**：Controller / Puppet / 第三方 worker 的「提示词」放大弹窗编辑面，内边距由 12/4px 放宽到 16/12px；页内四行文本域左边距由 12px 放宽到 16px。行高、四行高度、字节数与放大按钮位置不变（方案：[docs/develop/desktop-v1.2.0/prompt-editor-ux.md](../../docs/develop/desktop-v1.2.0/prompt-editor-ux.md)；#161）
+
+#### 功能迭代
+
+- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。新装技能或更改技能目录后，重启 Server 生效。Server 可停在配置就绪，桌面通过 RPC 浏览会话列表与最近消息预览。空白对话首次发送时才创建会话，打开历史对话时按需恢复，两者复用同一进程和连接。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)
+- **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）
+- **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「模型厂商默认」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到别的型号时，思考强度换成那个型号上次的设置（见下一条）。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）
+- **补全思考强度预设**。GLM-5.3-Flash 和 FlashX 可选 low、high、max，GLM-5.2 可选 none、high、max。补充 Kimi、阶跃、千问、豆包、DeepSeek 等模型和托管版本的档位，修正早期千问快照错误显示思考开关的问题。随桌面包内联生效。（#153）
+- **思考强度支持更多模型，没登记的模型可以自己写参数**：内置型号表新增 Kimi K3 系、MiniMax M3.1 / M4 系、阶跃 Step 5 系、xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系，这些模型可以直接在 Controller / Puppet 卡上下拉选思考强度。同时两张卡各新增「额外请求参数」：一段 JSON，原样发给厂商，两个角色绑同一个模型也可以各带各的参数，内置推荐覆盖不到的参数用它自己写。额外请求参数与温度、最大输出、思考强度重名时，以额外请求参数为准，设置页会提示哪些项被覆盖。角色换绑模型时，这两项不再沿用到新型号，改为恢复新型号上次用的设置，没有则清空，切回原型号自动还原；改绑不再弹确认框。此为 core / protocol 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-model-coverage.md)；延续 #153）
+- **自定义思考档位**：模型 ID 失焦后恢复上次编辑的档位和映射，弹窗内可以滚动。已删除的模型或档位在内置 Agent 设置中显示错误，重新选择后即可继续发送或派发。
+- **模型高级配置：推理档位与参数映射可以按模型设置**：模型的编辑弹窗新增可折叠的「高级配置」，可以添加和排序这个模型的推理档位、写每个档位发给厂商的请求字段（一段 JSON）；不写就用内置推荐，留空即沿用、写了即覆盖，定义一次两个角色共用。内置推荐补上腾讯混元、豆包 Seed 2.x、MiniMax-M3、小米 MiMo、讯飞星火与 Qwen 混合思考系列，这些模型现在可以直接在 Controller / Puppet 卡上选档位（关闭 / 开启），不必再手写额外请求参数。行为变化：档位发给厂商的字段现在跟着模型走，对该角色的所有请求生效，包括上下文压缩等内部调用（以前只有主循环带）。此为 core / protocol 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.0/reasoning-model-settings.md](../../docs/develop/desktop-v1.2.0/reasoning-model-settings.md)；延续 #153）
+- **release 包显式屏蔽开发者快捷键**：release 包由应用自身显式移除 Reload（⌘R / ⇧⌘R）、Toggle Developer Tools（⌥⌘I）等开发者快捷键与对应菜单项，并在主进程拦截 F5 / F12 等按键，不再依赖 Electron 的默认菜单行为；复制粘贴、缩放、全屏等常规快捷键不受影响，开发模式行为不变（方案：[docs/develop/desktop-v1.2.0/release-shortcut-blocking.md](../../docs/develop/desktop-v1.2.0/release-shortcut-blocking.md)；#164）
+
 ## v1.1.1 (2026-12-22)
 
 1.1.1 是桌面端的一次修复版本：手动压缩改成排队到本轮结束后执行，压缩按钮给出可点 / 「本轮结束后压缩」/ 「压缩中…」三种可见状态；压缩期间对话列表有「压缩中」标识、新消息不再阻塞，压缩完成后 Context% 与压缩行实时更新；「中间过程」分组的历时在轮次进行中实时走表；会话窗口分批扩容到 1000 条；对话页 markdown 链接交给系统浏览器打开；另有一批测试基建修复（e2e 断言跟进、CI 用例超时放宽）。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。

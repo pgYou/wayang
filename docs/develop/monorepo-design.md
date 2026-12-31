@@ -148,13 +148,15 @@ protocol ◀── shared ◀── core ◀──┬── cli（apps）
 | 方法 | 负载（字段白名单） |
 |---|---|
 | `updateProvider(name, patch)` | `{baseURL?, apiKey?, type?}` |
-| `updateModel(name, patch)` | `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?}` |
+| `updateModel(name, patch)` | `{provider?, contextWindowTokens?, temperature?, maxOutputTokens?, reasoning?}`（`reasoning` 为模型的推理档位与映射，整体替换，#153 续篇） |
 | `addProvider(name, def)` | `{type, baseURL, apiKey}` |
-| `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?}` |
+| `addModel(name, def)` | `{provider, contextWindowTokens, temperature?, maxOutputTokens?, reasoning?}` |
 | `removeProvider(name)` | — |
 | `removeModel(name)` | — |
-| `updateControllerModel(model)` | — |
-| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?}` |
+| `updateControllerModel({model?, reasoningEffort?, requestParams?})` | `{model?, reasoningEffort?, requestParams?}`（至少一项；`reasoningEffort` / `requestParams` 为 role 级设置，#153） |
+| `updateWorkerSettings(patch)` | `{model?, maxConcurrency?, toolChoice?, reasoningEffort?, requestParams?}` |
+
+Controller 和 Puppet 的模型绑定、强度与额外请求参数共用 `RoleModelPatch`。同一角色改绑和改档合成一次请求。两条 RPC 中省略 `reasoningEffort` / `requestParams` 保留原值，显式传 `null` 删除该字段，传 `"none"` 则向模型发送该档位；`requestParams` 传对象即整体替换（不深合并）。落盘配置禁止 `null`。
 
 第三方 agent 定义（workers 节点）不纳入 alpha 热更范围，记为后续扩展。
 

@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { ConfigUpdateService, removeProviderBlockers, removeModelBlockers, applyConfigUpdate } from '@/services/config/config-update';
-import { parseConfigUpdateRequest, type WayangConfig } from '@wayang-ai/protocol';
+import { parseConfigUpdateRequest, type ModelReasoning, type WayangConfig } from '@wayang-ai/protocol';
 import { RpcError, RPC_ERROR } from '@wayang-ai/protocol/rpc/protocol';
 
 /**
@@ -121,6 +121,30 @@ describe('ConfigUpdateService: updateModel', () => {
     const service = new ConfigUpdateService(makeConfig());
     expect(rejectionOf(() => service.updateModel('ghost', { temperature: 1 })).reason).toBe('not-found');
   });
+
+  // #153 follow-up: a model's reasoning levels + map hot-update like the other
+  // model fields, replaced whole, and are validated before anything is written.
+  it('updateModel sets a model\'s reasoning whole, then replaces it on a later update', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const toggle: ModelReasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
+
+    service.updateModel('big', { reasoning: toggle });
+    expect(config.models!.big.reasoning).toEqual(toggle);
+
+    service.updateModel('big', { reasoning: { levels: [] } });
+    expect(config.models!.big.reasoning).toEqual({ levels: [] });
+    expect(config.models!.big.contextWindowTokens).toBe(200_000); // untouched
+  });
+
+  it('updateModel rejects a broken reasoning declaration and writes nothing', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const payload = rejectionOf(() => service.updateModel('big', { reasoning: { levels: ['low', 'high'], map: { low: { reasoning_effort: 'low' } } } }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('models.big.reasoning: level high has no entry in the reasoning map');
+    expect(config.models!.big).not.toHaveProperty('reasoning');
+  });
 });
 
 describe('ConfigUpdateService: addProvider / addModel — strict duplicates', () => {
@@ -234,7 +258,7 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
 
-    const result = service.updateControllerModel('big');
+    const result = service.updateControllerModel({ model: 'big' });
 
     expect(config.controller.model).toBe('big');
     expect(result.affected).toEqual([{ kind: 'controller', via: 'big', effective: 'next-turn' }]);
@@ -243,7 +267,7 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
   it('updateControllerModel rejects an unknown model key through the validator', () => {
     const config = makeConfig();
     const service = new ConfigUpdateService(config);
-    const payload = rejectionOf(() => service.updateControllerModel('ghost'));
+    const payload = rejectionOf(() => service.updateControllerModel({ model: 'ghost' }));
     expect(payload.reason).toBe('invalid');
     expect(payload.detail).toContain('controller.model');
     expect(config.controller.model).toBe('fast');
@@ -268,6 +292,146 @@ describe('ConfigUpdateService: updateControllerModel / updateWorkerSettings', ()
     expect(payload.reason).toBe('invalid');
     expect(config.worker.model).toBe('main/gpt');
     expect(config.worker.maxConcurrency).toBe(1);
+  });
+});
+
+// #153: role-level reasoning effort rides the two existing binding methods
+// (D5: extend both methods with an explicit null reset).
+describe('ConfigUpdateService: role-level reasoningEffort (#153)', () => {
+  it('updateControllerModel({reasoningEffort}) sets the effort and leaves the binding alone', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateControllerModel({ reasoningEffort: 'high' });
+
+    expect(config.controller.reasoningEffort).toBe('high');
+    expect(config.controller.model).toBe('fast');
+    expect(result.affected).toEqual([{ kind: 'controller', via: 'fast', effective: 'next-turn' }]);
+  });
+
+  it('updateControllerModel({model, reasoningEffort}) rebinds and sets the effort in one validated step', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateControllerModel({ model: 'big', reasoningEffort: 'low' });
+
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.reasoningEffort).toBe('low');
+    expect(result.affected).toEqual([{ kind: 'controller', via: 'big', effective: 'next-turn' }]);
+  });
+
+  it('keeps omitted values, then deletes both efforts without touching other fields', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'none' });
+    service.updateWorkerSettings({ reasoningEffort: 'high' });
+    service.updateControllerModel({ model: 'big' });
+    service.updateWorkerSettings({ maxConcurrency: 4 });
+    expect(config.controller.reasoningEffort).toBe('none');
+    expect(config.worker.reasoningEffort).toBe('high');
+
+    service.updateControllerModel({ model: 'fast', reasoningEffort: null });
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.reasoningEffort).toBe('high');
+    service.updateWorkerSettings({ reasoningEffort: null });
+    expect(config.worker).not.toHaveProperty('reasoningEffort');
+    expect(config.worker.maxConcurrency).toBe(4);
+  });
+
+  it('rejects invalid bindings without clearing either effort', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ reasoningEffort: 'high' });
+    service.updateWorkerSettings({ reasoningEffort: 'low' });
+    const bad = { model: 'ghost', reasoningEffort: null };
+    expect(() => service.updateControllerModel(bad)).toThrow();
+    expect(() => service.updateWorkerSettings(bad)).toThrow();
+    expect(config.controller.reasoningEffort).toBe('high');
+    expect(config.worker.reasoningEffort).toBe('low');
+  });
+
+  it('updateControllerModel rejects an effort with an invalid label and writes nothing (no partial write)', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    // Bypass the wire parser on purpose: the validator on the candidate is the
+    // last line of defence for hosts calling the service directly.
+    const payload = rejectionOf(() => service.updateControllerModel({ model: 'big', reasoningEffort: 'constructor' as never }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('controller.reasoningEffort must be a valid');
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller.reasoningEffort).toBeUndefined();
+  });
+
+  it('updateWorkerSettings({reasoningEffort}) sets the puppet effort next to the other settings', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    const result = service.updateWorkerSettings({ reasoningEffort: 'max' });
+
+    expect(config.worker.reasoningEffort).toBe('max');
+    expect(config.worker.model).toBe('main/gpt');
+    expect(result.affected).toEqual([{ kind: 'worker', via: 'main/gpt', effective: 'next-spawn' }]);
+  });
+
+  it('updateWorkerSettings rejects an effort with an invalid label and leaves the live config untouched', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    const payload = rejectionOf(() => service.updateWorkerSettings({ maxConcurrency: 5, reasoningEffort: 7 as never }));
+    expect(payload.reason).toBe('invalid');
+    expect(payload.detail).toContain('worker.reasoningEffort must be a valid');
+    expect(config.worker.maxConcurrency).toBe(1);
+    expect(config.worker.reasoningEffort).toBeUndefined();
+  });
+
+  it('a later effort-only update keeps the previously set binding', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ model: 'big', reasoningEffort: 'low' });
+
+    service.updateControllerModel({ reasoningEffort: 'high' });
+
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.reasoningEffort).toBe('high');
+  });
+});
+
+// #153 follow-up: a role's extra request-body fields ride the same two
+// methods — omit keeps, null deletes, an object replaces whole.
+describe('ConfigUpdateService: role-level requestParams', () => {
+  it('sets, replaces whole and deletes — each role on its own', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+    service.updateControllerModel({ requestParams: { enable_thinking: false, top_k: 5 } });
+    service.updateWorkerSettings({ requestParams: { thinking: { type: 'disabled' } } });
+    expect(config.controller.requestParams).toEqual({ enable_thinking: false, top_k: 5 });
+    expect(config.worker.requestParams).toEqual({ thinking: { type: 'disabled' } });
+
+    // A later object replaces the previous one — it is not merged into it.
+    service.updateControllerModel({ model: 'big', requestParams: { reasoning_effort: 'low' } });
+    expect(config.controller.model).toBe('big');
+    expect(config.controller.requestParams).toEqual({ reasoning_effort: 'low' });
+
+    service.updateControllerModel({ requestParams: null });
+    expect(config.controller).not.toHaveProperty('requestParams');
+    expect(config.controller.model).toBe('big');
+    expect(config.worker.requestParams).toEqual({ thinking: { type: 'disabled' } });
+  });
+
+  it('rejects a request-structure key or a non-object and leaves the live config untouched', () => {
+    const config = makeConfig();
+    const service = new ConfigUpdateService(config);
+
+    // Bypass the wire parser on purpose: the validator on the candidate is the
+    // last line of defence for hosts calling the service directly.
+    const controller = rejectionOf(() => service.updateControllerModel({ model: 'big', requestParams: { messages: [] } }));
+    expect(controller.reason).toBe('invalid');
+    expect(controller.detail).toContain('controller.requestParams must not override "messages"');
+    expect(config.controller.model).toBe('fast');
+    expect(config.controller).not.toHaveProperty('requestParams');
+
+    const worker = rejectionOf(() => service.updateWorkerSettings({ requestParams: 'x' as never }));
+    expect(worker.detail).toContain('worker.requestParams must be an object');
   });
 });
 

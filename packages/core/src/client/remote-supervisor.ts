@@ -94,7 +94,8 @@ export class RemoteSupervisor {
         if (sig.source !== 'user' || sig.type !== 'input') {
           throw new Error('RemoteSupervisor.signalQueue.enqueue only supports user input signals; use dedicated RPC commands');
         }
-        void this.rpc.request(METHOD.SUBMIT_INPUT, { text: (sig.payload as { text: string }).text })
+        const { text, uuid } = sig.payload as { text: string; uuid?: string };
+        void this.rpc.request(METHOD.SUBMIT_INPUT, uuid === undefined ? { text } : { text, uuid })
           .catch(() => { /* server relays errors via signals */ });
       },
     });

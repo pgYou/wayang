@@ -3,6 +3,10 @@
 export type { ProviderConfig, ModelConfig, ModelRef, WayangConfig, WorkerConfig, WorkerType, AcpProtocolConfig, ToolChoice, PermissionConfig, SensitiveMode, LoggingConfig } from './config';
 export { validateConfig, workerEntryProblem, collectWorkerWarnings, WORKER_TYPES } from './config';
 
+// --- Extra request-body fields (#153 follow-up): role-level `requestParams` + its validator ---
+export type { JsonValue, RequestParams } from './request-params';
+export { REQUEST_PARAMS_RESERVED_KEYS, requestParamsProblem } from './request-params';
+
 // --- Prompt injection (issue #120): the one injection an agent's built-in prompt gets, its merge rule, and the host's config-entry merge ---
 export type { PromptInjection } from './prompts';
 export { PROMPT_MAX_BYTES, PROMPT_APPEND_MAX_BYTES, applyPromptInjection, promptTextProblem, utf8ByteLength } from './prompts';
@@ -11,7 +15,7 @@ export { withHostPrompts } from './host-prompts';
 
 // --- Config normalization (legacy spellings → canonical shape; hosts call it at their config entry) ---
 export type { NormalizeConfigResult } from './config-normalize';
-export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig } from './config-normalize';
+export { normalizeConfig, findLegacyConfigKeys, validateCanonicalConfig, LEGACY_GLOBAL_ALLOWED_DIRS_KEYS } from './config-normalize';
 
 // --- Config hot-update (monorepo-design 4.1 运行时热更) ---
 export type {
@@ -20,6 +24,7 @@ export type {
   ProviderDefinition,
   ModelDefinition,
   WorkerSettingsPatch,
+  RoleModelPatch,
   ConfigUpdateRequest,
   ConfigUpdateMethod,
   ConfigUpdateAffected,
@@ -29,6 +34,21 @@ export type {
   BindingSite,
 } from './config-update';
 export { parseConfigUpdateRequest, isConfigUpdateMethod, bindingSites, modelRefProvider, modelRefKey } from './config-update';
+
+// --- Reasoning effort (#153): role-level `reasoningEffort` vocabulary, the built-in recommendation and a model's reasoning spec ---
+export type { ReasoningEffort, ReasoningLevelMap, ModelReasoning, ReasoningSpec } from './reasoning-effort';
+export {
+  REASONING_EFFORTS,
+  isReasoningEffort,
+  reasoningEffortRank,
+  REASONING_EFFORT_MODELS,
+  reasoningEffortsFor,
+  REASONING_EFFORT_MAPS,
+  reasoningMapFor,
+  passthroughReasoningEffort,
+  resolveReasoning,
+  modelReasoningProblem,
+} from './reasoning-effort';
 
 export type {
   ConversationEntry,
@@ -88,7 +108,7 @@ export type {
   MessageUndeliveredSignalPayload,
   PreviousSessionTasksSignalPayload,
 } from './signal';
-export { getSignalField } from './signal';
+export { getSignalField, isMessageUuid, MESSAGE_UUID_PATTERN } from './signal';
 
 export type { StateEvent } from './state';
 

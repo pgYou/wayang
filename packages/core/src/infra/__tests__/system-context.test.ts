@@ -54,6 +54,37 @@ describe('SystemContext', () => {
     expect(ctx.maxConcurrency).toBe(3);
   });
 
+  // #153: the role-level effort is overlaid on the resolved model at the
+  // getters — controller and worker pick their own even on the same entry,
+  // and a hot-updated value is read on the next call.
+  it('overlays controller / worker reasoningEffort on the resolved models, re-reading the live config', () => {
+    const config: WayangConfig = structuredClone(testConfig);
+    const ctx = new SystemContext(config, 'test-session', '/tmp/wayang-test', undefined, paths);
+    expect(ctx.controllerModel.reasoningEffort).toBeUndefined();
+    expect(ctx.workerModel.reasoningEffort).toBeUndefined();
+
+    config.controller.reasoningEffort = 'high';
+    config.worker.reasoningEffort = 'low';
+
+    expect(ctx.controllerModel.modelName).toBe('claude-sonnet-4-20250514');
+    expect(ctx.controllerModel.reasoningEffort).toBe('high');
+    expect(ctx.workerModel.reasoningEffort).toBe('low');
+  });
+
+  // #153 follow-up: a role's extra request-body fields are overlaid the same
+  // way — the two roles carry their own even on the same entry.
+  it('overlays controller / worker requestParams independently, re-reading the live config', () => {
+    const config: WayangConfig = structuredClone(testConfig);
+    const ctx = new SystemContext(config, 'test-session', '/tmp/wayang-test', undefined, paths);
+    expect(ctx.controllerModel.requestParams).toBeUndefined();
+
+    config.controller.requestParams = { reasoning_effort: 'high' };
+    config.worker.requestParams = { enable_thinking: false };
+
+    expect(ctx.controllerModel.requestParams).toEqual({ reasoning_effort: 'high' });
+    expect(ctx.workerModel.requestParams).toEqual({ enable_thinking: false });
+  });
+
   it('should have abortController', () => {
     const ctx = new SystemContext(testConfig, 'test-session', '/tmp/wayang-test', undefined, paths);
 

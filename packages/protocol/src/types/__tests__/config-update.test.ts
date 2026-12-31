@@ -164,6 +164,22 @@ describe('parseConfigUpdateRequest: valid requests parse to the union', () => {
     if (req.method !== 'update_worker_settings') throw new Error('unexpected method');
     expect(req.patch.model).toEqual({ provider: 'openai', name: 'y' });
   });
+
+  // #153: reasoning effort is role-level, hot-updated through the existing
+  // methods — no ninth method (deviation from the spec's D5, see the PR).
+  it('update_controller_model carries reasoningEffort alone or with the binding', () => {
+    const alone = parseConfigUpdateRequest('update_controller_model', { reasoningEffort: 'high' });
+    expect(alone).toEqual({ method: 'update_controller_model', reasoningEffort: 'high' });
+
+    const both = parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: 'low' });
+    expect(both).toEqual({ method: 'update_controller_model', model: 'big', reasoningEffort: 'low' });
+  });
+
+  it('update_worker_settings accepts reasoningEffort in its whitelist', () => {
+    const req = parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: 'max' } });
+    if (req.method !== 'update_worker_settings') throw new Error('unexpected method');
+    expect(req.patch.reasoningEffort).toBe('max');
+  });
 });
 
 // --- Parser: whitelist enforcement ---------------------------------------
@@ -188,15 +204,87 @@ describe('parseConfigUpdateRequest: the schema is the field whitelist', () => {
     expect(() => parseConfigUpdateRequest('add_provider', { name: 'p', def: { type: 'anthropic', baseURL: 'http://x', apiKey: 'k' } })).toThrow(/type/);
   });
 
+  it('keeps an explicit null for effort resets on both RPCs, distinct from none and omission', () => {
+    for (const reasoningEffort of [null, 'none']) {
+      expect(parseConfigUpdateRequest('update_controller_model', { reasoningEffort }))
+        .toEqual({ method: 'update_controller_model', reasoningEffort });
+      expect(parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort } }))
+        .toEqual({ method: 'update_worker_settings', patch: { reasoningEffort } });
+    }
+    expect(() => parseConfigUpdateRequest('update_controller_model', { model: null })).toThrow(RpcError);
+    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { toolChoice: null } })).toThrow(RpcError);
+  });
+
+  it('rejects a reasoningEffort with a reserved key on either method (#153)', () => {
+    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: '__proto__' })).toThrow(RpcError);
+    expect(() => parseConfigUpdateRequest('update_controller_model', { reasoningEffort: '__proto__' })).toThrow(/reasoningEffort/);
+    expect(() => parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: 7 })).toThrow(/reasoningEffort/);
+    expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { reasoningEffort: '__proto__' } })).toThrow(/reasoningEffort/);
+    // A present-but-undefined effort is "not set": the binding alone still parses.
+    expect(parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: undefined })).toEqual({
+      method: 'update_controller_model',
+      model: 'big',
+    });
+  });
+
   it('rejects missing required fields per method', () => {
     expect(() => parseConfigUpdateRequest('update_provider', { patch: { apiKey: 'k' } })).toThrow(/name/);
     expect(() => parseConfigUpdateRequest('update_provider', { name: 'p' })).toThrow(/patch/);
     expect(() => parseConfigUpdateRequest('add_provider', { name: 'p', def: { type: 'openai-compatible', baseURL: 'http://x' } })).toThrow(/apiKey/);
     expect(() => parseConfigUpdateRequest('add_model', { name: 'm', def: { provider: 'p', name: 'x' } })).toThrow(/contextWindowTokens/);
     expect(() => parseConfigUpdateRequest('remove_provider', {})).toThrow(/name/);
-    expect(() => parseConfigUpdateRequest('update_controller_model', {})).toThrow(/model/);
+    expect(() => parseConfigUpdateRequest('update_controller_model', {})).toThrow(/model.*reasoningEffort/);
     expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: {} })).toThrow(/at least one field/);
     expect(() => parseConfigUpdateRequest('update_provider', { name: 'p', patch: {} })).toThrow(/at least one field/);
+  });
+
+  // Role-level requestParams rides the same two methods as the effort.
+  it('carries requestParams on both role methods: an object replaces, null clears', () => {
+    const params = { enable_thinking: false, thinking: { type: 'disabled' } };
+    expect(parseConfigUpdateRequest('update_controller_model', { requestParams: params })).toEqual({
+      method: 'update_controller_model',
+      requestParams: params,
+    });
+    expect(parseConfigUpdateRequest('update_controller_model', { model: 'big', reasoningEffort: null, requestParams: null })).toEqual({
+      method: 'update_controller_model',
+      model: 'big',
+      reasoningEffort: null,
+      requestParams: null,
+    });
+    expect(parseConfigUpdateRequest('update_worker_settings', { patch: { requestParams: params } })).toEqual({
+      method: 'update_worker_settings',
+      patch: { requestParams: params },
+    });
+  });
+
+  it('rejects a requestParams that is not an object on either method', () => {
+    for (const bad of ['x', 7, true, []]) {
+      expect(() => parseConfigUpdateRequest('update_controller_model', { requestParams: bad })).toThrow(/requestParams/);
+      expect(() => parseConfigUpdateRequest('update_worker_settings', { patch: { requestParams: bad } })).toThrow(/requestParams/);
+    }
+    // An empty object is a valid shape (it sends nothing) and still counts as "set".
+    expect(parseConfigUpdateRequest('update_controller_model', { requestParams: {} })).toEqual({
+      method: 'update_controller_model',
+      requestParams: {},
+    });
+  });
+
+  // A model's reasoning levels + map ride the two model methods (shape only here).
+  it('carries a model\'s `reasoning` on update_model and add_model, and rejects a non-object', () => {
+    const reasoning = { levels: ['disabled', 'enabled'], map: { disabled: { enable_thinking: false }, enabled: { enable_thinking: true } } };
+    expect(parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning } })).toEqual({ method: 'update_model', name: 'm', patch: { reasoning } });
+    const def = { provider: 'p', name: 'x', contextWindowTokens: 1, reasoning };
+    expect(parseConfigUpdateRequest('add_model', { name: 'm', def })).toEqual({ method: 'add_model', name: 'm', def });
+    // `{}` is a valid shape (nothing overridden) and still counts as "set".
+    expect(parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning: {} } })).toEqual({
+      method: 'update_model',
+      name: 'm',
+      patch: { reasoning: {} },
+    });
+    for (const bad of ['x', 7, true, []]) {
+      expect(() => parseConfigUpdateRequest('update_model', { name: 'm', patch: { reasoning: bad } })).toThrow(/reasoning/);
+      expect(() => parseConfigUpdateRequest('add_model', { name: 'm', def: { ...def, reasoning: bad } })).toThrow(/reasoning/);
+    }
   });
 
   it('rejects a non-config-update method outright', () => {

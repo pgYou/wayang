@@ -1,5 +1,7 @@
 // --- Conversation Entry (JSONL record) ---
 
+import type { ReasoningEffort } from './reasoning-effort';
+
 // --- Enums ---
 
 /** Conversation entry type discriminator. */
@@ -225,6 +227,8 @@ export interface AssistantEntry extends ConversationEntryEnvelope {
     model?: string;
     temperature?: number;
     maxOutputTokens?: number;
+    /** Reasoning effort this step ran with (#153) — omitted when none was sent. */
+    reasoningEffort?: ReasoningEffort;
   };
   /** Timing of this step (best effort from the SDK; firstTokenAt is approximate for streams). */
   timing?: {

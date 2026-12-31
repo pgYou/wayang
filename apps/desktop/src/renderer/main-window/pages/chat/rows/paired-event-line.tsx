@@ -1,3 +1,5 @@
+import { useNavigation } from '../timeline-navigation';
+import { useRowExpansion } from '../use-row-expansion';
 import { useState, type ReactNode } from 'react';
 import { ArrowUpIcon, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/renderer/shared/components/ui/badge';
@@ -47,12 +49,13 @@ export interface PairEventRowProps {
   summary?: ReactNode;
   /** 请求行的锚点键（pairKey）：回应行的跳转锚点据此找到这一行。 */
   pairKey?: string;
+  expansionKey?: string;
   /** 展开卡的内容。 */
   children: ReactNode;
 }
 
-export function PairEventRow({ testId, cardTestId, state, Lead, verb, emoji, noun, summary, pairKey, children }: PairEventRowProps) {
-  const [open, setOpen] = useState(false);
+export function PairEventRow({ testId, cardTestId, state, Lead, verb, emoji, noun, summary, pairKey, expansionKey, children }: PairEventRowProps) {
+  const [open, setOpen] = useRowExpansion(expansionKey);
   const look = STATE[state];
   return (
     <div className="wayang-paired-event flex flex-col" data-pair={pairKey}>
@@ -201,12 +204,20 @@ function endFlash(row: HTMLElement): void {
 
 /** 回应行展开卡里的跳转锚点：点一下回到被回应的那一行。 */
 export function PairJump({ target, label, testId }: { target: string; label: string; testId: string }) {
+  const navigation = useNavigation();
   const stopFollowing = useStopFollowing();
   const jump = (): void => {
     // 与轮次导航的圆点跳转同一套判空：目标锚点已不在列表里（如被上下文压缩掉）就整条 no-op。
     // 否则锁置下了、列表却没动——回底按钮亮了，视线还停在原地。
     const row = findPairRow(target);
-    if (!row) return;
+    if (!row) {
+      navigation?.current?.revealPair?.(target);
+      navigation?.current?.jump('pair', target, () => {
+        const mounted = findPairRow(target);
+        if (mounted) locatePair(mounted);
+      });
+      return;
+    }
     // 同轮次导航：点回跳就是离开底部，先停掉吸底跟随再定位。locatePair 可能要等所在的 signal
     // 组展开（动画）才真正 scrollIntoView——现在就置锁，期间到达的流式片段也不会把列表压回底部。
     stopFollowing();

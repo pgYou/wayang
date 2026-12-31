@@ -23,7 +23,7 @@ import type { HostPromptText } from '@wayang-ai/protocol';
 
 /** 回复的排版：桌面把 controller 的正文按 Markdown 渲染，所以允许克制地用基础语法。 */
 const MARKDOWN_STYLE =
-  'Your output is rendered as Markdown. You may use basic Markdown formatting (bold, inline code, code blocks, short lists) where it makes the text easier to read, but use it sparingly and keep replies brief. Do not use headings (`#`).';
+  'Your output is rendered as Markdown. You may use basic Markdown formatting (bold, inline code, code blocks, short lists, small tables) where it makes the text easier to read, but use it sparingly and keep replies brief. Do not use headings (`#`).';
 
 /**
  * skill 引用（issue 128 2.5）：composer 里选中的 skill 在消息里写成 `@skill 名字`，

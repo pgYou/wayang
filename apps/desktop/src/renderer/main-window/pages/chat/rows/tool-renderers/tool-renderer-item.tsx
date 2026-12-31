@@ -1,4 +1,5 @@
-import { useContext, useState } from 'react';
+import { useRowExpansion } from '../../use-row-expansion';
+import { useContext } from 'react';
 import { Loader2Icon } from 'lucide-react';
 import { Collapse } from '@/renderer/shared/components/ui/collapse';
 import { cn } from '@/renderer/shared/lib/cn';
@@ -26,7 +27,7 @@ const LEAD_COLOR: Record<PairedTool['status'], string> = {
 };
 
 export function ToolRendererItem({ tool, renderer }: { tool: PairedTool; renderer: ToolRenderer }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRowExpansion(tool.id);
   // 会话锚点（工作区根 + 用户 home）经 context 注入（chat-area / worker-conversation 各
   // Provider 一个值）：范围字段按根补全相对入参与缺省、按 home 展开 `~` 入参；锚点未取回时
   // 是 undefined，字段退「原样标注」分支。

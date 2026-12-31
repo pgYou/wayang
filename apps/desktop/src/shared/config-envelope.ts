@@ -11,7 +11,14 @@
  * section for future host preferences (theme, window settings).
  */
 
-import { findLegacyConfigKeys, validateConfig, workerEntryProblem, type WayangConfig } from '@wayang-ai/protocol';
+import {
+  LEGACY_GLOBAL_ALLOWED_DIRS_KEYS,
+  findLegacyConfigKeys,
+  normalizeConfig,
+  validateConfig,
+  workerEntryProblem,
+  type WayangConfig,
+} from '@wayang-ai/protocol';
 
 /** Envelope schema version this build reads and writes. */
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -86,6 +93,9 @@ export function validateOrReject(config: WayangConfig, label: string): void {
  * 静默兼容。与 core 准入（validateCanonicalConfig）同一个条件，只是报错
  * 文案面向桌面用户。
  *
+ * 唯一的例外是桌面自己早期版本写下的两个键（见 readConfigEnvelope）：那不是
+ * 外来文件，读取时迁移，不走到这里。
+ *
  * 先于 validateOrReject 调用：validateConfig 只认规范格式，旧版配置若先过
  * 结构校验，报出来的是「缺 baseURL」而不是「含旧版键、请重新导入」。
  */
@@ -111,13 +121,27 @@ export function isEnvelopeLike(value: unknown): value is { schemaVersion: unknow
   );
 }
 
+/** 读取一个 envelope 的结果：配置本体 + 读取时迁移掉的旧键（空 = 文件本来就是规范格式）。 */
+export interface ReadConfigEnvelopeResult {
+  envelope: ConfigEnvelope;
+  migratedKeys: string[];
+}
+
 /**
  * Parse + validate one envelope: schema version must be exactly the one this
  * build speaks, and the embedded `wayangConfig` must be canonical (no legacy
  * key — see assertCanonicalConfig, checked FIRST) and pass `validateConfig`.
  * Throws with a precise message on any rejection.
+ *
+ * Before that strictness applies, the two keys this app's own earlier builds
+ * wrote are folded: `permission.allowedDirs` / `autoAllowRoots` became
+ * `permission.globalAllowedDirs` (issue #163) — a file written by desktop ≤1.1
+ * is not a foreign file, so it is migrated here (protocol `normalizeConfig`,
+ * the one place the merge rule lives) rather than rejected. Every OTHER legacy
+ * key (the CLI's pre-#88 spellings) is still rejected as before: the migration
+ * runs only when nothing else is legacy.
  */
-export function parseConfigEnvelope(raw: string): ConfigEnvelope {
+export function readConfigEnvelope(raw: string): ReadConfigEnvelopeResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -137,7 +161,37 @@ export function parseConfigEnvelope(raw: string): ConfigEnvelope {
       ? (parsed.desktop as Record<string, unknown>)
       : {};
   const config = parsed.wayangConfig as WayangConfig;
-  assertCanonicalConfig(config, 'wayangConfig in envelope');
-  validateOrReject(config, 'wayangConfig in envelope');
-  return { schemaVersion: CONFIG_SCHEMA_VERSION, wayangConfig: config, desktop };
+  const { config: migrated, migratedKeys } = migrateSelfWrittenLegacyKeys(config);
+  assertCanonicalConfig(migrated, 'wayangConfig in envelope');
+  validateOrReject(migrated, 'wayangConfig in envelope');
+  return { envelope: { schemaVersion: CONFIG_SCHEMA_VERSION, wayangConfig: migrated, desktop }, migratedKeys };
+}
+
+/** `readConfigEnvelope` without the migration bookkeeping — for callers that only need the envelope. */
+export function parseConfigEnvelope(raw: string): ConfigEnvelope {
+  return readConfigEnvelope(raw).envelope;
+}
+
+/**
+ * Fold the keys this app itself wrote before issue #163 (`permission.allowedDirs`
+ * / `autoAllowRoots` → `globalAllowedDirs`). Runs only when they are the ONLY
+ * legacy keys present — anything else legacy stays for assertCanonicalConfig to
+ * reject. A broken top level is left for validateOrReject to report.
+ */
+function migrateSelfWrittenLegacyKeys(config: WayangConfig): { config: WayangConfig; migratedKeys: string[] } {
+  const selfWritten: readonly string[] = LEGACY_GLOBAL_ALLOWED_DIRS_KEYS;
+  let legacyKeys: string[];
+  try {
+    legacyKeys = findLegacyConfigKeys(config);
+  } catch {
+    return { config, migratedKeys: [] };
+  }
+  const own = legacyKeys.filter((key) => selfWritten.includes(key));
+  if (own.length === 0 || own.length !== legacyKeys.length) return { config, migratedKeys: [] };
+  try {
+    return { config: normalizeConfig(config).config, migratedKeys: own };
+  } catch {
+    // normalizeConfig assumes a well-shaped top level; let validateOrReject report it instead.
+    return { config, migratedKeys: [] };
+  }
 }
