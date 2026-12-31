@@ -622,7 +622,7 @@ describe('config hot-update over RPC — reasoningEffort (#153)', () => {
     try {
       // Turn 1 — no effort configured: nothing on the wire.
       await submit(client, 'turn one');
-      await wait('turn 1 done', () => conversation().includes('plain turn.'), 30_000);
+      await wait('turn 1 done', () => conversation().includes('plain turn.'));
       const turn1 = since(providerA, a0).filter((body) => isControllerRequest(body as never));
       expect(turn1).toHaveLength(1);
       expect('reasoning_effort' in turn1[0]!).toBe(false);
@@ -664,7 +664,7 @@ describe('config hot-update over RPC — reasoningEffort (#153)', () => {
       await submit(client, 'run the task');
       await waitTasksCompleted(client, 1);
       await wait('controller wake turn after completion', () =>
-        since(providerA, a1).filter((body) => isControllerRequest(body as never)).length >= 3, 30_000);
+        since(providerA, a1).filter((body) => isControllerRequest(body as never)).length >= 3);
 
       const after = since(providerA, a1);
       const controllerBodies = after.filter((body) => isControllerRequest(body as never));
