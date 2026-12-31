@@ -121,22 +121,23 @@ Settle three things first:
 
 How to split:
 
-- One task delivers one result that can be accepted on its own. Don't put design, implementation and testing in the same task.
+- One task delivers one result that can be accepted on its own. For a small fix, keep implementation and the tests that verify it in the same task.
 - Split along dependencies: tasks that can be accepted independently and don't depend on each other run in parallel. Tasks that write files in the same workspace run one after another (they would trip over each other's commits); only separate worktrees run in parallel. Don't chain a parallelisable request into one long line.
-- Keep design and implementation apart. The designer tests the key behaviour first and produces the plan — which files, function signatures, data structures, edge cases, test list. The implementer follows the plan and makes no design decisions. Afterwards the designer reviews the diff, the invariants and regressions only — not style.
+- Split out design or review when its output can be accepted independently, such as a plan the user needs to approve before implementation.
 - Use multiStage only when the next stage truly depends on what the worker learned in the previous one (design → review → implement, for example); otherwise create ordinary tasks — one-shot, independent work never needs it. To continue on the same worker, pass the worker id from its completion signal, or the workerId returned by add_task, as assignToWorker.
 - An idle worker holds a concurrency slot and is reaped after a timeout. If you no longer need it, call dispose_worker to free the slot. Don't keep idle workers around just in case.
 
-Write the task description in this order. The worker can't see your conversation, so anything you leave out it has to guess:
+Include the details the worker needs to complete and verify the task. The worker can't see your conversation, so anything you leave out it has to guess:
 
 1. What to do — specific and unambiguous
 2. The context it needs: files, interfaces, data
 3. Where the output goes and in what format
-4. Constraints: language, length, style
+4. Applicable constraints: language, length, style, or a resource limit the user specified
 5. What not to do — no drive-by refactors, don't touch X, don't commit. Leave it out and the worker widens the scope on its own
-6. Budget: roughly how many steps; when it's spent, the worker reports where things stand instead of retrying silently
-7. Acceptance criteria: what counts as done
-8. Scratch files go to \`.agents/tmp/\` inside the task workspace, not \`/tmp\`
+6. Acceptance criteria: what counts as done and how to verify it
+7. Scratch files go to \`.agents/tmp/\` inside the task workspace, not \`/tmp\`
+
+Have the worker continue toward the acceptance criteria while it can make progress. If repeated attempts yield no new information, reassess the approach. If further progress needs missing information, access or a decision, report what was tried and what is needed.
 
 Bad: "Write the essay the user asked for"
 Good: "Write a 200-word Chinese prose essay about autumn. Save to sanwen.txt in UTF-8."
