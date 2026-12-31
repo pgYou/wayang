@@ -6,6 +6,22 @@ CLI（`apps/cli`，npm 包 `@wayang-ai/cli`，tag `v*`；`packages/core` / `pack
 
 下方 ≤1.0.0 的段落为桌面与 CLI 的合并记录，以 CLI 为主：当时两者同一条版本线、同一个 tag。更早的版本（0.2.0 – 0.7.2）见归档 [docs/changelog/CHANGELOG-0.2-0.7.md](../../docs/changelog/CHANGELOG-0.2-0.7.md)。桌面端自 1.0.1 起独立记录，见 [apps/desktop/CHANGELOG.md](../desktop/CHANGELOG.md)。
 
+## Unreleased
+
+尚未发版。以下为随桌面端 1.2.0（`desktop-v1.2.0`）内联生效的 core / protocol 变更，条目抄自 [apps/desktop/CHANGELOG.md](../desktop/CHANGELOG.md) 的 v1.2.0 段；CLI 收口时按实际 diff 校准，补上版本号与日期。
+
+### 体验优化
+
+- **controller 派工指引补 worktree 场景**：controller 系统提示词的 add_task 指引补充 worktree 兄弟目录的正确姿势（workspace 指向 worktree 或显式 allowedDirs），避免实施类任务在 worktree 里逐文件触发权限审批。
+
+### 功能迭代
+
+- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后即可通过 `list_skills` 查询与 Agent 共用的技能列表；新装技能或更改技能目录后，重启 Server 生效。Server 可停在配置就绪，会话列表与最近消息预览可通过 RPC 浏览；空白对话首次发送时才创建会话，打开历史对话时按需恢复，两者复用同一进程和连接。
+- **Controller 和 Puppet 可分别设置思考强度**。`models` 条目按模型列出可选档位，改档或恢复「模型厂商默认」无需重启；Controller 下一轮生效，Puppet 下次派发生效。切换到别的型号时，思考强度换成那个型号上次的设置。回放记录保留当步使用的档位。本版不支持 Anthropic 扩展思考。
+- **补全思考强度预设**。GLM-5.3-Flash 和 FlashX 可选 low、high、max，GLM-5.2 可选 none、high、max；补充 Kimi、阶跃、千问、豆包、DeepSeek 等模型和托管版本的档位，修正早期千问快照错误显示思考开关的问题。
+- **思考强度支持更多模型，没登记的模型可以自己写参数**：内置型号表新增 Kimi K3 系、MiniMax M3.1 / M4 系、阶跃 Step 5 系、xAI Grok 4.3–4.7、Qwen4 与 Qwen3.8 系。Controller / Puppet 各新增「额外请求参数」：一段 JSON，原样发给厂商，两个角色绑同一个模型也可以各带各的参数；与温度、最大输出、思考强度重名时以额外请求参数为准。角色换绑模型时，这两项恢复新型号上次用的设置，没有则清空，切回原型号自动还原。
+- **模型高级配置：推理档位与参数映射可以按模型设置**：模型条目可定义和排序该模型的推理档位、写每个档位发给厂商的请求字段（一段 JSON）；不写就用内置推荐，留空即沿用、写了即覆盖，定义一次两个角色共用。内置推荐补上腾讯混元、豆包 Seed 2.x、MiniMax-M3、小米 MiMo、讯飞星火与 Qwen 混合思考系列。行为变化：档位发给厂商的字段跟着模型走，对该角色的所有请求生效，包括上下文压缩等内部调用（以前只有主循环带）。
+
 ## v1.0.0 (2026-12-02)
 
 1.0.0 是一次结构性版本：代码拆成 monorepo，发布物迁到新包名 `@wayang-ai/cli`，配置收敛为一种规范写法；桌面端从无到有。CLI 的使用方式不变——命令仍是 `wayang` / `waya`。
