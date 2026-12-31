@@ -205,6 +205,32 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     await host.stop();
   });
 
+  it("session 'latest' whose fork exits while the lookup is in flight rejects start (no sessionless ready on a dead connection)", async () => {
+    options.session = 'latest';
+    setup('manual');
+    const host = makeHost();
+    const pending = host.start();
+    servers[0].latestSession = 'latest-7';
+    vi.mocked(log.warn).mockClear();
+    let release!: () => void;
+    servers[0].latestSessionGate = new Promise<void>((resolve) => { release = resolve; });
+    servers[0].notifyReady();
+    // The lookup is pending when the child exits: the connection is gone, so
+    // the boot must fail like a pre-ready crash instead of reporting ready.
+    await vi.waitFor(() => expect(servers[0].latestSessionRequests).toBe(1));
+    servers[0].emitExit(1);
+    release();
+    await expect(pending).rejects.toThrow(/RPC transport closed/);
+    expect(statuses.map((s) => s.phase)).toEqual(['crashed']);
+    expect(host.currentPhase).toBe('fatal');
+    expect(host.currentSessionId).toBeUndefined();
+    expect(servers).toHaveLength(1);
+    // No subscription reached the dead fork and no wiring is left behind.
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    await expect(host.listSkills()).rejects.toThrow(/暂不可用/);
+    expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('lookup failed'), expect.anything());
+  });
+
   it('drops a stale snapshot slice if a newer event arrived during the read', async () => {
     setup();
     const host = makeHost();

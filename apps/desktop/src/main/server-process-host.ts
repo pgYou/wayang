@@ -422,29 +422,43 @@ export class ServerProcessHost {
       }
       throw new Error(`${error.message}\n${stderrTail()}\nServer-side logs: ${join(this.options.logDir, 'wayang.log')}`);
     });
-    if (dead || this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    // The fork is gone (exited) or no longer ours (a newer boot, a stop): nothing
+    // more may be published on it — tear it down and fail the boot, never fall
+    // back to a sessionless ready over a dead connection.
+    const superseded = (): boolean => dead || this.wiring !== wiring || this.stopping;
+    const abandon = async (error: unknown): Promise<never> => {
+      if (this.wiring === wiring) {
+        this.wiring = null;
+        await gracefulStop(wiring);
+      }
+      throw error;
+    };
+    if (superseded()) await abandon(new Error('Superseded server connection'));
     if (sessionArg.startsWith('resume:')) {
       try {
         await this.activate(wiring, sessionArg);
       } catch (error) {
-        if (this.wiring === wiring) {
-          this.wiring = null;
-          await gracefulStop(wiring);
-        }
-        throw error;
+        await abandon(error);
       }
     } else {
       // `latest` resumes the most recently active session when there is one;
       // otherwise (fresh install, lookup or activation failure) it boots
       // sessionless exactly like `new` — the startup default must never be fatal.
-      const resumeArg = sessionArg === 'latest' ? await this.latestResumeArg(wiring) : undefined;
+      const resumeArg = sessionArg === 'latest' ? await this.latestResumeArg(wiring).catch((error) => {
+        // Only a live connection may degrade to sessionless; a lookup that failed
+        // because the fork went away takes the boot down with it.
+        if (superseded()) return abandon(error);
+        this.hostLog.warn('latest session lookup failed — booting without a session', { error: String(error) });
+        return undefined;
+      }) : undefined;
+      if (superseded()) await abandon(new Error('Superseded server connection'));
       let activated = false;
       if (resumeArg) {
         try {
           await this.activate(wiring, resumeArg);
           activated = true;
         } catch (error) {
-          if (this.wiring !== wiring || this.stopping) throw error;
+          if (superseded()) await abandon(error);
           this.hostLog.warn('latest session could not be resumed — booting without a session', { resumeArg, error: String(error) });
           wiring.store?.dispose();
           wiring.store = undefined;
@@ -460,16 +474,11 @@ export class ServerProcessHost {
     return wiring;
   }
 
-  /** `resume:<id>` of the most recently active session; undefined when there is none or the lookup fails. */
+  /** `resume:<id>` of the most recently active session; undefined when there is none. Rejects when the lookup RPC fails. */
   private async latestResumeArg(wiring: ServerWiring): Promise<string | undefined> {
-    try {
-      // The server answers the bare session id (core lifecycle.test: 's1') or null.
-      const latest = await wiring.rpc.request<string | null>(METHOD.GET_LATEST_SESSION);
-      return latest ? `resume:${latest}` : undefined;
-    } catch (error) {
-      this.hostLog.warn('latest session lookup failed — booting without a session', { error: String(error) });
-      return undefined;
-    }
+    // The server answers the bare session id (core lifecycle.test: 's1') or null.
+    const latest = await wiring.rpc.request<string | null>(METHOD.GET_LATEST_SESSION);
+    return latest ? `resume:${latest}` : undefined;
   }
 
   private onUnexpectedExit(wiring: ServerWiring, code: number | null): void {
