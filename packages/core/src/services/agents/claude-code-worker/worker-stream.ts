@@ -277,12 +277,6 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
       };
     }
 
-    // A prompt handed over during the turn (the SDK pulls eagerly and the CLI
-    // parks it for the turn boundary) runs as the NEXT turn right now — the
-    // common multi-turn path. Reset the safety net for it; a message that only
-    // races in later is handled where the prompt iterator delivers it.
-    if (this.turnInFlight()) this.beginTurnProgress();
-
     // Wake a prompt iterator that may be parked in `_messageResolve`. It
     // re-evaluates: a message that raced in before this result was processed
     // is still delivered as its own turn; otherwise the iterator returns

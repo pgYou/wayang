@@ -505,13 +505,13 @@ describe('AcpWorkerRun: degraded progress reports the turn text', () => {
     // boundary) — so the degraded turn-end catch-up fires for it.
     worker.acceptMessage('继续补充');
     respondTo(worker.transport, promptIndex, { stopReason: 'end_turn' });
-    await worker.transport.waitForClientOutput(5);
+    await worker.transport.waitForClientOutput(6);
     expect(onProgress).toHaveBeenCalledTimes(1);
     expect(onProgress).toHaveBeenCalledWith('第一回合回复');
 
     // Turn 2 is the final turn: its reply is the result summary only.
     sendText(worker, '第二回合回复：结论见上');
-    respondTo(worker.transport, 4, { stopReason: 'end_turn' });
+    respondTo(worker.transport, 5, { stopReason: 'end_turn' });
     const result = await runPromise;
     expect(onProgress).toHaveBeenCalledTimes(1);
     expect(result.summary).toBe('第二回合回复：结论见上');

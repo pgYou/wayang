@@ -453,8 +453,7 @@ export abstract class BaseAcpWorker {
   }
 
   /**
-   * Queue a controller message for delivery at the next TURN boundary (ACP has
-   * no mid-turn injection — 01 §2.4). Returns false once the run's input has
+   * Queue guidance for the next prompt in this session. Returns false once the run's input has
    * closed; idle multi-stage workers keep accepting (folded into the next
    * stage's opening prompt).
    */

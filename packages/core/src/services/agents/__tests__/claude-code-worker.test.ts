@@ -393,21 +393,14 @@ describe('ClaudeCodeWorker', () => {
   // --- Multi-turn harness ---
 
   /**
-   * Scripts query() the way the real SDK (0.2.x) runs a multi-turn session:
-   * streamInput pulls the first prompt, then eagerly pulls the next one — which
-   * parks inside the worker's iterator while its queue is empty — and the CLI
-   * answers EVERY prompt with one turn, draining pulled prompts strictly
-   * between turns. The controller message queued during turn 1 is handed over
-   * at the parked pull, so the CLI runs it as turn 2 right after turn 1's
-   * result — the path a real multi-turn run takes (a message racing in after
-   * the result enters the same turn-2 state through the iterator's other
-   * branch). Turn 2 texts are sealed on demand (sealText); release() ends
-   * turn 2 with its own result.
+   * Models eager SDK pulls when no post-tool hook runs. The first result
+   * releases the fallback prompt; the second result closes input.
    */
   function scriptTwoTurnRun() {
     const prompts: string[] = [];
     const pendingTexts: string[] = [];
     let textSealed: (() => void) | null = null;
+    let finishFirst!: () => void;
     let markTurn1Text!: () => void;
     let markTurn2Open!: () => void;
     let released = false;
@@ -425,10 +418,11 @@ describe('ClaudeCodeWorker', () => {
         let pull = iterator.next(); // streamInput's eager pull — parks while the queue is empty
         yield makeAssistantMessage('turn one text');
         markTurn1Text();
+        await new Promise<void>(resolve => { finishFirst = resolve; });
+        yield makeSuccessResult('turn one done');
         const queued = await pull; // the controller message queued during turn 1
         prompts.push(queued.value.message.content);
-        pull = iterator.next(); // parks again; turn 1's result wakes it → done (nothing queued)
-        yield makeSuccessResult('turn one done');
+        pull = iterator.next(); // parks until the follow-up result
         markTurn2Open(); // the CLI runs the parked prompt as turn 2
         for (;;) {
           if (pendingTexts.length > 0) { yield makeAssistantMessage(pendingTexts.shift()!); continue; }
@@ -436,13 +430,13 @@ describe('ClaudeCodeWorker', () => {
           await new Promise<void>((resolve) => { textSealed = resolve; });
         }
         yield makeSuccessResult('turn two done');
-        // Input closed after turn 1's result (nothing queued): the parked pull saw done.
+        // The final result closes the parked pull.
         if (!(await pull).done) throw new Error('unexpected extra prompt');
       }
       return sdkStream();
     }) as any);
 
-    return { prompts, turn1Text, turn2Open, sealText, release };
+    return { prompts, turn1Text, finishFirst: () => finishFirst(), turn2Open, sealText, release };
   }
 
   describe('multi-turn run: the progress fallback is reset per turn', () => {
@@ -455,6 +449,7 @@ describe('ClaudeCodeWorker', () => {
       await vi.advanceTimersByTimeAsync(0);
       await cli.turn1Text; // turn 1 is running
       expect(worker.acceptMessage('also cover the error paths')).toBe(true);
+      cli.finishFirst();
       await cli.turn2Open; // turn 1's result landed; the CLI picked the parked prompt up
       expect(cli.prompts[1]).toBe('[Controller message] also cover the error paths');
 
@@ -494,6 +489,7 @@ describe('ClaudeCodeWorker', () => {
       await vi.advanceTimersByTimeAsync(0);
       await cli.turn1Text;
       worker.acceptMessage('also check the edge cases');
+      cli.finishFirst();
       await cli.turn2Open;
       cli.sealText('turn two draft');
       await vi.advanceTimersByTimeAsync(0);
@@ -764,8 +760,8 @@ describe('ClaudeCodeWorker', () => {
     expect(second.done).toBe(false);
     expect(second.value.message.content).toBe('[Controller message] raced controller message');
 
-    // Next pull: result still stands, queue empty → done (closes the stream,
-    // issue #15).
+    // The follow-up has its own result before the SDK can close input.
+    (worker as any).handleResultMessage(makeSuccessResult('follow-up done'));
     const third = await withTimeout<IteratorResult<unknown>>(
       iterator.next() as Promise<IteratorResult<unknown>>,
       1000,

@@ -124,15 +124,29 @@ describe('ClaudeCodeWorker controller messaging', () => {
     await run2;
   });
 
+  it.each(['PostToolUse', 'PostToolUseFailure'])('injects queued guidance once via %s', async event => {
+    const worker = makeWorker();
+    mockQuery.mockImplementationOnce(((args: any) => (async function* () {
+      const input = args.prompt[Symbol.asyncIterator]();
+      await input.next();
+      const parked = input.next();
+      worker.acceptMessage('use path B');
+      const hook = args.options.hooks[event][0].hooks[0];
+      expect(await hook({ hook_event_name: event, agent_id: 'child' })).toEqual({});
+      expect(await hook({ hook_event_name: event })).toEqual({
+        hookSpecificOutput: { hookEventName: event, additionalContext: '[Controller message] use path B' },
+      });
+      expect(await hook({ hook_event_name: event })).toEqual({});
+      yield successResult('done');
+      expect((await parked).done).toBe(true);
+    })()) as never);
+    await expect(worker.run(makeTask(), {})).resolves.toMatchObject({ status: 'completed' });
+  });
+
   it('never interrupts the SDK when a message arrives mid-turn (boundary delivery)', async () => {
-    // Regression for the interrupt-delivery bug: a chat_worker message sent
-    // while claude was mid-tool_use called stream.interrupt(), which aborted
-    // the turn with an orphaned tool_use and failed the task with
-    // "[ede_diagnostic] result_type=user ... stop_reason=tool_use".
-    // Messages must now be delivered ONLY through the prompt iterator — the
-    // CLI queues pulled prompts and processes them between turns.
     const worker = makeWorker();
     const interrupt = vi.fn(async () => {});
+    let releaseTurn!: () => void;
     let pendingPull: Promise<IteratorResult<any>> | null = null;
     let secondPull: Promise<IteratorResult<any>> | null = null;
 
@@ -142,14 +156,13 @@ describe('ClaudeCodeWorker controller messaging', () => {
         await promptIter.next();                     // initial task prompt
         pendingPull = promptIter.next();             // CLI parks on the next input (eager pull)
         yield assistant('running a long tool call'); // mid-turn: tool_use in flight
-        // Message handed over mid-turn — safe: the CLI queues it internally
-        // and gives it its own turn AFTER the current one finishes.
+        await new Promise<void>(resolve => { releaseTurn = resolve; });
+        yield successResult('stage one done');
         const handed = await (pendingPull as Promise<IteratorResult<any>>);
         expect(handed.done).toBe(false);
         expect(handed.value.message.content).toBe('[Controller message] change of plans');
         secondPull = promptIter.next();              // CLI re-parks after the hand-over
-        yield assistant('turn continues after the tool call');
-        yield successResult('stage one done');       // result for the initial prompt
+        yield assistant('processing the follow-up');
         yield successResult('handled controller message'); // result for the message's turn
       }
       return Object.assign(sdkStream(), { interrupt });
@@ -163,6 +176,7 @@ describe('ClaudeCodeWorker controller messaging', () => {
     expect(worker.acceptMessage('change of plans')).toBe(true);
     expect(interrupt).not.toHaveBeenCalled();
 
+    releaseTurn();
     const result = await runP;
     // The follow-up turn was actually processed: the LAST result is the
     // result of record, not the first one.

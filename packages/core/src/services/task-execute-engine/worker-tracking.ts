@@ -106,10 +106,7 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
     if (!worker) return 'not_running';
 
     if (!worker.acceptMessage(message)) return 'finished';
-    // Idle (multi-stage) workers read messages when their next stage starts;
-    // a running puppet reads at its next LLM step; a running third-party
-    // worker reads at its next turn boundary (the CLI queues the prompt and
-    // processes it between turns — a tool call in progress is never cut).
+    // Third-party adapters acknowledge queueing before the guidance reaches the model.
     if (info.status === 'idle') return 'queued';
     return worker instanceof WorkerAgent ? 'delivered' : 'queued';
   }

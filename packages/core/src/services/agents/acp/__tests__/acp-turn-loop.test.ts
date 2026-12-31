@@ -611,12 +611,11 @@ describe('AcpWorkerRun: turn attribution and loop guard (#56)', () => {
     worker.acceptMessage('first');
     worker.acceptMessage('second');
     worker.acceptMessage('third');
-    // #83: each round needs its own deliverable body to keep counting as a
-    // completed turn (the FIRST round would otherwise terminate outright).
-    sendText(worker, '先记录当前进展', 'm-multi-1');
-    await respondToPrompt(worker.transport, 0, { stopReason: 'end_turn' });
-
+    const methods = worker.transport.clientMessages.map(message => message.method);
+    expect(methods).toEqual(['initialize', 'session/new', 'session/prompt', 'session/cancel']);
+    await respondToPrompt(worker.transport, 0, { stopReason: 'cancelled' });
     const text = await promptTextAt(worker.transport, 1);
+    expect(worker.transport.clientMessages[4].params).toMatchObject({ sessionId: 's-1' });
     expect(text).toBe('[Controller message] first\n---\n[Controller message] second\n---\n[Controller message] third');
     expect(text).not.toContain('[SYSTEM NOTICE]');
     sendText(worker, '三条消息已读入，结论：probe-ok', 'm-multi-2');
@@ -626,6 +625,16 @@ describe('AcpWorkerRun: turn attribution and loop guard (#56)', () => {
     // The delivery round also left a system-actor transcript marker.
     const injected = worker.getConversationList().readAll().filter((e: any) => e.metadata?.injected === 'controller-delivery');
     expect(injected).toHaveLength(1);
+  });
+
+  it('fails with unread guidance if the agent ignores the steering cancellation', async () => {
+    const worker = new TestAcpWorker({}, { protocol: { cancelGraceMs: 30 } }, tempDir, tempDir);
+    const run = worker.run(TASK, {});
+    await openFakeSession(worker);
+    worker.acceptMessage('change direction');
+    await expect(run).resolves.toMatchObject({ status: 'failed' });
+    expect(worker.pendingMessages()).toEqual(['change direction']);
+    expect(worker.transport.clientMessages.filter(m => m.method === 'session/prompt')).toHaveLength(1);
   });
 
   // 7a) no turn-count ceiling (v0.9.7 removed the hardcoded 12-turn cap):

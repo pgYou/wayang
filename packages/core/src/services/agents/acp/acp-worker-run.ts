@@ -64,6 +64,15 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
   /** Per-run MCP host lifecycle (injection / watchdog / degradation). */
   protected _mcpHost: AcpMcpHost | null = null;
 
+  private steering = false;
+  private interruptPrompt: (() => void) | null = null;
+
+  override acceptMessage(message: string): boolean {
+    if (!super.acceptMessage(message)) return false;
+    this.interruptPrompt?.();
+    return true;
+  }
+
   async run(
     task: TaskDetail & { workerId: string },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- IWorkerInstance.run's tools param (public interface)
@@ -214,6 +223,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
       // 'agent' deliberately skips client-side control — a request that still
       // arrives is answered cancelled + audited, never silently allowed.
       const unregisterPermission = client.onPermissionRequest(async (req) => {
+        if (this.steering) return { outcome: 'cancelled' };
         this._sawPermissionRequest = true;
         if (userCfg.permissionMode === 'agent') {
           this.logger.warn(
@@ -256,8 +266,8 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
 
       try {
         // Step 7: guard-driven turn loop (#56). One session/prompt per turn;
-        // queued controller messages are delivered all at once at a turn
-        // boundary (ACP has no mid-turn injection, 01 §2.4).
+        // a controller message cancels the active prompt; its acknowledgement
+        // releases the next prompt on this same session.
         const prefix = buildThirdPartyRowPrefix(this.config, this.skills, this.logger, { workerId: this.id });
         let promptText = `${prefix}${task.description}`;
         const initialQueued = this._messageQueue.splice(0, this._messageQueue.length);
@@ -274,7 +284,29 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
           this.resetTurnProgress();
           this._turnSeq += 1;
           this._progress!.noteNewMessage();
-          const result: AcpTurnResult = await client.sessionPrompt(sessionId, [{ type: 'text', text: promptText }]);
+          const activeClient = client;
+          this._resultReceived = false;
+          const pending = activeClient.sessionPrompt(sessionId, [{ type: 'text', text: promptText }]);
+          this.interruptPrompt = () => {
+            // Coalesce messages and preserve any timeout/abort already in progress.
+            if (activeClient.cancelSentCount !== cancelBaseline) return;
+            this.steering = true;
+            activeClient.sessionCancel(sessionId, 'steer');
+            this._pendingPermissions.cleanup();
+          };
+          let result: AcpTurnResult;
+          try {
+            result = await pending;
+          } catch (error) {
+            // Some v1 agents acknowledge cancellation with a JSON-RPC error.
+            // A locally expired grace timer has no remote acknowledgement.
+            if (!this.steering || !(error instanceof AcpError) ||
+                error.code !== 'cancelled' || !error.detail?.rpc) throw error;
+            result = { stopReason: 'cancelled', raw: error.detail.rpc };
+          } finally {
+            this.interruptPrompt = null;
+            this.steering = false;
+          }
           this._resultReceived = true;
           // The turn writer's finishTurn flushes the open segment as the
           // turn's last complete transcript entry; hand it to the fallback.
