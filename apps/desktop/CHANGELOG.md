@@ -2,6 +2,27 @@
 
 桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
+## v1.2.1 (未发布)
+
+1.2.1 是补丁版本，只装小修复：三个事项、三条条目——Markdown 渲染器识别 URL 边界（#171）；bash 以相对路径写入共享访问目录不再误弹审批（#183）；「向用户提问」面板交互优化（#176）。方案文档见 [docs/develop/desktop-v1.2.1/](../../docs/develop/desktop-v1.2.1/)。
+
+| 事项 | 方案文档 | Issue | 状态 |
+| --- | --- | --- | --- |
+| Markdown 渲染器识别 URL 边界 | [171-md-url-boundary.md](../../docs/develop/desktop-v1.2.1/171-md-url-boundary.md) | #171 | 方案draft 待批注 |
+| bash 相对路径写共享目录误弹审批 | [183-bash-relative-path-approval.md](../../docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md) | #183 | 方案draft 待批注 |
+| 「向用户提问」面板交互优化 | [176-ask-panel-interaction.md](../../docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md) | #176 | 方案draft 待批注 |
+
+### 桌面端
+
+#### 问题修复
+
+- **Markdown 链接识别 URL 边界**：中文全角括号等不再被吞进链接（〔进展〕方案draft 待批注；方案：[docs/develop/desktop-v1.2.1/171-md-url-boundary.md](../../docs/develop/desktop-v1.2.1/171-md-url-boundary.md)；#171）
+- **bash 以相对路径写入共享访问目录 / 任务 allowedDirs 不再误弹审批**：相对路径与绝对路径走同一条判断，一样放行。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（〔进展〕方案draft 待批注；方案：[docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md](../../docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md)；#183）
+
+#### 体验优化
+
+- **「向用户提问」面板交互优化**：可回改、Other 内联、去掉键盘快捷操作、长选项换行（〔进展〕方案draft 待批注；方案：[docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md](../../docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md)；#176）
+
 ## v1.2.0 (2026-12-31)
 
 1.2.0 共 13 个事项、17 条条目：Server 分阶段启动、连接握手与 `list_skills`（#145）；controller 对话页时间线虚拟列表（#146）；发送消息即时回显并按 UUID 去重（#158）；Markdown 表格长单元格换行（#143）；设置页提示词编辑体验（#161）；「最大并发」移入高级页运行参数与设置页文案整理（#163）；Controller / Puppet 思考强度及其后续扩展——更多模型预设、额外请求参数、自定义推理档位（#153，延续项 #169 / #170）；release 包屏蔽开发者快捷键（#164）；另有两项维护者直下、无 issue：对话正文字重 500、controller 派工指引补 worktree 场景。方案文档见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
