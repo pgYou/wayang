@@ -1,6 +1,6 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/renderer/shared/components/ui/dropdown-menu';
 import { useEffect, useState, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { PanelRightOpenIcon, PanelRightCloseIcon, PlusIcon, XIcon } from 'lucide-react';
+import { PanelRightIcon, PlusIcon, XIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import type { useSidePanel } from './use-side-panel';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
@@ -17,10 +17,11 @@ export function clampSideWidth(width: number, windowWidth: number): number {
 }
 
 export function SideToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
-  const Icon = open ? PanelRightCloseIcon : PanelRightOpenIcon;
   return (
-    <IconButton label={open ? '收起侧边页' : '展开侧边页'} size="icon-sm" data-testid="side-toggle" aria-expanded={open} onClick={toggle}>
-      <Icon />
+    <IconButton label={open ? '收起侧边页' : '展开侧边页'} size="icon-sm" className="aria-expanded:bg-transparent aria-expanded:hover:bg-muted" data-testid="side-toggle" aria-expanded={open} onClick={toggle}>
+      <PanelRightIcon className="size-5" strokeWidth={1.8}>
+        {open && <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z" fill="currentColor" stroke="none" />}
+      </PanelRightIcon>
     </IconButton>
   );
 }
@@ -192,8 +193,8 @@ export function SidePanel({ panel, tabs, home }: {
               })}
             </div>
             {active && (
-              <IconButton label="返回侧边页首页" data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
-                <PlusIcon />
+              <IconButton label="返回侧边页首页" size="icon-sm" data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
+                <PlusIcon className="size-5" strokeWidth={2.5} />
               </IconButton>
             )}
             {panel.sideOpen && <SideToggle open toggle={panel.toggleSide} />}
