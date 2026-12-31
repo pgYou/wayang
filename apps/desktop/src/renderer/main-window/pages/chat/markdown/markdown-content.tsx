@@ -16,7 +16,9 @@ import './x-markdown-tiny.scss';
  */
 const AUTOLINK_BREAK =
   /[\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\u2014\u2026\u201C\u201D\u2018\u2019\u00B7]/;
-const AUTOLINK_START = /^(?:https?:\/\/|www\.)[^\s<]*/;
+// 协议与 marked 内建 `[hH][tT][tT][pP][sS]?` 一致大小写不敏感；scheme 后必须跟同样的主机段，
+// 否则 `https://（注）` 这类裸前缀 marked 视为纯文本，这里也不做链接。
+const AUTOLINK_START = /^(?:https?:\/\/|www\.)(?:[a-zA-Z0-9-]+\.?)+[^\s<]*/i;
 
 /**
  * 覆盖 marked 的裸链接切分：命中 AUTOLINK_BREAK 就在它前面截断，剩余文字交给 marked 继续按文本处理。
@@ -28,7 +30,7 @@ const autolinkConfig: NonNullable<XMarkdownProps['config']> = {
     {
       name: 'link',
       level: 'inline',
-      start: (src) => src.search(/https?:\/\/|www\./),
+      start: (src) => src.search(/https?:\/\/|www\./i),
       tokenizer(src): Tokens.Link | undefined {
         // 已在 `[text](url)` 的链接文字里时不再切，避免 `<a>` 嵌套。
         if (this.lexer.state.inLink) return undefined;
@@ -38,7 +40,7 @@ const autolinkConfig: NonNullable<XMarkdownProps['config']> = {
         if (idx < 0) return undefined;
         const raw = match[0].slice(0, idx);
         // `www.` 开头时 marked 会补上 `http://`，这里保持一致。
-        const href = match[0].startsWith('www.') ? `http://${raw}` : raw;
+        const href = /^www\./i.test(match[0]) ? `http://${raw}` : raw;
         return { type: 'link', raw, href, text: raw, tokens: [{ type: 'text', raw, text: raw }] };
       },
     },

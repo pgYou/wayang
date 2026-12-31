@@ -76,6 +76,23 @@ describe('MarkdownContent 裸链接边界', () => {
     expect(a!.nextSibling?.textContent).toBe('（注）');
   });
 
+  it('协议大小写不敏感：HTTPS:// 同样截断', () => {
+    const el = renderMarkdown('HTTPS://a.com/x（注）');
+    const [a] = links(el);
+    expect(links(el)).toHaveLength(1);
+    expect(a!.getAttribute('href')).toBe('HTTPS://a.com/x');
+    expect(a!.nextSibling?.textContent).toBe('（注）');
+  });
+
+  it.each([
+    ['https://（注）'],
+    ['www.（注）'],
+  ])('%s → scheme 后没有主机段，不做链接、文本原样', (content) => {
+    const el = renderMarkdown(content);
+    expect(links(el)).toHaveLength(0);
+    expect(el.textContent?.trim()).toBe(content);
+  });
+
   it('连续两条裸链接各自成链', () => {
     const el = renderMarkdown('https://a.com/x（注）https://b.com/y（注）');
     expect(links(el).map((a) => a.getAttribute('href'))).toEqual([
