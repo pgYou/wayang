@@ -34,11 +34,12 @@ function formatTime(ts: number): string {
 }
 
 interface SessionMenuProps {
+  onNewSession?: () => void;
   /** Disable while a turn is running or a switch is in flight. */
   disabled?: boolean;
 }
 
-export function SessionMenu({ disabled }: SessionMenuProps) {
+export function SessionMenu({ disabled, onNewSession }: SessionMenuProps) {
   const [confirmNew, setConfirmNew] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionIndexEntry[] | null>(null);
@@ -60,6 +61,7 @@ export function SessionMenu({ disabled }: SessionMenuProps) {
   /** 「新会话」走懒加载：本地清空即完成，server 会话等首条消息再创建。 */
   const startLazyNew = (): void => {
     beginNewSession();
+    onNewSession?.();
     setConfirmNew(false);
     setSelected(null);
   };

@@ -71,26 +71,29 @@ const stepEntry: ConversationEntry = {
 const page = (entries: ConversationEntry[], found = true): ListPage => ({ entries, pending: null, before: null, after: null, found });
 const subscribed = (entries: ConversationEntry[], found = true) => ({ key: 'unused', page: page(entries, found) });
 
+function workerTabs(ids: string[], active: string): WorkerPanelController['side'] {
+  return { tabs: ids.map(workerId => ({ kind: 'worker', workerId })), activeTab: 'worker:' + active };
+}
+
 function makeController(overrides: Partial<WorkerPanelController> = {}): WorkerPanelController {
   return {
     mode: 'hidden',
     floatingMounted: false,
     floatingClosing: false,
-    side: { tabs: ['w1', 'w2', 'w9'], activeTab: 'w1' },
+    side: workerTabs(['w1', 'w2', 'w9'], 'w1'),
     sideOpen: true,
     sideMounted: true,
     sideWidth: 400,
     resizing: false,
     indicatorProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn(), onClick: vi.fn() },
     floatingProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn() },
-    pin: vi.fn(),
-    close: vi.fn(),
+    toggleSide: vi.fn(),
+    openPage: vi.fn(),
     openWorker: vi.fn(),
     selectTab: vi.fn(),
     closeTab: vi.fn(),
     setSideWidth: vi.fn(),
     setResizing: vi.fn(),
-    reset: vi.fn(),
     ...overrides,
   } as WorkerPanelController;
 }
@@ -164,9 +167,9 @@ describe('WorkerSidePage', () => {
     render(controller);
     await flush();
     click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__select') as Element);
-    expect(controller.selectTab).toHaveBeenCalledWith('w2');
+    expect(controller.selectTab).toHaveBeenCalledWith('worker:w2');
     click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__close') as Element);
-    expect(controller.closeTab).toHaveBeenCalledWith('w2');
+    expect(controller.closeTab).toHaveBeenCalledWith('worker:w2');
     expect(controller.selectTab).toHaveBeenCalledTimes(1);
   });
 
@@ -186,7 +189,7 @@ describe('WorkerSidePage', () => {
 
   it('the detail card receives the anchors\' defaultWorkspace (issue 129): a task on the default workspace gets the 默认 badge, one elsewhere does not', async () => {
     rootRender(
-      { tabs: ['w2'], activeTab: 'w2' },
+      workerTabs(['w2'], 'w2'),
       [
         task('t2', {
           title: '迁移订单库',
@@ -203,7 +206,7 @@ describe('WorkerSidePage', () => {
     expect(byTestId('task-detail-workspace-path', container).textContent).toBe('/home/me/.agents/wayang-workspace');
     expect(byTestId('task-detail-body', container).textContent).toContain('默认');
     rootRender(
-      { tabs: ['w3'], activeTab: 'w3' },
+      workerTabs(['w3'], 'w3'),
       [
         task('t3', {
           title: '归档慢查询日志',
@@ -226,7 +229,7 @@ describe('WorkerSidePage', () => {
     // not grow with it, or it pushes the conversation out of the side page.
     const long = 'x'.repeat(20000);
     rootRender(
-      { tabs: ['w2'], activeTab: 'w2' },
+      workerTabs(['w2'], 'w2'),
       [
         task('t2', {
           title: '迁移订单库',
@@ -287,7 +290,7 @@ describe('WorkerSidePage', () => {
   });
 
   it('a finished worker keeps its tab and shows the banner for how it ended', async () => {
-    render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: 'w2' } }));
+    render(makeController({ side: workerTabs(['w2', 'w3', 'w4'], 'w2') }));
     await flush();
     // A worker that is gone is followed the same way: the server reads its
     // conversation through the task; the opening page is all there is.
@@ -301,7 +304,7 @@ describe('WorkerSidePage', () => {
       ['w3', 'failed', '任务失败，worker 已停止运行'],
       ['w4', 'cancelled', '任务已取消，worker 已停止运行'],
     ] as const) {
-      render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: workerId } }));
+      render(makeController({ side: workerTabs(['w2', 'w3', 'w4'], workerId) }));
       await flush();
       expect(byTestId('worker-finished-banner', container).dataset.tone).toBe(tone);
       expect(byTestId('worker-finished-banner', container).textContent).toBe(text);
@@ -327,7 +330,7 @@ describe('WorkerSidePage', () => {
     await flush();
     expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
 
-    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    rootRender(workerTabs(['w1', 'w2'], 'w2'));
     await flush();
     expect(byTestId('worker-conversation-error', container).textContent).toContain('timed out after 15000ms');
     expect(byTestId('worker-conversation', container).textContent).not.toContain('先看源库大小。');
@@ -349,14 +352,14 @@ describe('WorkerSidePage', () => {
     await flush();
     expect(byTestId('worker-conversation-error', container).textContent).toContain('server gone');
 
-    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    rootRender(workerTabs(['w1', 'w2'], 'w2'));
     await flush();
     expect(queryByTestId('worker-conversation-error', container)).toBeNull();
     expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
   });
 
   it('a tab whose task cannot be found still shows the conversation and says the task is missing', async () => {
-    rootRender({ tabs: ['w1'], activeTab: 'w1' }, []);
+    rootRender(workerTabs(['w1'], 'w1'), []);
     await flush();
     expect(byTestId('worker-task-missing', container).textContent).toBe('找不到这个 worker 对应的任务');
     expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
@@ -366,7 +369,7 @@ describe('WorkerSidePage', () => {
     // A collapsed side page must leave nothing behind: its tab strip is a window-drag region, and
     // Electron sizes drag regions from the element's own box regardless of ancestor clipping —
     // a hidden one would sit on top of the header's buttons and swallow their clicks.
-    render(makeController({ side: { tabs: ['w1'], activeTab: 'w1' }, sideOpen: false, sideMounted: false }));
+    render(makeController({ side: workerTabs(['w1'], 'w1'), sideOpen: false, sideMounted: false }));
     // The page still reads the worker's conversation while unmounted (the hook sits above the mount
     // check): that update belongs to this test too.
     await flush();
@@ -439,7 +442,7 @@ describe('WorkerSidePage', () => {
     expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
 
     // Select w2: its page has not landed yet, w1's entries stay on screen where the reader left them.
-    render(makeController({ side: { tabs: ['w1', 'w2'], activeTab: 'w2' } }));
+    render(makeController({ side: workerTabs(['w1', 'w2'], 'w2') }));
     expect(scroller.scrollTop).toBe(200);
     expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
 

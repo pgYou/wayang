@@ -8,13 +8,13 @@
  *   - 输入卡片（parts/composer）：左右各 --chat-card-inset-left / --chat-card-inset-right，
  *     比阅读栏每侧多出 4px——卡片是带边的，消息文字不贴着卡片边。
  * 两处要一起动时只改这里，组件里不写死像素值。
- * worker 卡片面板固定时对话区被挤窄：右侧留白收小，对话列表和卡片之间才不至于太远。
+ * 侧边页展开时对话区被挤窄：右侧留白收小，对话列表和卡片之间才不至于太远。
  * 左侧不动。
  */
 
 /*
  * --chat-inset-right 要能过渡，先得注册：未注册的自定义属性是「离散」的，值一换就跳变。
- * 注册成 <length> 后，固定 / 收起 worker 面板时（data-panel 切换）它跟着缓动——时长与曲线
+ * 注册成 <length> 后，展开 / 收起侧边页时（data-panel 切换）它跟着缓动——时长与曲线
  * 和 reveal-column 栏宽的过渡完全一致（280ms、同一条 cubic-bezier），留白与栏才同起同落，
  * 不会出现栏还在展开、对话列先一步跳到最终宽度的瞬宽。
  * inherits: true——阅读栏与输入卡片都是子元素，过渡中的插值要传下去。
@@ -40,7 +40,7 @@
   --chat-bottom: calc(var(--composer-height, 144px) + 24px);
 }
 
-.wayang-chat-column[data-panel='pinned'] {
+.wayang-chat-column[data-panel='side'] {
   --chat-inset-right: 16px;
 }
 

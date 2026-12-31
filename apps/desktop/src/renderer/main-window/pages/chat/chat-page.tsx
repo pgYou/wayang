@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { observer } from 'mobx-react-lite';
+import { SideToggle } from '@/renderer/main-window/components/side-panel';
 import { ArrowDownIcon, Settings2Icon } from 'lucide-react';
 import { useConnectionStatus, useBusy, useCompacting, useCompactionQueued, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
 import { router } from '@/renderer/shared/lib/router';
@@ -20,20 +21,7 @@ import { useWorkerPanel } from './workers/use-worker-panel';
 import { useUiStore } from '@/renderer/main-window/stores/ui-store';
 import './chat-page.scss';
 
-/**
- * 主对话页（页面编排层），整页左右两块：
- * - 左块：header 复用 AppHeader（48px、拖拽区、红绿灯区、logo），右侧注入 worker 指示器
- *   （恒展示；卡片面板的入口，紧跟固定 / 收起按钮）+ 设置入口 + 会话切换；header 下面是
- *   一行两栏，顺序固定：ChatArea（居中阅读栏）→ worker 卡片面板（固定态才占宽度；悬浮态是
- *   浮在对话区上的玻璃片）。底部按 pendingInquiry 切换 AskPanel / Composer
- *   （ask_user_question 等待回答时，回答面板占输入栏的位置）；
- * - 右块：worker 会话侧边页（tab），通到窗口顶——header 不延伸过来，它的 tab 栏就是自己的
- *   标题栏（整条可拖动窗口）；
- * - 设置页经 lib/router 独立路由（/settings），本页只负责发起导航；
- * - 回底按钮挂在 composer 浮层容器内（CSS 相对锚定 bottom-full，
- *   浮层伸缩自动跟随）——atBottom 状态经 useAtBottom 上提到页面层接线。
- */
-export function ChatPage() {
+export const ChatPage = observer(function ChatPage() {
   const busy = useBusy();
   const compacting = useCompacting();
   const compactionQueued = useCompactionQueued();
@@ -47,12 +35,6 @@ export function ChatPage() {
   const panel = useWorkerPanel();
   // 发送失败回填的目标：composer 草稿在 UI store（不在 Composer 的本地 state），页面层直接写。
   const { sessionView } = useUiStore();
-  // 换会话：上一场的 worker 都不在了，卡片面板和侧边页一起收掉。
-  const { reset } = panel;
-  useEffect(() => {
-    reset();
-  }, [reset, connection.sessionId]);
-
   return (
     // skill 列表：composer 的 `/` 候选面板和用户气泡里的引用块共用（issue 128 2.6）。
     <SkillCatalogProvider sessionKey={connection.sessionId} phase={connection.phase}>
@@ -66,7 +48,13 @@ export function ChatPage() {
               <Button size="icon-sm" variant="ghost" aria-label="打开设置" title="设置" onClick={() => router.navigate('/settings')}>
                 <Settings2Icon />
               </Button>
-              <SessionMenu disabled={busy} />
+              <SessionMenu disabled={busy} onNewSession={() => sessionView.sideTabs.reset()} />
+              {!panel.sideOpen && (
+                <>
+                  <span aria-hidden className="mx-1 h-4 border-l border-border" />
+                  <SideToggle open={false} toggle={panel.toggleSide} />
+                </>
+              )}
             </>
           }
         />
@@ -77,10 +65,8 @@ export function ChatPage() {
           </div>
         )}
 
-        {/* 两栏顺序固定：controller 会话列表 → worker 卡片面板（固定态）。
-            悬浮态的玻璃片浮在这一行的右上角，不占宽度。 */}
         <div className="relative flex min-h-0 flex-1">
-          <div className="wayang-chat-column chat-column relative flex min-w-0 flex-1 flex-col" data-panel={panel.mode === 'pinned' ? 'pinned' : undefined}>
+          <div className="wayang-chat-column chat-column relative flex min-w-0 flex-1 flex-col" data-panel={panel.sideOpen ? 'side' : undefined}>
             <ChatArea busy={busy} compacting={compacting} />
 
             <div className="wayang-chat-footer absolute inset-x-0 bottom-0 z-20">
@@ -143,9 +129,9 @@ export function ChatPage() {
         </div>
       </div>
 
-      {/* 右块：worker 会话侧边页，一个 worker 一个 tab。 */}
+      {/* 右块：会话侧边页。 */}
       <WorkerSidePage panel={panel} workers={activeWorkers} tasks={allTasks} />
     </div>
     </SkillCatalogProvider>
   );
-}
+});

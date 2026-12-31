@@ -1,18 +1,21 @@
 // @vitest-environment happy-dom
+import { observer } from 'mobx-react-lite';
+import { StoreProvider, createUiStore } from '@/renderer/main-window/stores/ui-store';
+import { clampSideWidth, SIDE_MAX_WIDTH, SIDE_MIN_WIDTH } from '@/renderer/main-window/components/side-panel';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { byTestId } from '@/renderer/shared/lib/__tests__/anchors';
-import { clampSideWidth, useWorkerPanel, SIDE_MAX_WIDTH, SIDE_MIN_WIDTH, type WorkerPanelController } from '../use-worker-panel';
+import { useWorkerPanel, type WorkerPanelController } from '../use-worker-panel';
 
 /**
- * 卡片面板与侧边页的开关状态：hover 出悬浮、离开延迟收起、点击固定 / 收起；侧边页的 tab。
+ * 卡片面板与侧边页的开关状态：hover 出悬浮、离开延迟收起、点击打开列表；侧边页的 tab。
  * 计时全部走假时钟。
  */
 
 let latest: WorkerPanelController;
 
-function Harness() {
+const Harness = observer(function Harness() {
   const panel = useWorkerPanel();
   latest = panel;
   return (
@@ -29,33 +32,10 @@ function Harness() {
       <button type="button" data-testid="floating" onMouseEnter={panel.floatingProps.onMouseEnter} onMouseLeave={panel.floatingProps.onMouseLeave}>
         floating
       </button>
-      <button type="button" data-testid="pin" onClick={panel.pin}>
-        pin
-      </button>
-      <button type="button" data-testid="close" onClick={panel.close}>
-        close
-      </button>
-      <button type="button" data-testid="open-a" onClick={() => panel.openWorker('a')}>
-        open a
-      </button>
-      <button type="button" data-testid="open-b" onClick={() => panel.openWorker('b')}>
-        open b
-      </button>
-      <button type="button" data-testid="tab-a" onClick={() => panel.selectTab('a')}>
-        tab a
-      </button>
-      <button type="button" data-testid="close-tab-a" onClick={() => panel.closeTab('a')}>
-        close a
-      </button>
-      <button type="button" data-testid="close-tab-b" onClick={() => panel.closeTab('b')}>
-        close b
-      </button>
-      <button type="button" data-testid="reset" onClick={panel.reset}>
-        reset
-      </button>
+      <button type="button" data-testid="toggle" onClick={panel.toggleSide}>toggle</button>
     </div>
   );
-}
+});
 
 describe('useWorkerPanel', () => {
   let root: Root;
@@ -68,7 +48,7 @@ describe('useWorkerPanel', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     act(() => {
-      root.render(<Harness />);
+      root.render(<StoreProvider store={createUiStore()}><Harness /></StoreProvider>);
     });
   });
 
@@ -126,67 +106,29 @@ describe('useWorkerPanel', () => {
     expect(latest.mode).toBe('hidden');
   });
 
-  it('hovering while pinned changes nothing; hovering again once hidden floats again', () => {
+  it('opens a single list tab and keeps it through collapse', () => {
+    fire('indicator', 'mouseover');
     fire('indicator', 'click');
-    expect(latest.mode).toBe('pinned');
-    fire('indicator', 'mouseout');
-    advance(1000);
-    expect(latest.mode).toBe('pinned');
     fire('indicator', 'click');
     expect(latest.mode).toBe('hidden');
-    fire('indicator', 'mouseover');
-    expect(latest.mode).toBe('floating');
-  });
-
-  it('the pin turns a floating panel into a pinned one; close returns to hover-only', () => {
-    fire('indicator', 'mouseover');
-    fire('pin', 'click');
-    expect(latest.mode).toBe('pinned');
-    advance(180);
-    expect(latest.floatingMounted).toBe(false);
-    fire('close', 'click');
-    expect(latest.mode).toBe('hidden');
-  });
-
-  it('side page: one tab per worker, the opened one active; closing the active one moves left', () => {
-    expect(latest.side).toEqual({ tabs: [], activeTab: null });
+    expect(latest.side.tabs).toEqual([{ kind: 'workers' }]);
+    fire('toggle', 'click');
     expect(latest.sideOpen).toBe(false);
-    fire('open-a', 'click');
-    expect(latest.side).toEqual({ tabs: ['a'], activeTab: 'a' });
-    expect(latest.sideOpen).toBe(true);
-    advance(0);
-    expect(latest.sideMounted).toBe(true);
-    fire('open-b', 'click');
-    expect(latest.side).toEqual({ tabs: ['a', 'b'], activeTab: 'b' });
-    // Opening a worker that already has a tab just switches to it.
-    fire('open-a', 'click');
-    expect(latest.side).toEqual({ tabs: ['a', 'b'], activeTab: 'a' });
-    fire('tab-a', 'click');
-    fire('close-tab-a', 'click');
-    expect(latest.side).toEqual({ tabs: ['b'], activeTab: 'b' });
-    fire('close-tab-b', 'click');
-    expect(latest.side).toEqual({ tabs: [], activeTab: null });
-    expect(latest.sideOpen).toBe(false);
-    // The page stays mounted until its width transition is over.
     expect(latest.sideMounted).toBe(true);
     advance(320);
     expect(latest.sideMounted).toBe(false);
+    fire('toggle', 'click');
+    expect(latest.side.activeTab).toBe('workers');
   });
 
-  it('closing an unknown tab or selecting the active one is a no-op', () => {
-    fire('open-a', 'click');
-    const before = latest.side;
-    fire('close-tab-b', 'click');
-    fire('tab-a', 'click');
-    expect(latest.side).toBe(before);
-  });
-
-  it('reset clears the panel and the tabs (new session)', () => {
-    fire('open-a', 'click');
-    fire('indicator', 'click');
-    fire('reset', 'click');
-    expect(latest.mode).toBe('hidden');
-    expect(latest.side).toEqual({ tabs: [], activeTab: null });
+  it('deduplicates worker tabs, closes to the left and falls back to Home', () => {
+    const { sideTabs } = createUiStore().sessionView;
+    for (const workerId of ['a', 'b', 'b']) sideTabs.open({ kind: 'worker', workerId });
+    expect(sideTabs.tabs).toHaveLength(2);
+    sideTabs.close('worker:b');
+    expect(sideTabs.activeTab).toBe('worker:a');
+    sideTabs.close('worker:a');
+    expect(sideTabs.activeTab).toBeNull();
   });
 });
 
