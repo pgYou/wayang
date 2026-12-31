@@ -136,6 +136,101 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     await host.stop();
   });
 
+  it("session 'latest' resumes the most recently active session over the same connection", async () => {
+    options.session = 'latest';
+    setup('manual');
+    const host = makeHost();
+    const started = host.start();
+    servers[0].latestSession = 'latest-7';
+    servers[0].notifyReady();
+    await started;
+    expect(host.currentPhase).toBe('ready');
+    expect(host.currentSessionId).toBe('latest-7');
+    expect(statuses).toEqual([{ phase: 'ready', sessionId: 'latest-7' }]);
+    // Resumed through activate on the existing fork — no extra fork, and the
+    // live slices are subscribed like any resumed session.
+    expect(servers).toHaveLength(1);
+    await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
+    expect(servers[0].subscribeRequests.map((r) => `${r.target}:${r.path}`)).toContain('engine:tasks.history');
+    await host.stop();
+  });
+
+  it("session 'latest' with no previous session boots sessionless like 'new'", async () => {
+    options.session = 'latest';
+    setup();
+    const host = makeHost();
+    await host.start();
+    expect(host.currentPhase).toBe('ready');
+    expect(host.currentSessionId).toBeUndefined();
+    expect(statuses).toEqual([{ phase: 'ready' }]);
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    await host.stop();
+  });
+
+  it("session 'latest' whose activation throws falls back to a sessionless ready, never fatal", async () => {
+    options.session = 'latest';
+    setup('manual');
+    const host = makeHost();
+    const started = host.start();
+    // ACTIVATE_SESSION rejects ids starting with 'missing' (unknown session).
+    servers[0].latestSession = 'missing-1';
+    servers[0].notifyReady();
+    await expect(started).resolves.toBeUndefined();
+    expect(host.currentPhase).toBe('ready');
+    expect(host.currentSessionId).toBeUndefined();
+    expect(statuses).toEqual([{ phase: 'ready' }]);
+    expect(statuses.some((s) => s.phase === 'crashed')).toBe(false);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not be resumed'),
+      expect.objectContaining({ resumeArg: 'resume:missing-1' }),
+    );
+    await host.stop();
+  });
+
+  it("session 'latest' whose lookup RPC fails boots sessionless", async () => {
+    options.session = 'latest';
+    setup('manual');
+    const host = makeHost();
+    const started = host.start();
+    servers[0].latestSessionError = new Error('disk unreadable');
+    servers[0].notifyReady();
+    await expect(started).resolves.toBeUndefined();
+    expect(host.currentPhase).toBe('ready');
+    expect(host.currentSessionId).toBeUndefined();
+    expect(statuses).toEqual([{ phase: 'ready' }]);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('lookup failed'),
+      expect.objectContaining({ error: expect.stringContaining('disk unreadable') }),
+    );
+    await host.stop();
+  });
+
+  it("session 'latest' whose fork exits while the lookup is in flight rejects start (no sessionless ready on a dead connection)", async () => {
+    options.session = 'latest';
+    setup('manual');
+    const host = makeHost();
+    const pending = host.start();
+    servers[0].latestSession = 'latest-7';
+    vi.mocked(log.warn).mockClear();
+    let release!: () => void;
+    servers[0].latestSessionGate = new Promise<void>((resolve) => { release = resolve; });
+    servers[0].notifyReady();
+    // The lookup is pending when the child exits: the connection is gone, so
+    // the boot must fail like a pre-ready crash instead of reporting ready.
+    await vi.waitFor(() => expect(servers[0].latestSessionRequests).toBe(1));
+    servers[0].emitExit(1);
+    release();
+    await expect(pending).rejects.toThrow(/RPC transport closed/);
+    expect(statuses.map((s) => s.phase)).toEqual(['crashed']);
+    expect(host.currentPhase).toBe('fatal');
+    expect(host.currentSessionId).toBeUndefined();
+    expect(servers).toHaveLength(1);
+    // No subscription reached the dead fork and no wiring is left behind.
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    await expect(host.listSkills()).rejects.toThrow(/暂不可用/);
+    expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('lookup failed'), expect.anything());
+  });
+
   it('drops a stale snapshot slice if a newer event arrived during the read', async () => {
     setup();
     const host = makeHost();

@@ -43,6 +43,14 @@ export class LoopbackServer {
   compactionRequests = 0;
   /** When set, perform_compaction answers only once this resolves (a compaction that is still running / queued). */
   compactionGate: Promise<void> | null = null;
+  /** What GET_LATEST_SESSION answers: the bare session id, or null (fresh install). */
+  latestSession: string | null = null;
+  /** When set, GET_LATEST_SESSION rejects with it (a failing lookup RPC). */
+  latestSessionError: Error | null = null;
+  /** When set, GET_LATEST_SESSION answers only once this resolves (a lookup still in flight). */
+  latestSessionGate: Promise<void> | null = null;
+  /** GET_LATEST_SESSION requests as received. */
+  latestSessionRequests = 0;
   private readonly serverListeners = new Set<(event: { data: unknown }) => void>();
   private readonly childListeners = new Set<(message: unknown) => void>();
   private readonly exitListeners: Array<(code: number | null) => void> = [];
@@ -96,6 +104,12 @@ export class LoopbackServer {
     this.rpc.register(METHOD.LIST_SESSIONS, () => [{
       sessionId: 'target-1', title: 'help me ship the desktop app', createdAt: 1730000000000, lastActiveAt: 1730000100000,
     }]);
+    this.rpc.register(METHOD.GET_LATEST_SESSION, async () => {
+      this.latestSessionRequests++;
+      await this.latestSessionGate;
+      if (this.latestSessionError) throw this.latestSessionError;
+      return this.latestSession;
+    });
     this.rpc.register(METHOD.LIST_SKILLS, () => [{ name: 'deploy', description: 'Deploy the release' }]);
     this.rpc.register(METHOD.SUBSCRIBE, (params) => {
       this.subscribeRequests.push({
