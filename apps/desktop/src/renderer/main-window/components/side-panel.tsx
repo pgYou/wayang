@@ -18,10 +18,8 @@ export function clampSideWidth(width: number, windowWidth: number): number {
 
 export function SideToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
   return (
-    <IconButton label={open ? '收起侧边页' : '展开侧边页'} size="icon-sm" className="aria-expanded:bg-transparent aria-expanded:hover:bg-muted" data-testid="side-toggle" aria-expanded={open} onClick={toggle}>
-      <PanelRightIcon className="size-5" strokeWidth={1.8}>
-        {open && <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4Z" fill="currentColor" stroke="none" />}
-      </PanelRightIcon>
+    <IconButton label={open ? '收起侧边页' : '展开侧边页'} size="icon-sm" quiet={false} data-testid="side-toggle" aria-expanded={open} onClick={toggle}>
+      <PanelRightIcon className="size-[18px]" strokeWidth={2} />
     </IconButton>
   );
 }
@@ -193,8 +191,8 @@ export function SidePanel({ panel, tabs, home }: {
               })}
             </div>
             {active && (
-              <IconButton label="返回侧边页首页" size="icon-sm" data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
-                <PlusIcon className="size-5" strokeWidth={2.5} />
+              <IconButton label="返回侧边页首页" size="icon-sm" quiet={false} data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
+                <PlusIcon className="size-5" strokeWidth={2.25} />
               </IconButton>
             )}
             {panel.sideOpen && <SideToggle open toggle={panel.toggleSide} />}
