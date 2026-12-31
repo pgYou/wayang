@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { ActiveWorkerInfo, TaskDetail, WorkerLiveStatus } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import {
   MAX_TRANSCRIPT_RESULT_CHARS,
   formatDuration,
@@ -213,31 +214,31 @@ export function getWorkerStatusTool(deps: GetWorkerStatusDeps) {
     parameters: z.object({
       workerId: z.string().optional().describe('Worker ID; omit to list all current workers'),
     }),
-    execute: safeExecute('get_worker_status', async ({ workerId }) => {
+    execute: controllerExecute('get_worker_status', async ({ workerId }) => {
       const now = deps.now?.() ?? Date.now();
 
       if (workerId !== undefined && !isValidWorkerId(workerId)) {
-        return `Invalid worker id "${workerId}" — worker ids are alphanumeric with dashes/underscores only.`;
+        return failure(`Invalid worker id "${workerId}" — worker ids are alphanumeric with dashes/underscores only.`);
       }
 
       if (workerId === undefined) {
         const workers = deps.listWorkers();
         if (workers.length === 0) {
-          return 'No workers are running or idle.\n[worker-status] []';
+          return success('No workers are running or idle.\n[worker-status] []');
         }
         const snapshots = workers
           .map((w) => buildSnapshot(w.workerId, deps, now))
           .filter((s): s is WorkerStatusSnapshot => s !== null);
         const lines = [`Workers (${snapshots.length}):`, ...snapshots.map(formatSnapshotLine)];
         lines.push(`[worker-status] ${JSON.stringify(snapshots)}`);
-        return lines.join('\n');
+        return success(lines.join('\n'));
       }
 
       const snapshot = buildSnapshot(workerId, deps, now);
       if (!snapshot) {
-        return `Worker ${workerId} not found (not tracked, no task references it, no conversation entries).`;
+        return failure(`Worker ${workerId} not found (not tracked, no task references it, no conversation entries).`);
       }
-      return [...formatSnapshot(snapshot, now), `[worker-status] ${JSON.stringify(snapshot)}`].join('\n');
+      return success([...formatSnapshot(snapshot, now), `[worker-status] ${JSON.stringify(snapshot)}`].join('\n'));
     }, { maxResultChars: MAX_TRANSCRIPT_RESULT_CHARS }),
   });
 }

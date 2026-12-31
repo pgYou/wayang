@@ -8,7 +8,8 @@ import { normalizeWorkspacePath, resolveWorkspaceRef } from '../../infra/workspa
 import { defaultSensitivePaths, isDenied, isPathWithin, normalizePath } from '../../infra/permission/policy';
 import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
 import { generateId } from '../../utils/id';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import { expandHome } from './permission-rules';
 import { buildWorkspaceRulesSummary } from './workspace-rules';
 
@@ -437,7 +438,7 @@ export function addTaskTool(deps: AddTaskToolDeps) {
         'Deprecated and ignored — run-duration limits were removed in v0.9.7. Do not set it.',
       ),
     }),
-    execute: safeExecute('add_task', async (
+    execute: controllerExecute('add_task', async (
       { title, description, priority, workerType, multiStage, assignToWorker, workspace, allowedDirs, runTimeoutMs },
       options,
     ) => {
@@ -464,7 +465,7 @@ export function addTaskTool(deps: AddTaskToolDeps) {
       // Workspace stamp: the declared workspace, or the process workspace when
       // none is given. Only an unresolvable declaration (unknown context) fails.
       const workspaceResolution = resolveTaskWorkspace(workspace, deps);
-      if ('error' in workspaceResolution) return workspaceResolution.error;
+      if ('error' in workspaceResolution) return failure(workspaceResolution.error);
 
       // Extra directories for this task only. Validated before anything else
       // happens so an invalid entry can never yield a half-created task.
@@ -473,7 +474,7 @@ export function addTaskTool(deps: AddTaskToolDeps) {
         workspaceResolution.workspace?.path ?? deps.workspaceDir,
         deps,
       );
-      if ('error' in allowedDirsResolution) return allowedDirsResolution.error;
+      if ('error' in allowedDirsResolution) return failure(allowedDirsResolution.error);
 
       // The workspace this task will really run in: the declared one, or the
       // process workspace. Used for worker-reuse validation, the rules summary
@@ -483,16 +484,16 @@ export function addTaskTool(deps: AddTaskToolDeps) {
       // Pre-validate workerType before adding task
       if (deps.validateWorkerType) {
         const err = deps.validateWorkerType(resolvedType);
-        if (err) return err;
+        if (err) return failure(err);
       }
 
       // If assigning to an existing idle worker, validate it first
       if (assignToWorker) {
         if (!deps.validateIdleWorker || !deps.assignToWorker) {
-          return `Cannot assign to worker: worker reuse is not available.`;
+          return failure(`Cannot assign to worker: worker reuse is not available.`);
         }
         const err = deps.validateIdleWorker(assignToWorker);
-        if (err) return err;
+        if (err) return failure(err);
 
         // Same-workspace requirement: the engine rejects a cross-workspace
         // reuse anyway, but on its own it can only report a generic "could not
@@ -501,7 +502,7 @@ export function addTaskTool(deps: AddTaskToolDeps) {
         // here; the engine then falls back to its process workspace.
         if (targetWorkspacePath !== undefined && deps.validateWorkerWorkspace) {
           const wsErr = deps.validateWorkerWorkspace(assignToWorker, targetWorkspacePath);
-          if (wsErr) return wsErr;
+          if (wsErr) return failure(wsErr);
         }
       }
 
@@ -530,38 +531,38 @@ export function addTaskTool(deps: AddTaskToolDeps) {
       if (assignToWorker && deps.assignToWorker) {
         const ok = deps.assignToWorker(assignToWorker, task);
         if (ok) deps.onTaskDispatched?.({ toolCallId, taskId: task.id });
-        else return `Worker ${assignToWorker} could not accept the task (no longer idle?).`;
-        return withWorkspaceRules(
+        else return failure(`Worker ${assignToWorker} could not accept the task (no longer idle?).`);
+        return success(withWorkspaceRules(
           withTitleNote(
             `Task ${task.id} assigned to worker ${assignToWorker} (reusing its context, priority: ${priority}, worker: ${resolvedType}). You will be notified when the task completes.`,
             autoTitleNote,
           ),
           targetWorkspacePath,
           deps,
-        );
+        ));
       }
 
       const workerId = deps.addTask(task);
       deps.onTaskDispatched?.({ toolCallId, taskId: task.id });
       const stageNote = multiStage ? ' [multi-stage: worker will idle after completion]' : '';
       if (workerId !== undefined) {
-        return withWorkspaceRules(
+        return success(withWorkspaceRules(
           withTitleNote(
             `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType}, workerId: ${workerId})${stageNote}. The worker has started; you will be notified of progress and completion.`,
             autoTitleNote,
           ),
           targetWorkspacePath,
           deps,
-        );
+        ));
       }
-      return withWorkspaceRules(
+      return success(withWorkspaceRules(
         withTitleNote(
           `Task ${task.id} added (priority: ${priority}, workerType: ${task.workerType})${stageNote}. All concurrency slots are busy — the task is queued and will start automatically when a slot frees (a STARTED signal will name its worker). You will be notified when the task completes.`,
           autoTitleNote,
         ),
         targetWorkspacePath,
         deps,
-      );
+      ));
     }),
   });
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 
 export interface DisposeWorkerToolDeps {
   /** Dispose a worker by id (handles both running and idle). Returns true if found. */
@@ -20,10 +21,10 @@ export function disposeWorkerTool(deps: DisposeWorkerToolDeps) {
     parameters: z.object({
       workerId: z.string().describe('ID of the idle worker to dispose'),
     }),
-    execute: safeExecute('dispose_worker', async ({ workerId }: { workerId: string }) => {
+    execute: controllerExecute('dispose_worker', async ({ workerId }: { workerId: string }) => {
       const ok = deps.disposeWorker(workerId);
-      if (!ok) return `Worker ${workerId} not found.`;
-      return `Worker ${workerId} disposed.`;
+      if (!ok) return failure(`Worker ${workerId} not found.`);
+      return success(`Worker ${workerId} disposed.`);
     }),
   });
 }

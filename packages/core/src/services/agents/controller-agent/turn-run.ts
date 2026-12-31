@@ -13,7 +13,7 @@ import { nowISO } from '../../../utils/time';
 import type { ControllerSignal } from '@wayang-ai/protocol';
 import type { AssistantEntry, ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
-import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
+import { TurnFinish } from './turn-finish';
 import { signalToEntry } from '../utils/signal-to-entry';
 import { ensureUserTurn } from '../utils/conversation-to-sdk-messages';
 import type { StepHandle } from '../agent-state';
@@ -111,18 +111,21 @@ export class ControllerTurnRun extends ControllerAgentBase {
       })
       : undefined;
 
+    const finish = new TurnFinish(signals);
+    const system = this.contextManager.getSystemPrompt();
     const gen = this.streamLoop({
-      system: this.contextManager.getSystemPrompt(),
+      system,
       // The GLM MaaS gateway rejects a request without a single `user` message
       // (issue #95). After a summarizing compaction the summary is the first
       // message; the seed only covers a zone with no user message at all (e.g.
       // after a half-truncation). Seeding is request-only and never touches
       // the persisted conversation.
       messages: ensureUserTurn(this.contextManager.getMessages()),
-      tools: this.tools,
+      tools: finish.track(this.tools),
       maxSteps: 50,
       ...(repairToolCall && { repairToolCall }),
-      stopTools: [SKIP_REPLY_TOOL_NAME],
+      shouldStop: () => finish.accepted,
+      prepareStep: finish.prepareStep(system),
       onStreamError: (err) => {
         // An aborted turn reports AbortError through onError — expected user
         // action, not a provider failure. Keep it out of the error log.
@@ -133,6 +136,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
         this.logger.error({ agent: 'controller', err }, 'LLM stream error');
       },
       onStep: (event, meta) => {
+        finish.completeStep(event);
         const entry = buildAssistantEntry(event, this.ctx.sessionId, step.uuid, {
           startedAt: meta?.startedAt,
           firstTokenAt: meta?.firstTokenAt,
@@ -182,6 +186,7 @@ export class ControllerTurnRun extends ControllerAgentBase {
       }
     }
 
+    if (!this.abortController.signal.aborted) finish.assertComplete();
     return { text: fullText };
   }
 

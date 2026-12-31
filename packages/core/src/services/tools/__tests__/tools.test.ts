@@ -10,7 +10,7 @@ import { updateProgressTool } from '@/services/tools/update-progress';
 import { querySignalsTool } from '@/services/tools/query-signals';
 import { doneTool } from '@/services/tools/done';
 import { failTool } from '@/services/tools/fail';
-import { skipReplyTool } from '@/services/tools/skip-reply';
+import { finishTurnTool } from '@/services/tools/finish-turn';
 import { bashTool } from '@/services/tools/bash';
 import { makeTask } from '@/__tests__/helpers';
 import { resolveToolOutputMaxChars } from '@/services/agents/utils/tool-output-clamp';
@@ -413,13 +413,13 @@ describe('failTool', () => {
   });
 });
 
-// --- skip_reply ---
+// --- finish_turn ---
 
-describe('skipReplyTool', () => {
-  it('should return skipped message', async () => {
-    const tool = skipReplyTool();
+describe('finishTurnTool', () => {
+  it('should request turn completion', async () => {
+    const tool = finishTurnTool();
     const result = await exec(tool, {});
-    expect(result).toBe('(skipped)');
+    expect(result).toBe('Turn finish requested.');
   });
 });
 

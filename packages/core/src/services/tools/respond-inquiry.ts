@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 
 export type RespondInquiryStatus = 'answered' | 'not_found' | 'worker_gone';
 
@@ -17,15 +18,15 @@ export function respondInquiryTool(deps: RespondInquiryToolDeps) {
       inquiryId: z.string().describe('The inquiryId from the worker_inquiry signal'),
       answer: z.string().max(4000).describe('The answer/instruction for the worker. Self-contained — the worker sees only this text.'),
     }),
-    execute: safeExecute('respond_inquiry', async ({ inquiryId, answer }) => {
+    execute: controllerExecute('respond_inquiry', async ({ inquiryId, answer }) => {
       const status = deps.respondInquiry(inquiryId, answer);
       if (status === 'not_found') {
-        return `[ERROR] Inquiry ${inquiryId} not found or already resolved (it may have timed out — the worker continued on its own).`;
+        return failure(`[ERROR] Inquiry ${inquiryId} not found or already resolved (it may have timed out — the worker continued on its own).`, true);
       }
       if (status === 'worker_gone') {
-        return `[ERROR] Inquiry ${inquiryId} belongs to a worker that is no longer running. The answer could not be delivered.`;
+        return failure(`[ERROR] Inquiry ${inquiryId} belongs to a worker that is no longer running. The answer could not be delivered.`, true);
       }
-      return `Answer delivered to the asking worker (inquiry ${inquiryId}).`;
+      return success(`Answer delivered to the asking worker (inquiry ${inquiryId}).`);
     }),
   });
 }

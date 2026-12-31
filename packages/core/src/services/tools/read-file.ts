@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineTool, safeExecute, MAX_RESULT_CHARS } from './common';
+import { defineTool, MAX_RESULT_CHARS } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import { expandHome } from './permission-rules';
 import { isSensitiveKey } from './sensitive-keys';
 import { createControllerReadGate } from './controller-read-gate';
@@ -105,7 +106,7 @@ export function readFileTool(deps: {
       maxLineChars: z.number().int().min(1).optional().describe('Per-line character cap; an over-long line is cut with a [line truncated] marker'),
       redact: z.boolean().optional().describe('Mask values of credential-like keys (apiKey/token/secret/password/authorization/cookie/privateKey/accessKey/passwd/credentials) as *** before any truncation'),
     }),
-    execute: safeExecute('read_file', async ({ path, offset, limit, maxChars, maxLineChars, redact }) => {
+    execute: controllerExecute('read_file', async ({ path, offset, limit, maxChars, maxLineChars, redact }) => {
       // A leading `~` / `$HOME` expands against the PROCESS home — the same
       // anchor the permission gate uses (`expandHome`) and the same file a
       // shell opens for `cat ~/x`. Never the policy boundary: a scope may
@@ -119,7 +120,7 @@ export function readFileTool(deps: {
         // sensitive / outside-home / session paths — echoing the caller's
         // path, never the canonical target.
         const verdict = gate({ action: 'read', requested: path, path });
-        if (!verdict.allowed) return verdict.message;
+        if (!verdict.allowed) return failure(verdict.message);
         resolved = verdict.path;
       } else {
         resolved = resolve(workspace, expanded);
@@ -129,7 +130,7 @@ export function readFileTool(deps: {
       if (maxFileBytes !== undefined) {
         const size = statSync(resolved).size;
         if (size > maxFileBytes) {
-          return `[ERROR] read_file: refusing to read "${path}" — the file is ${size} bytes, above the ${maxFileBytes}-byte read limit.`;
+          return failure(`[ERROR] read_file: refusing to read "${path}" — the file is ${size} bytes, above the ${maxFileBytes}-byte read limit.`);
         }
       }
       let content = readFileSync(resolved, 'utf-8');
@@ -164,7 +165,7 @@ export function readFileTool(deps: {
       if (end < totalLines) {
         notes.push(`[Truncated: showing lines ${start + 1}-${end} of ${totalLines}. Use offset and limit to read more.]`);
       }
-      return notes.length > 0 ? `${body}\n\n${notes.join('\n')}` : body;
+      return success(notes.length > 0 ? `${body}\n\n${notes.join('\n')}` : body);
     }),
   });
 }

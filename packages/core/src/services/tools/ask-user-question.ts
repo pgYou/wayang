@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { INQUIRE_MAX_QUESTIONS, INQUIRE_SKIPPED_ANSWER, formatInquireAnswers, type InquireQuestion } from '@wayang-ai/protocol';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success } from './controller-result';
 
 const questionSchema = z.object({
   message: z
@@ -46,8 +47,8 @@ export function askUserQuestionTool(deps: { inquire: (questions: InquireQuestion
         .max(INQUIRE_MAX_QUESTIONS)
         .describe('The questions, shown to the user one at a time in this order'),
     }),
-    execute: safeExecute('ask_user_question', async ({ questions }) => {
-      return formatInquireAnswers(questions, await deps.inquire(questions));
+    execute: controllerExecute('ask_user_question', async ({ questions }) => {
+      return success(formatInquireAnswers(questions, await deps.inquire(questions)));
     }),
   });
 }

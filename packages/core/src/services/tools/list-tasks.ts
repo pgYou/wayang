@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { TaskDetail } from '@wayang-ai/protocol';
 import { clampToolOutput, resolveToolOutputMaxChars } from '../agents/utils/tool-output-clamp';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success } from './controller-result';
 
 export function listTasksTool(deps: { listTasks: (status?: TaskDetail['status']) => TaskDetail[] }) {
   // Single source of truth for the tool-output cap (WAYANG_TOOL_OUTPUT_MAX_CHARS,
@@ -14,9 +15,9 @@ export function listTasksTool(deps: { listTasks: (status?: TaskDetail['status'])
       status: z.enum(['pending', 'running', 'completed', 'failed', 'cancelled']).optional()
         .describe('Filter by status'),
     }),
-    execute: safeExecute('list_tasks', async ({ status }) => {
+    execute: controllerExecute('list_tasks', async ({ status }) => {
       const tasks = deps.listTasks(status);
-      if (tasks.length === 0) return status ? `No ${status} tasks` : 'No tasks';
+      if (tasks.length === 0) return success(status ? `No ${status} tasks` : 'No tasks');
       const body = tasks.map(t => {
         // Workspace slug is additive: older tasks have no identity, so the
         // parenthetical stays exactly as before for them.
@@ -36,7 +37,7 @@ export function listTasksTool(deps: { listTasks: (status?: TaskDetail['status'])
       // together can still exceed the cap. Clamp the whole output once more so
       // safeExecute's coarse head-only truncate never fires and the head/tail
       // omission markers survive in the text the controller actually sees.
-      return clampToolOutput(body, maxChars);
+      return success(clampToolOutput(body, maxChars));
     }, { maxResultChars: maxChars }),
   });
 }

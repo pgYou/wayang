@@ -1,14 +1,15 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success } from './controller-result';
 
 export function readNotebookTool(deps: { getNotebook: () => string }) {
   return defineTool({
     description:
       'Read the current notebook content. The notebook is a private scratchpad that persists across context compaction — use it to store plans, notes, and working context.',
     parameters: z.object({}),
-    execute: safeExecute('read_notebook', async () => {
+    execute: controllerExecute('read_notebook', async () => {
       const content = deps.getNotebook();
-      return content || '(notebook is empty)';
+      return success(content || '(notebook is empty)');
     }),
   });
 }
@@ -26,9 +27,9 @@ export function updateNotebookTool(deps: {
         .optional()
         .describe('Write mode: "replace" overwrites, "append" adds to the end (default: replace)'),
     }),
-    execute: safeExecute('update_notebook', async ({ content, mode }) => {
+    execute: controllerExecute('update_notebook', async ({ content, mode }) => {
       deps.setNotebook(content, mode ?? 'replace');
-      return `Notebook updated (${mode ?? 'replace'} mode, ${content.length} chars)`;
+      return success(`Notebook updated (${mode ?? 'replace'} mode, ${content.length} chars)`);
     }),
   });
 }

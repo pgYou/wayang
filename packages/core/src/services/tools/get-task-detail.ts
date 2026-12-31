@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { TaskDetail } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import {
   MAX_TRANSCRIPT_RESULT_CHARS,
   buildTranscriptHeader,
@@ -51,9 +52,9 @@ export function getTaskDetailTool(deps: GetTaskDetailDeps) {
       full: z.boolean().optional().describe('Return complete entry text and all entries (ignores limit/maxChars)'),
     }),
     // Full reports can be far longer than the default tool-output cap.
-    execute: safeExecute('get_task_detail', async ({ taskId, limit, offset, maxChars, full }) => {
+    execute: controllerExecute('get_task_detail', async ({ taskId, limit, offset, maxChars, full }) => {
       const task = deps.getTask(taskId);
-      if (!task) return `Task ${taskId} not found`;
+      if (!task) return failure(`Task ${taskId} not found`);
 
       const lines = [
         `ID: ${task.id}`,
@@ -82,7 +83,7 @@ export function getTaskDetailTool(deps: GetTaskDetailDeps) {
       const list = deps.resolveConversation?.(task.workerSessionId ?? task.workerTranscriptId ?? '', task.id);
       const entries: ConversationEntry[] = list?.readAll() ?? [];
 
-      if (entries.length === 0) return lines.join('\n');
+      if (entries.length === 0) return success(lines.join('\n'));
 
       const perEntryCap = isFull ? null : (maxChars ?? DEFAULT_MAX_CHARS);
       const requested = recent(list!, { offset: offset ?? 0, ...(!isFull && { limit: requestedLimit }) });
@@ -106,7 +107,7 @@ export function getTaskDetailTool(deps: GetTaskDetailDeps) {
       if (notice) lines.push(notice);
       lines.push(`[conversation-meta] ${JSON.stringify(meta)}`);
 
-      return lines.join('\n');
+      return success(lines.join('\n'));
     }, { maxResultChars: MAX_TRANSCRIPT_RESULT_CHARS }),
   });
 }

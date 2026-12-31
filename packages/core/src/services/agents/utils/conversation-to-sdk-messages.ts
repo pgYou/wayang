@@ -1,3 +1,4 @@
+import { isTurnMarker } from '@wayang-ai/shared/tool-names';
 import type { ModelMessage } from 'ai';
 import type { ConversationEntry, AssistantEntry } from '@wayang-ai/protocol';
 import { EEntryType, ESystemSubtype, isCompactionSummary } from '@wayang-ai/protocol';
@@ -104,9 +105,11 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         break;
 
       case EEntryType.Assistant: {
-        // Mixed steps (text + skip_reply) keep their text: the model must see
-        // what it already told the user, or the next signal makes it re-answer
-        // (issue #96). skip_reply still terminates the turn (stopTools).
+        // Only replay business actions. Never leave an orphan marker or a
+        // reasoning-only message after stripping a silent finish.
+        const calls = entry.toolCalls?.filter(tc => !isTurnMarker(tc.toolName));
+        const results = entry.toolResults?.filter(tr => !isTurnMarker(tr.toolName));
+        if (entry.toolCalls?.length && !calls?.length && !entry.message.content?.trim() && !entry.interrupted) break;
         const effectiveContent = entry.message.content;
 
         // A step the user cut off is an incomplete attempt. Its reasoning is a
@@ -134,15 +137,15 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         // is a message already.
         const textPart = effectiveContent?.trim()
           ? effectiveContent
-          : interrupted && !entry.toolCalls?.length
+          : interrupted && !calls?.length
             ? GENERATION_INTERRUPTED_REPLAY
             : undefined;
         if (textPart) {
           parts.push({ type: 'text' as const, text: textPart });
         }
 
-        if (entry.toolCalls?.length) {
-          for (const tc of entry.toolCalls) {
+        if (calls?.length) {
+          for (const tc of calls) {
             parts.push({
               type: 'tool-call' as const,
               toolCallId: tc.toolCallId,
@@ -160,10 +163,10 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
         }
 
         // Emit tool results as separate tool message
-        if (entry.toolResults?.length) {
+        if (results?.length) {
           messages.push({
             role: 'tool' as const,
-            content: entry.toolResults.map((tr) => ({
+            content: results.map((tr) => ({
               type: 'tool-result' as const,
               toolCallId: tr.toolCallId,
               toolName: tr.toolName,
@@ -174,9 +177,9 @@ export function conversationToSdkMessages(entries: ConversationEntry[]): ModelMe
 
         // Synthesize placeholder results for orphan tool calls (e.g. aborted step)
         // Without this, SDK throws MissingToolResultsError on the next streamText call.
-        if (entry.toolCalls?.length) {
-          const resultIds = new Set(entry.toolResults?.map(tr => tr.toolCallId) ?? []);
-          const orphanCalls = entry.toolCalls.filter(tc => !resultIds.has(tc.toolCallId));
+        if (calls?.length) {
+          const resultIds = new Set(results?.map(tr => tr.toolCallId) ?? []);
+          const orphanCalls = calls.filter(tc => !resultIds.has(tc.toolCallId));
           if (orphanCalls.length > 0) {
             messages.push({
               role: 'tool' as const,

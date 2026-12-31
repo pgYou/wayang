@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import type { PermissionResolutionStatus } from '../permission/permission-transport';
 
 export interface RespondPermissionToolDeps {
@@ -19,27 +20,27 @@ export function respondPermissionTool(deps: RespondPermissionToolDeps) {
       approved: z.boolean().describe('true to approve, false to deny'),
       reason: z.string().optional().describe('Reason for denial (shown to worker)'),
     }),
-    execute: safeExecute('respond_permission', async ({ requestId, approved, reason }) => {
+    execute: controllerExecute('respond_permission', async ({ requestId, approved, reason }) => {
       // Every status is terminal (issue #69): the worker-side wait is either
       // settled by this call or was already released. The error branches tell
       // the controller WHICH terminal state the request reached so it stops
       // instead of retrying a response that can no longer be delivered.
       const status = deps.respondPermission(requestId, approved, reason);
       if (status === 'not-found') {
-        return `[ERROR] Permission request ${requestId} not found: no live worker is waiting on it (the id may be stale or belong to a finished worker). Do not retry.`;
+        return failure(`[ERROR] Permission request ${requestId} not found: no live worker is waiting on it (the id may be stale or belong to a finished worker). Do not retry.`, true);
       }
       if (status === 'already-resolved') {
-        return `[ERROR] Permission request ${requestId} was already responded to earlier. The duplicate response was ignored — the worker already continued with the first answer.`;
+        return failure(`[ERROR] Permission request ${requestId} was already responded to earlier. The duplicate response was ignored — the worker already continued with the first answer.`, true);
       }
       if (status === 'expired') {
-        return `[ERROR] Permission request ${requestId} expired (timed out waiting for a response). The worker already received a timeout error and moved on — no response is needed.`;
+        return failure(`[ERROR] Permission request ${requestId} expired (timed out waiting for a response). The worker already received a timeout error and moved on — no response is needed.`, true);
       }
       if (status === 'worker-closed') {
-        return `[ERROR] Permission request ${requestId} belongs to a worker that was aborted or shut down. Its wait was already cancelled — no response is needed.`;
+        return failure(`[ERROR] Permission request ${requestId} belongs to a worker that was aborted or shut down. Its wait was already cancelled — no response is needed.`, true);
       }
-      return approved
+      return success(approved
         ? `Permission granted for request ${requestId}.`
-        : `Permission denied for request ${requestId}: ${reason ?? 'No reason provided'}.`;
+        : `Permission denied for request ${requestId}: ${reason ?? 'No reason provided'}.`);
     }),
   });
 }

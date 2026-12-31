@@ -8,3 +8,9 @@
 
 /** The controller's terminal "say nothing" tool (issue #96). */
 export const SKIP_REPLY_TOOL_NAME = 'skip_reply';
+
+export const FINISH_TURN_TOOL_NAME = 'finish_turn';
+
+export function isTurnMarker(name: string): boolean {
+  return name === FINISH_TURN_TOOL_NAME || name === SKIP_REPLY_TOOL_NAME;
+}

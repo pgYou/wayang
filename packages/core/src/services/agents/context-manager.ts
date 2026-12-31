@@ -255,9 +255,8 @@ export class ContextManager {
    *
    * Classifies the exact ModelMessage[] getMessages() would send, so the split
    * is consistent with the wire format by construction — signal labels, the
-   * body text kept alongside the skip_reply tool call (since #96 the replay
-   * keeps both; only body-less entries are hidden, and only at the display
-   * layer) and the synthesized orphan tool results all come from the same
+   * body text retained after removing turn markers and the synthesized
+   * orphan tool results all come from the same
    * conversion. Groups are mutually exclusive, so `total` equals their sum:
    *
    * - user messages (including replayed worker signals) share the user group

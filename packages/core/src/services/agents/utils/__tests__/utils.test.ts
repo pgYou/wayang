@@ -384,6 +384,21 @@ describe('conversationToSdkMessages', () => {
     );
   });
 
+  it('replays only the business call and its paired result on a silent finish', () => {
+    const entries = [{
+      type: EEntryType.Assistant,
+      message: { role: 'assistant', content: '' },
+      toolCalls: ['finish_turn', 'update_task'].map(toolName => ({ toolName, toolCallId: toolName, arguments: '{}' })),
+      toolResults: ['update_task', 'finish_turn'].map(toolName => ({
+        toolName, toolCallId: toolName, output: { type: 'text', value: 'ok' },
+      })),
+    }];
+    expect(conversationToSdkMessages(entries as any)).toEqual([
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'update_task', toolName: 'update_task', input: {} }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'update_task', toolName: 'update_task', output: { type: 'text', value: 'ok' } }] },
+    ]);
+  });
+
   it('should keep content alongside the skip_reply tool call', () => {
     const entries = [{
       type: EEntryType.Assistant,
@@ -400,15 +415,7 @@ describe('conversationToSdkMessages', () => {
     }];
 
     const msgs = conversationToSdkMessages(entries as any);
-    // issue #96: a mixed step (text + skip_reply) replays BOTH — the model
-    // must see what it already told the user, or the next signal re-answers.
-    const assistant = msgs[0] as any;
-    expect(assistant.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'text', text: 'Acknowledged' }),
-        expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
-      ]),
-    );
+    expect(msgs).toEqual([{ role: 'assistant', content: 'Acknowledged' }]);
   });
 
   it('should still emit no text part for a pure skip_reply step (no content)', () => {
@@ -427,10 +434,7 @@ describe('conversationToSdkMessages', () => {
     }];
 
     const msgs = conversationToSdkMessages(entries as any);
-    const assistant = msgs[0] as any;
-    expect(assistant.content).toEqual([
-      expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
-    ]);
+    expect(msgs).toEqual([]);
   });
 
   it('should emit reasoning part before text and tool calls', () => {

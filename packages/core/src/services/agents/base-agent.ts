@@ -70,6 +70,7 @@ export interface StreamLoopOptions {
   maxSteps?: number;
   /** Tool names that signal the loop should stop after execution (e.g. 'done', 'fail'). */
   stopTools?: string[];
+  shouldStop?: () => boolean;
   /** LLM idle watchdog (ms): abort when no progress — no output delta and no
    *  step finish — for this long. Paused while a tool is executing (incl.
    *  waiting for approval / user input). 0 disables. Default 5 minutes.
@@ -244,6 +245,7 @@ export abstract class BaseAgent {
     // Build stop conditions: maxSteps + terminal tools (done/fail)
     const stopConditions: Array<ReturnType<typeof stepCountIs>> = [];
     if (opts.maxSteps) stopConditions.push(stepCountIs(opts.maxSteps));
+    if (opts.shouldStop) stopConditions.push(opts.shouldStop);
     if (opts.stopTools?.length) {
       for (const name of opts.stopTools) {
         stopConditions.push(hasToolCall(name));
