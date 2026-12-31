@@ -82,12 +82,12 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
     if (runIdx !== -1) {
       const task = running[runIdx];
       const workerId = [...this.workerTaskMap.entries()].find(([, tId]) => tId === id)?.[0];
-      this.abortByTaskId(id);
       this.moveToHistory(id, 'cancelled', {});
       // Suppress the spurious worker_failed signal the aborted worker's
       // resolution would otherwise emit (handleDone/handleFail consult the
       // cancelled set) and announce the cancellation with its own subtype.
       this.cancelledTaskIds.add(id);
+      this.abortByTaskId(id);
       this.emitTaskCancelled(task, workerId);
       this.logger.info({ taskId: id }, 'Running task cancelled');
       this.ctx.hooks.emit('task:cancelled', { taskId: id });
@@ -99,12 +99,7 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
     const pendIdx = pending.findIndex(t => t.id === id);
     if (pendIdx !== -1) {
       const [task] = pending.splice(pendIdx, 1);
-      this.taskState.set('tasks.pending', pending);
-      this.taskState.append('tasks.history', {
-        ...task,
-        status: 'cancelled',
-        completedAt: Date.now(),
-      });
+      this.taskState.finish({ ...task, status: 'cancelled', completedAt: Date.now() }, {pending});
       // Pending tasks never pass through `moveToHistory`, so their approval
       // grants are dropped here (usually none — but a re-queued task could
       // still hold one, and a cancelled task must not).
@@ -301,8 +296,7 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
       startedAt: Date.now(),
       workerSessionId,
     };
-    this.taskState.set('tasks.pending', pending);
-    this.taskState.append('tasks.running', updated);
+    this.taskState.start(updated, getWorkerMeta(task.workerType ?? PUPPET_WORKER_TYPE, this.workerConfigs).emoji, pending);
     this.logger.info({ taskId: id, workerId: workerSessionId }, 'Task moved to running');
   }
 
@@ -318,7 +312,8 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
     if (idx === -1) return;
     if (running[idx].workerTranscriptId === transcriptId) return;
     running[idx] = { ...running[idx], workerTranscriptId: transcriptId };
-    this.taskState.set('tasks.running', running);
+    const record = this.taskState.record(running[idx].workerSessionId!);
+    this.taskState.commit({running}, record && {...record, transcriptId});
   }
 
   protected completeTask(id: string, result: string): void {
@@ -342,13 +337,7 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
     }
     const updated = [...running];
     const [task] = updated.splice(idx, 1);
-    this.taskState.set('tasks.running', updated);
-    this.taskState.append('tasks.history', {
-      ...task,
-      ...extra,
-      status,
-      completedAt: Date.now(),
-    });
+    this.taskState.finish({...task, ...extra, status, completedAt: Date.now()}, {running: updated});
     // This is the single exit for a RUNNING task into a terminal state
     // (completed / failed / cancelled), so it is also where the task's
     // approval grants die — a grant must never outlive the task it was given

@@ -35,6 +35,7 @@ export interface WorkerRuntimeState {
 
 /** tasks.json：三个桶。 */
 export interface TasksSnapshot {
+  workerIndex?: { version: 1; records: Record<string, import("@wayang-ai/protocol").WorkerRecord> };
   pending: TaskDetail[];
   running: TaskDetail[];
   history: TaskDetail[];

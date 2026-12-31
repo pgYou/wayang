@@ -54,6 +54,13 @@ describe('ChatPage — worker panel', () => {
       abort: idle,
       answerInquiry: idle,
       cancelTask: idle,
+      getWorkerRecord: async () => null,
+      listEndedWorkers: async ({order}: {order: string}) => ({
+        revision: 1,
+        rows: (order === 'asc' ? ['w1','w2'] : ['w2','w1']).map(workerId => ({
+          workerId, latestTaskId: workerId === 'w1' ? 'b' : 'c', phase: 'ended', reason: 'disposed', time: START,
+        })),
+      }),
       sendInput: async () => {
         if (sendInputThrows) throw new Error('bridge down');
         return sendInputGate ?? sendInputResult;
@@ -109,7 +116,7 @@ describe('ChatPage — worker panel', () => {
     });
   };
   it('the indicator is always there — with no workers it reads zero', () => {
-    expect(byTestId('worker-indicator', container).textContent).toBe('0 Worker 运行中');
+    expect(byTestId('worker-indicator', container).textContent).toBe('0 Worker 活跃中');
     expect(queryByTestId('worker-panel-floating', container)).toBeNull();
   });
 
@@ -119,7 +126,7 @@ describe('ChatPage — worker panel', () => {
     expect(byTestId('side-home', container)).toBeDefined();
     expect(queryByTestId('workers-tab', container)).toBeNull();
     fire('home-workers', 'click');
-    expect(byTestId('history-empty', container)).toBeDefined();
+    expect(byTestId('workers-active', container).getAttribute('aria-pressed')).toBe('true');
     fire('side-home-button', 'click');
     expect(byTestId('workers-tab', container).dataset.active).toBe('false');
     fire('worker-indicator', 'click');
@@ -140,27 +147,25 @@ describe('ChatPage — worker panel', () => {
     fire('side-toggle', 'click');
   });
 
-  it('filters and sorts history and opens the selected task in the worker transcript', async () => {
-    const history = (['completed', 'failed', 'cancelled'] as const).map((status, i) => ({
-      ...TASKS[0], id: 't' + i, completedAt: START + i, status, result: 'result-' + i,
+  it('shows one ended row per worker, orders it and opens the latest stage', async () => {
+    const history = ['a','b','c'].map((id,i) => ({
+      ...TASKS[0], id, workerSessionId: i === 2 ? 'w2' : 'w1',
+      completedAt: START + i, status: 'completed', result: 'result-' + id,
     }));
     act(() => {
-      wayangStore.applyState({ target: 'engine', path: 'tasks.history', data: [...history, { ...history[0], id: 'unused', workerSessionId: undefined }] });
+      wayangStore.applyState({ target: 'engine', path: 'tasks.history', data: history });
     });
     fire('worker-indicator', 'click');
     const ids = () => Array.from(container.querySelectorAll<HTMLElement>('[data-testid="history-item"]'), el => el.dataset.id);
-    expect(ids()).toEqual(['t2', 't1', 't0']);
-    fire('history-sort', 'click');
-    expect(ids()).toEqual(['t0', 't1', 't2']);
-    for (const task of history) {
-      fire('history-' + task.status, 'click');
-      expect(ids()).toEqual([task.id]);
-      await act(async () => { byTestId('history-item', container).click(); });
-      expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
-      expect(byTestId('worker-finished-banner', container).dataset.tone).toBe(task.status === 'completed' ? 'done' : task.status);
-      expect(byTestId('task-detail-result', container).textContent).toContain(task.result);
-      fire('worker-indicator', 'click');
-    }
+    expect(ids()).toEqual([]);
+    await act(async () => { byTestId('workers-ended', container).click(); });
+    expect(ids()).toEqual(['w2','w1']);
+    await act(async () => { byTestId('history-sort', container).click(); });
+    expect(ids()).toEqual(['w1','w2']);
+    await act(async () => { byTestId('history-item', container).click(); });
+    expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
+    expect(byTestId('task-detail-result', container).textContent).toContain('result-b');
+    expect(byTestId('worker-task-selector', container)).toBeDefined();
     expect(uiStore.sessionView.sideTabs.tabs).toHaveLength(2);
     act(() => { uiStore.sessionView.enterSession('third'); });
     fire('side-toggle', 'click');

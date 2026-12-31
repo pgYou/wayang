@@ -39,7 +39,7 @@ export function App() {
   useEffect(
     () =>
       wayangStore.subscribeStatus(() => {
-        uiStore.sessionView.enterSession(wayangStore.getStatus().sessionId);
+        uiStore.sessionView.enterSession(wayangStore.getStatus().sessionId, wayangStore.localView);
       }),
     [uiStore],
   );

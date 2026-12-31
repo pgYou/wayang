@@ -38,6 +38,7 @@
  * （IconButton，hover / 当前 tab 才显形）。叉不能嵌在按钮里，所以外面包这一层。
  */
 .wayang-worker-tab {
+  -webkit-app-region: no-drag;
   display: flex;
   height: 32px;
   min-width: 108px;

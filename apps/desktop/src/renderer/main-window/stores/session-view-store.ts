@@ -134,16 +134,16 @@ export class SessionViewStore {
    * 既不重置也不改写上次记录。首次进入不重置——启动恢复的草稿和回填的正文归开场会话，
    * 没有「上一场」可清。
    */
-  enterSession(sessionId: string | undefined): void {
+  enterSession(sessionId: string | undefined, preserveTabs = false): void {
     if (sessionId === undefined || sessionId === this.sessionId) return;
     const first = this.sessionId === undefined;
     this.sessionId = sessionId;
-    if (!first) this.reset();
+    if (!first) this.reset(preserveTabs);
   }
 
   /** 整组视图状态回到初始值。 */
-  reset(): void {
-    this.sideTabs.reset();
+  reset(preserveTabs = false): void {
+    if (!preserveTabs) this.sideTabs.reset();
     this.expandedRows.clear();
     this.expandedGroups = new Set();
     this.composerText = '';

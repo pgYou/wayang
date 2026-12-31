@@ -20,7 +20,7 @@ export function WorkerIndicator({ panel, count }: WorkerIndicatorProps) {
       className={cn('mr-1 px-2 font-normal text-foreground', open ? 'border-transparent bg-grey-3 hover:bg-grey-3' : 'bg-muted hover:bg-grey-3')}
     >
       <TerminalSquareIcon className="size-3 text-muted-foreground" />
-      <span>{count} Worker 运行中</span>
+      <span>{count} Worker 活跃中</span>
     </Button>
   );
 }

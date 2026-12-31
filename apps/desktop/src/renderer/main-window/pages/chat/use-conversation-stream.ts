@@ -37,11 +37,13 @@ function useConversationAt(key: string): ConversationStream {
  * 什么都不接，下一次尾部快照会把列表整个换掉。
  */
 function loadEarlierInto(key: string, list: ListRef, beforePrepend?: () => void): Promise<void> | null {
+  const identity = wayangStore.getStatus();
   const stream = wayangStore.conversationOf(key);
   if (!hasEarlier(stream)) return null;
   return wayang
     .readList({ list, before: stream.before ?? undefined, limit: CONVERSATION_PAGE_LIMIT })
     .then((page) => {
+      if (identity !== wayangStore.getStatus() || wayangStore.conversationOf(key).before !== stream.before) return;
       beforePrepend?.();
       wayangStore.prependConversation(key, page);
     })
@@ -113,10 +115,10 @@ export interface WorkerConversationState {
  * 先拿尾部一页，之后只收增量；worker 结束时 server 推一次收尾的尾部快照，订阅随之结束。不轮询。
  * worker 已经结束了也一样：订阅落空，尾部那一页照常读得到——对话比 worker 活得久。
  */
-export function useWorkerConversation(workerId: string | null): WorkerConversationState {
+export function useWorkerConversation(workerId: string | null, archived = false): WorkerConversationState {
   const key = workerId === null ? '' : workerConversationKey(workerId);
   const live = useConversationAt(key);
-  const sessionId = useConnectionStatus().sessionId;
+  const {sessionId, connectionEpoch} = useConnectionStatus();
   const [loading, setLoading] = useState(workerId !== null);
   const [found, setFound] = useState<boolean | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -136,8 +138,10 @@ export function useWorkerConversation(workerId: string | null): WorkerConversati
     // 换了 worker：上一次读取的结果（找没找到、为什么失败）不属于这一个。
     setFound(undefined);
     setError(null);
-    void wayang
-      .subscribeWorkerConversation({ workerId, limit: CONVERSATION_PAGE_LIMIT })
+    const opening = archived
+      ? wayang.readList({list: {worker: workerId}, limit: CONVERSATION_PAGE_LIMIT}).then(page => ({page}))
+      : wayang.subscribeWorkerConversation({ workerId, connectionEpoch, limit: CONVERSATION_PAGE_LIMIT });
+    void opening
       .then(({ page }) => {
         if (disposed) return;
         // The opening page is applied like any snapshot: it lands under the
@@ -155,11 +159,12 @@ export function useWorkerConversation(workerId: string | null): WorkerConversati
       });
     return () => {
       disposed = true;
+      if (archived) return;
       // The last subscriber ends the server subscription.
-      void wayang.unsubscribeWorkerConversation(workerId).catch(() => { /* server gone: it died with the server */ });
+      void (connectionEpoch === undefined ? wayang.unsubscribeWorkerConversation(workerId) : wayang.unsubscribeWorkerConversation(workerId, connectionEpoch)).catch(() => { /* server gone: it died with the server */ });
     };
     // A new server (reconnect, session switch) means a new subscription.
-  }, [workerId, sessionId]);
+  }, [workerId, sessionId, connectionEpoch, archived]);
 
   // 换 worker（切 tab）时，新 worker 的第一页落地之前，列表还显示上一个 worker 的条目——不让
   // 列表闪成空白。读取失败也算到头：这时显示的是当前 worker 自己的（可能为空的）列表和失败原因，

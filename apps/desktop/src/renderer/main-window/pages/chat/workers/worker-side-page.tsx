@@ -1,7 +1,11 @@
+import { useEffect, useState } from 'react';
+import type { WorkerDetail as Detail } from '@wayang-ai/protocol';
+import { SLICE, useSliceValue, useConnectionStatus, wayangStore } from '@/renderer/shared/lib/store';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/renderer/shared/components/ui/select';
 import { BanIcon, CircleCheckIcon, CircleXIcon, ListIcon } from 'lucide-react';
 import { SidePanel, type HomeEntry, type PanelTab } from '@/renderer/main-window/components/side-panel';
 import { pageKey, type SidePage } from '@/renderer/main-window/stores/side-pages';
-import { WorkerList } from './worker-list';
+import { WorkerList, reasons } from './worker-list';
 import type { WorkerPanelController } from './use-worker-panel';
 import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
@@ -35,28 +39,28 @@ interface WorkerTab {
 const FALLBACK_EMOJI: Record<string, string> = { puppet: '🧸' };
 
 function buildTab(page: Extract<SidePage, { kind: 'worker' }>, workers: ActiveWorkerInfo[], tasks: TaskDetail[]): WorkerTab | null {
-  const { workerId, taskId } = page;
-  const active = taskId ? undefined : workers.find((w) => w.workerId === workerId);
-  const targetId = taskId ?? active?.taskId;
+  const { workerId } = page;
+  const active = workers.find((w) => w.workerId === workerId);
+  const targetId = active?.taskId;
   const task = targetId
     ? tasks.find(t => t.id === targetId)
-    : tasks.find(t => (t.workerSessionId ?? t.workerTranscriptId) === workerId);
-  if (!active && !task) return null;
+    : tasks.filter(t => (t.workerSessionId ?? t.workerTranscriptId) === workerId).at(-1);
+
   const workerType = active?.workerType ?? task?.workerType ?? 'puppet';
   const emojiByType = new Map(workers.map((w) => [w.workerType, w.emoji]));
   return {
     workerId,
     title: active?.taskTitle ?? task?.title ?? workerId,
     emoji: active?.emoji ?? emojiByType.get(workerType) ?? FALLBACK_EMOJI[workerType] ?? '🤖',
-    running: Boolean(active) || task?.status === 'running',
+    running: active?.status === 'running',
     task,
   };
 }
 
 const FINISHED_BANNER = {
-  completed: { tone: 'done', text: '任务完成，worker 已停止运行', Icon: CircleCheckIcon },
-  failed: { tone: 'failed', text: '任务失败，worker 已停止运行', Icon: CircleXIcon },
-  cancelled: { tone: 'cancelled', text: '任务已取消，worker 已停止运行', Icon: CircleXIcon },
+  completed: { tone: 'done', text: '任务完成', Icon: CircleCheckIcon },
+  failed: { tone: 'failed', text: '任务失败', Icon: CircleXIcon },
+  cancelled: { tone: 'cancelled', text: '任务已取消', Icon: CircleXIcon },
 } as const;
 
 interface PageDefinition {
@@ -69,14 +73,14 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
     workers: {
       home: {
         title: 'Worker 列表',
-        description: '查看运行中和已结束的任务',
+        description: '查看活跃中和已结束的 Worker',
         icon: <ListIcon className="size-6" strokeWidth={1.6} />,
         testId: 'home-workers',
         open: () => panel.openPage({ kind: 'workers' }),
       },
       build: page => ({
         id: pageKey(page), title: 'Worker 列表', icon: <ListIcon className="size-4" />, testId: 'workers-tab',
-        content: <WorkerList panel={panel} workers={workers} tasks={tasks} />,
+        content: page.kind === 'workers' && <WorkerList page={page} panel={panel} workers={workers} tasks={tasks} />,
       }),
     },
     worker: {
@@ -85,7 +89,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
         const tab = buildTab(page, workers, tasks);
         return tab && {
           id: pageKey(page), title: tab.title, icon: tab.emoji, running: tab.running, testId: 'worker-tab-' + tab.workerId,
-          content: <WorkerDetail active={tab} />,
+          content: <WorkerDetail active={tab} page={page} panel={panel} tasks={tasks} workers={workers} />,
         };
       },
     },
@@ -95,21 +99,56 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
   return <SidePanel panel={panel} tabs={tabs} home={home} />;
 }
 
-function WorkerDetail({ active }: { active: WorkerTab }) {
-  const running = active.running;
-  const conversation = useWorkerConversation(active.workerId);
+function WorkerDetail({active, page, panel, tasks, workers}: WorkerSidePageProps & {
+  active: WorkerTab;
+  page: Extract<SidePage, {kind:'worker'}>;
+}) {
+  const {workerId} = active;
+  const live = workers.find(w => w.workerId === workerId);
+  const status = useConnectionStatus();
+  const revision = useSliceValue<number>(SLICE.workerHistoryRevision);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const ready = status.phase === 'ready' && !!status.sessionId && !wayangStore.localView;
+  useEffect(() => {
+    if (!ready || !panel.sideOpen) return;
+    let disposed = false;
+    void wayang.getWorkerRecord(workerId).then(value => {
+      if (!disposed) setDetail(value);
+    }).catch(() => { if (!disposed) setDetail(null); });
+    return () => { disposed = true; };
+  }, [workerId, live?.taskId, live?.status, status.connectionEpoch, status.sessionId, revision, ready, panel.sideOpen]);
+  const record = detail?.workerId === workerId ? detail : null;
+  const ids = new Set(record?.taskIds);
+  const stages = tasks.filter(t => ids.has(t.id) || (t.workerSessionId ?? t.workerTranscriptId) === workerId)
+    .sort((a,b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt));
+  const latest = live?.taskId ?? record?.latestTaskId ?? active.task?.id;
+  const task = stages.find(t => t.id === (page.taskId ?? latest)) ?? (!page.taskId ? active.task : undefined);
+  const running = active.running && task?.id === live?.taskId && task?.status === 'running'
+    && !(record?.phase === 'running' && record.stopRequested);
+  const conversation = useWorkerConversation(ready ? workerId : null, !live && record?.phase === 'ended');
   const now = useNow(running);
   // 工作区锚点（issue #130 / #129）：会话根给 WorkerConversation（范围字段补全绝对路径），
   // 默认工作区给任务详情卡（「默认」徽标判定）。锚点未取回时两者都按缺省处理。
   const anchors = useWorkspaceAnchors();
 
-  const task = active.task;
+
   const finished = task && !running ? FINISHED_BANNER[task.status as keyof typeof FINISHED_BANNER] : undefined;
 
   return (
     <>
+      {stages.length > 1 && (
+        <div className="flex items-center gap-2 px-3 py-2">
+          <Select value={page.taskId ?? latest} onValueChange={id => panel.openWorker(workerId, id === latest ? undefined : id)}>
+            <SelectTrigger data-testid="worker-task-selector" className="min-w-0 flex-1"><SelectValue /></SelectTrigger>
+            <SelectContent>{stages.map(t => <SelectItem key={t.id} value={t.id} data-testid={'worker-stage-' + t.id}>
+              {t.id === latest ? '最近 · ' : ''}{t.title}
+            </SelectItem>)}</SelectContent>
+          </Select>
+          {page.taskId && <Button size="xs" variant="ghost" data-testid="worker-latest" onClick={() => panel.openWorker(workerId)}>返回最近</Button>}
+        </div>
+      )}
       {task ? (
-        <TaskDetailCard key={task.id} task={task} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
+        <TaskDetailCard key={task.id} task={task} expanded={page.expanded ?? false} onExpand={expanded => panel.openPage({...page, expanded})} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
       ) : (
         <p className="wayang-worker-side__notice" data-testid="worker-task-missing">
           找不到这个 worker 对应的任务
@@ -123,7 +162,7 @@ function WorkerDetail({ active }: { active: WorkerTab }) {
         <WorkerConversation
           workerId={active.workerId}
           state={conversation}
-          active={running}
+          active={active.running}
           workspaceRoot={task?.workspace?.path ?? anchors?.controllerWorkspace}
           workspaceHome={anchors?.home}
         />
@@ -132,12 +171,14 @@ function WorkerDetail({ active }: { active: WorkerTab }) {
         <div className="wayang-worker-side__status" data-testid="worker-status">
           <span className="wayang-worker-side__status-dot" />
           <span>运行中{task?.startedAt && <span> · 已运行 {formatGroupDuration(now - task.startedAt)}</span>}</span>
-          {task && (
+          {task && ready && (
             <Button
               variant="ghost"
               size="xs"
               className="ml-auto text-muted-foreground hover:text-destructive"
-              onClick={() => void wayang.cancelTask(task.id)}
+              onClick={() => {
+                if (wayangStore.getStatus() === status && !wayangStore.localView) void wayang.cancelTask(task.id);
+              }}
               data-testid="worker-cancel"
             >
               <BanIcon />
@@ -149,6 +190,9 @@ function WorkerDetail({ active }: { active: WorkerTab }) {
         <div className={cn('wayang-worker-banner', `wayang-worker-banner--${finished.tone}`)} data-testid="worker-finished-banner" data-tone={finished.tone}>
           <finished.Icon />
           {finished.text}
+          {live?.status === 'idle' && ' · Worker 空闲'}
+          {live?.status === 'running' && live.taskId === task?.id && ' · 停止中'}
+          {!live && record?.phase === 'ended' && ' · Worker 已结束（' + reasons[record.reason] + '）'}
         </div>
       ) : null}
     </>

@@ -33,6 +33,8 @@ describe('IPC channel contract', () => {
       'wayang:answerInquiry',
       'wayang:respondPermission',
       'wayang:listTasks',
+      'wayang:listEndedWorkers',
+      'wayang:getWorkerRecord',
       'wayang:cancelTask',
       'wayang:readList',
       'wayang:locateList',
@@ -98,7 +100,11 @@ describe('IPC arg validators', () => {
     expect(IPC_ARG_VALIDATORS[IPC.subscribeWorkerConversation]([{ workerId: 'w-1', limit: 200 }])).toBeNull();
     expect(IPC_ARG_VALIDATORS[IPC.subscribeWorkerConversation]([{ workerId: '' }])).toMatch(/workerId/);
     expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation](['w-1'])).toBeNull();
-    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation]([])).toMatch(/exactly one/);
+    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation]([])).toMatch(/Invalid/);
+    expect(IPC_ARG_VALIDATORS[IPC.unsubscribeWorkerConversation](['w-1', 2])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.listEndedWorkers]([{reason:'disposed',limit:50}])).toBeNull();
+    expect(IPC_ARG_VALIDATORS[IPC.listEndedWorkers]([{limit:101}])).toMatch(/Invalid/);
+    expect(IPC_ARG_VALIDATORS[IPC.listEndedWorkers]([{reason:'idle'}])).toMatch(/Invalid/);
   });
 
   it('rejects malformed arguments with a precise message', () => {

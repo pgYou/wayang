@@ -128,14 +128,22 @@ export class TaskEngineBase implements Subscribable {
   // Subscribable
   // ---------------------------------------------------------------------------
 
+  listEndedWorkers(query: import('@wayang-ai/protocol').WorkerQuery) {
+    return this.taskState.history(this.ctx.sessionId, query);
+  }
+
+  getWorkerRecord(id: string) {
+    return this.taskState.detail(id);
+  }
+
   subscribe(path: string, callback: (event: StateEvent) => void): () => void {
-    if (path.startsWith('tasks.')) return this.taskState.on(path, callback);
+    if (path === 'workerHistoryRevision' || path.startsWith('tasks.')) return this.taskState.on(path, callback);
     if (path === 'activeWorkers' || path.startsWith('activeWorkers.')) return this.workerState.on(path, callback);
     throw new Error(`TaskExecuteEngine: unknown subscription path "${path}"`);
   }
 
   getSnapshot<T>(path: string): T {
-    if (path.startsWith('tasks.')) return this.taskState.get(path);
+    if (path === 'workerHistoryRevision' || path.startsWith('tasks.')) return this.taskState.get(path);
     if (path === 'activeWorkers' || path.startsWith('activeWorkers.')) return this.workerState.get(path);
     throw new Error(`TaskExecuteEngine: unknown snapshot path "${path}"`);
   }

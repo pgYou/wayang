@@ -64,7 +64,7 @@ export function PanelCards({ panel, workers, variant }: { panel: WorkerPanelCont
   if (workers.length === 0) {
     return (
       <p className="wayang-worker-panel__empty" data-testid={`worker-panel-${variant}-empty`}>
-        没有运行中的 worker
+        没有活跃的 Worker
       </p>
     );
   }

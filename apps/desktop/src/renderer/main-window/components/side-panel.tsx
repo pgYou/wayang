@@ -1,4 +1,5 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/renderer/shared/components/ui/dropdown-menu';
+import { useEffect, useState, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { PanelRightOpenIcon, PanelRightCloseIcon, PlusIcon, XIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import type { useSidePanel } from './use-side-panel';
@@ -66,6 +67,8 @@ export function SidePanel({ panel, tabs, home }: {
   tabs: PanelTab[];
   home: HomeEntry[];
 }) {
+  const [menu, setMenu] = useState<string | null>(null);
+  const drag = useRef<string | null>(null);
   const active = tabs.find(tab => tab.id === panel.side.activeTab);
   const currentTab = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -110,16 +113,51 @@ export function SidePanel({ panel, tabs, home }: {
       {/* 栏常驻（开合的宽度缓动靠它），内容只在展开着、或正在收起时才在 DOM 里：收起后不留一块
           看不见的 tab 栏（见 side-panel.scss 里关于拖动区的说明）。 */}
       {panel.sideMounted && (
-        <div className="wayang-worker-side">
+        <div className="wayang-worker-side" onKeyDown={event => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented || menu) return;
+          document.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
+        }}>
           <div className="wayang-worker-side__tabs">
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist" aria-label="侧边页">
-              {tabs.map((tab) => {
+              {tabs.map((tab,index) => {
                 const current = tab.id === active?.id;
                 return (
                   // tab 本身是导航项（同 ui/menu 的写法：原生 button 承载选中态）；关闭叉是独立按钮，
                   // 不能嵌在里面（按钮里不能再有按钮），所以外面包一层负责底色。
                   <div
                     key={tab.id}
+                    draggable
+                    onDragStart={event => {
+                      drag.current = tab.id;
+                      event.dataTransfer.setData('application/x-wayang-tab', tab.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onDragEnd={() => { drag.current = null; }}
+                    onDragOver={event => {
+                      event.preventDefault();
+                      if (!drag.current) { event.dataTransfer.dropEffect = 'none'; return; }
+                      const strip = event.currentTarget.parentElement!;
+                      const bounds = strip.getBoundingClientRect();
+                      if (event.clientX < bounds.left + 24) strip.scrollLeft -= 16;
+                      if (event.clientX > bounds.right - 24) strip.scrollLeft += 16;
+                    }}
+                    onDrop={event => {
+                      event.preventDefault();
+                      if (drag.current) panel.moveTab(drag.current, index);
+                      drag.current = null;
+                    }}
+                    onContextMenu={event => { event.preventDefault(); setMenu(tab.id); }}
+                    onKeyDown={event => {
+                      if (event.key === 'F10' && event.shiftKey) {
+                        event.preventDefault();
+                        setMenu(tab.id);
+                      }
+                      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                      event.preventDefault();
+                      const step = event.key === 'ArrowLeft' ? -1 : 1;
+                      const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+                      buttons?.[(index + step + tabs.length) % tabs.length]?.focus();
+                    }}
                     ref={current ? currentTab : undefined}
                     className={cn('wayang-worker-tab', current && 'wayang-worker-tab--active')}
                     data-testid={tab.testId}
@@ -136,7 +174,17 @@ export function SidePanel({ panel, tabs, home }: {
                       <span className="wayang-worker-tab__title">{tab.title}</span>
                       {tab.running !== undefined && <span className={cn('wayang-worker-tab__dot', tab.running && 'wayang-worker-tab__dot--running')} />}
                     </button>
-                    <IconButton label="关闭标签" size="icon-xs" className="wayang-worker-tab__close" onClick={() => panel.closeTab(tab.id)}>
+                    <DropdownMenu open={menu === tab.id} onOpenChange={open => setMenu(open ? tab.id : null)}>
+                      <DropdownMenuTrigger asChild><span tabIndex={-1} aria-hidden /></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" onKeyDown={event => event.stopPropagation()}>
+                        <DropdownMenuItem disabled={!index} onSelect={() => panel.moveTab(tab.id,index-1)}>左移</DropdownMenuItem>
+                        <DropdownMenuItem disabled={index === tabs.length-1} onSelect={() => panel.moveTab(tab.id,index+1)}>右移</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => panel.closeTab(tab.id)}>关闭</DropdownMenuItem>
+                        <DropdownMenuItem disabled={tabs.length < 2} onSelect={() => panel.keepTab(tab.id)}>关闭其他</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={panel.resetTabs}>关闭全部</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <IconButton label="关闭标签"  size="icon-xs" className="wayang-worker-tab__close" onClick={() => panel.closeTab(tab.id)}>
                       <XIcon />
                     </IconButton>
                   </div>
@@ -151,7 +199,7 @@ export function SidePanel({ panel, tabs, home }: {
             {panel.sideOpen && <SideToggle open toggle={panel.toggleSide} />}
           </div>
           {active ? active.content : <SideHome entries={home} />}
-          <div role="separator" aria-orientation="vertical" aria-label="调整侧边页宽度" className="wayang-worker-side__resizer" onPointerDown={startResize} data-testid="worker-side-resizer" />
+          <div role="separator" aria-orientation="vertical" aria-label="调整侧边页宽度" className="wayang-worker-side__resizer" onDoubleClick={() => panel.setSideWidth(400)} onPointerDown={startResize} data-testid="worker-side-resizer" />
         </div>
       )}
     </RevealColumn>

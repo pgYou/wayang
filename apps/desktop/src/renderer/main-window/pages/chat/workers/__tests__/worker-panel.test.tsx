@@ -120,7 +120,7 @@ describe('WorkerPanel', () => {
 
   it('floating with no workers: the sheet says so instead of being an empty bubble', () => {
     render(makeController({ mode: 'floating', floatingMounted: true }), []);
-    expect(byTestId('worker-panel-floating-empty', container).textContent).toBe('没有运行中的 worker');
+    expect(byTestId('worker-panel-floating-empty', container).textContent).toBe('没有活跃的 Worker');
   });
 
   it('floating, closing: the fade-out class is on', () => {

@@ -23,6 +23,7 @@ let activation: Promise<void> | undefined;
 
 /** 进入懒新会话态：本地清空，server 不动。 */
 export function beginNewSession(): void {
+  wayangStore.localView = true;
   lazyNewPending = true;
   pendingOutbox.beginLocalView();
   wayangStore.resetSlices();
@@ -38,6 +39,7 @@ export function isLazyNewPending(): boolean {
  * 否则恢复旧会话视图后，下一条输入会被误判为「新会话首条消息」而创建新会话。
  */
 export function cancelLazyNewSession(): void {
+  wayangStore.localView = false;
   lazyNewPending = false;
   pendingOutbox.abandonLocalView();
 }
@@ -50,6 +52,7 @@ export async function submitInput(text: string, uuid?: string): Promise<SendInpu
   if (lazyNewPending && !activation) {
     activation = (async () => {
       const { sessionId } = await wayang.newSession();
+      wayangStore.localView = false;
       try {
         await wayangStore.rehydrate();
       } finally {

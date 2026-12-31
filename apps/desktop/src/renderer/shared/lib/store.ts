@@ -92,7 +92,10 @@ export class WayangStore {
 
   /* -------- event application (live path) -------- */
 
+  localView = false;
+
   applyState(update: StateUpdate): void {
+    if (this.localView && (update.target === 'engine' || update.target.startsWith('worker:'))) return;
     const key = sliceKey(update.target, update.path);
     if (isConversationKey(key)) {
       // A conversation is a list (issue #124): what arrives is a tail page or a

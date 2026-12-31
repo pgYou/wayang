@@ -111,7 +111,7 @@ describe('useWorkerPanel', () => {
     fire('indicator', 'click');
     fire('indicator', 'click');
     expect(latest.mode).toBe('hidden');
-    expect(latest.side.tabs).toEqual([{ kind: 'workers' }]);
+    expect(latest.side.tabs).toMatchObject([{ kind: 'workers', segment: 'active' }]);
     fire('toggle', 'click');
     expect(latest.sideOpen).toBe(false);
     expect(latest.sideMounted).toBe(true);

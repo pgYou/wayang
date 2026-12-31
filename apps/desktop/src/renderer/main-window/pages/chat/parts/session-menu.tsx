@@ -71,9 +71,10 @@ export function SessionMenu({ disabled, onNewSession }: SessionMenuProps) {
     setSwitching(true);
     setError(null);
     // 切换即取消懒新会话态：恢复旧会话视图后，下一条输入不得被误判为新会话首条消息。
-    cancelLazyNewSession();
     try {
       await action();
+      cancelLazyNewSession();
+      onNewSession?.();
       await wayangStore.rehydrate();
       setConfirmNew(false);
       setHistoryOpen(false);

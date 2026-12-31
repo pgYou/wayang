@@ -46,7 +46,7 @@ export function useWorkerPanel() {
 
   const side = useSidePanel(close);
   const openWorker = (workerId: string, taskId?: string) => side.openPage({ kind: 'worker', workerId, taskId });
-  const clickIndicator = () => side.openPage({ kind: 'workers' });
+  const clickIndicator = () => side.openPage({ kind: 'workers', segment: 'active' });
 
   return {
     ...side,
@@ -54,7 +54,7 @@ export function useWorkerPanel() {
     mode,
     floatingMounted,
     floatingClosing,
-    indicatorProps: { onMouseEnter: hoverIndicator, onMouseLeave: scheduleHide, onClick: clickIndicator },
+    indicatorProps: { onMouseEnter: side.sideOpen && side.side.activeTab === 'workers' ? cancelHide : hoverIndicator, onMouseLeave: scheduleHide, onClick: clickIndicator },
     floatingProps: { onMouseEnter: cancelHide, onMouseLeave: scheduleHide },
   };
 }

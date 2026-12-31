@@ -38,7 +38,10 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
   // ---------------------------------------------------------------------------
 
   /** Attempt to schedule pending tasks up to maxConcurrency. */
+  private closing = false;
+
   scheduleNext(): void {
+    if (this.closing) return;
     // Idle workers also occupy a concurrency slot, so they count here.
     while (this.hasPending() && this.getOccupiedSlots() < this.maxConcurrency) {
       const task = this.peekHighestPriority();
@@ -61,8 +64,9 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
 
       // Fire-and-forget worker run
       this.spawnWorker(task, workerId)
-        .then((result) => this.handleDone(workerId, task, result))
-        .catch((err) => this.handleFail(workerId, task, formatLlmError(err)));
+        .then(result => this.handleDone(workerId, task, result),
+          err => this.handleFail(workerId, task, formatLlmError(err)))
+        .catch(err => this.logger.error({err, workerId}, 'Worker settlement failed'));
 
       this.logger.info({ taskId: task.id, workerId }, 'Worker spawned');
     }
@@ -100,6 +104,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     }
 
     const worker = this.workers.get(workerId);
+    this.taskState.release(workerId, info.taskId, 'disposed');
     worker?.abort();
     this.permissionResolvers.get(workerId)?.cleanup();
     this.cleanupInquiryRegistry(workerId);
@@ -109,6 +114,9 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
 
   /** Abort all workers. Used during shutdown. */
   abortAll(): void {
+    const running = this.list('running');
+    this.taskState.shutdown(running);
+    this.closing = true;
     // Cancel any pending permission resolvers + blocking inquiries
     for (const resolver of this.permissionResolvers.values()) {
       resolver.cleanup();
@@ -125,10 +133,10 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     for (const worker of this.workers.values()) {
       worker.abort();
     }
-    // Cancel all running tasks
-    const running = this.list('running');
     for (const task of running) {
-      this.cancel(task.id);
+      this.clearApprovalGrants(task.id);
+      this.emitTaskCancelled(task, task.workerSessionId);
+      this.ctx.hooks.emit('task:cancelled', {taskId: task.id});
     }
     // Same side-effect hook as removeWorkerTracking: every instance is gone at once.
     for (const workerId of this.workers.keys()) {
@@ -288,9 +296,6 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
       if (problem) throw new Error(problem);
     }
 
-    // Cancel the idle reaper — worker is being reused
-    this.clearIdleTimer(workerId);
-
     // Transition task → running. This task never went through `add()` (it was
     // assigned straight to the idle worker), so append to running directly —
     // moveToRunning would no-op on the pending-list miss and the task would
@@ -304,7 +309,8 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
       // Same instance keeps writing the same conversation.
       workerTranscriptId: worker.id,
     };
-    this.taskState.append('tasks.running', taskWithOrigin);
+    this.taskState.start(taskWithOrigin, meta.emoji);
+    this.clearIdleTimer(workerId);
     this.recordTaskWorkspace(taskWithOrigin);
     this.workerTaskMap.set(workerId, task.id);
     // New stage, new execution turn (the worker's conversation accumulates,
@@ -332,8 +338,9 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
 
     // Fire-and-forget, same lifecycle as spawnWorker
     worker.run({ ...taskWithOrigin, workerId, executionTurnId }, tools, onProgress)
-      .then((result) => this.handleDone(workerId, taskWithOrigin, result))
-      .catch((err) => this.handleFail(workerId, taskWithOrigin, formatLlmError(err)));
+      .then(result => this.handleDone(workerId, taskWithOrigin, result),
+        err => this.handleFail(workerId, taskWithOrigin, formatLlmError(err)))
+      .catch(err => this.logger.error({err, workerId}, 'Worker settlement failed'));
 
     return true;
   }
@@ -368,7 +375,10 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     // Cancelled task: the task_cancelled signal was already emitted by
     // cancel(); the worker's (aborted or race-completed) resolution must not
     // re-classify the task or emit a worker_failed/completed signal.
+    const record = this.taskState.record(workerId);
+    if (this.closing || record?.phase !== 'running' || record.latestTaskId !== task.id) return;
     if (this.consumeCancelled(task.id)) {
+      this.taskState.release(workerId, task.id, 'cancelled');
       this.removeActiveWorker(workerId);
       this.removeWorkerTracking(workerId);
       this.scheduleNext();
@@ -397,7 +407,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
     }
 
     // Completed. Multi-stage workers park in `idle` instead of being disposed.
-    if (task.multiStage) {
+    if (task.multiStage && !record.stopRequested) {
       this.completeTask(task.id, result.summary ?? '');
       this.enqueueWorkerSignal(workerId, {
         source: 'worker',
@@ -433,7 +443,10 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
   protected handleFail(workerId: string, task: TaskDetail, error: string): void {
     // Cancelled task: same short-circuit as handleDone — no failure signal,
     // no state change (the task is already in history as cancelled).
+    const record = this.taskState.record(workerId);
+    if (this.closing || record?.phase !== 'running' || record.latestTaskId !== task.id) return;
     if (this.consumeCancelled(task.id)) {
+      this.taskState.release(workerId, task.id, 'cancelled');
       this.removeActiveWorker(workerId);
       this.removeWorkerTracking(workerId);
       this.scheduleNext();

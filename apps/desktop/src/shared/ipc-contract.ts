@@ -1,3 +1,4 @@
+import { validWorkerQuery, type WorkerPage, type WorkerDetail, type WorkerQuery } from '@wayang-ai/protocol';
 /**
  * IPC single contract (desktop-app-design §2.2, 4.2 域二工作项①).
  *
@@ -63,6 +64,7 @@ export const STATE_SLICE_PATHS: ReadonlyArray<readonly [string, string]> = [
   ['controllerAgent', 'dynamicState.contextUsage'],
   ['signalQueue', 'signals'],
   ['engine', 'activeWorkers'],
+  ['engine', 'workerHistoryRevision'],
   ['engine', 'tasks.pending'],
   ['engine', 'tasks.running'],
   // Core's task engine writes `tasks.history` (all terminal states); the old
@@ -81,6 +83,7 @@ export const SLICE = {
   contextUsage: 'controllerAgent:dynamicState.contextUsage',
   signals: 'signalQueue:signals',
   activeWorkers: 'engine:activeWorkers',
+  workerHistoryRevision: 'engine:workerHistoryRevision',
   tasksPending: 'engine:tasks.pending',
   tasksRunning: 'engine:tasks.running',
   // Core writes the full task history (all terminal states) to tasks.history;
@@ -117,6 +120,8 @@ export const IPC = {
   /** Declared but unwired UI-wise (worker-level permission cards are future work). */
   respondPermission: 'wayang:respondPermission',
   listTasks: 'wayang:listTasks',
+  listEndedWorkers: 'wayang:listEndedWorkers',
+  getWorkerRecord: 'wayang:getWorkerRecord',
   cancelTask: 'wayang:cancelTask',
   /** Read one page of a conversation by cursor (issue #124): the controller's or a worker's. */
   readList: 'wayang:readList',
@@ -222,6 +227,7 @@ export type ConnectionPhase =
   | 'stopped';
 
 export interface ConnectionStatus {
+  connectionEpoch?: number;
   phase: ConnectionPhase;
   detail?: string;
   sessionId?: string;
@@ -274,6 +280,7 @@ export interface ReadConfigResult {
  */
 /** `wayang:subscribeWorkerConversation` arguments: which worker, and how many entries the opening page carries. */
 export interface SubscribeWorkerConversationRequest {
+  connectionEpoch?: number;
   workerId: string;
   limit?: number;
 }
@@ -343,11 +350,13 @@ export interface IpcInvokeContract {
     result: unknown;
   };
   [IPC.listTasks]: { args: [status?: TaskDetail['status']]; result: TaskDetail[] };
+  [IPC.listEndedWorkers]: { args: [query: WorkerQuery]; result: WorkerPage };
+  [IPC.getWorkerRecord]: { args: [workerId: string]; result: WorkerDetail | null };
   [IPC.cancelTask]: { args: [taskId: string]; result: void };
   [IPC.readList]: { args: [request: ListReadRequest]; result: ListPage };
   [IPC.locateList]: { args: [request: ListLocateRequest]; result: ListLocation };
   [IPC.subscribeWorkerConversation]: { args: [request: SubscribeWorkerConversationRequest]; result: SubscribedWorkerConversation };
-  [IPC.unsubscribeWorkerConversation]: { args: [workerId: string]; result: void };
+  [IPC.unsubscribeWorkerConversation]: { args: [workerId: string, epoch?: number]; result: void };
   [IPC.contextUsage]: { args: []; result: ContextUsage | null };
   /**
    * The full renderer initial state (§2.7): every subscribed slice's current
@@ -452,6 +461,8 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
     if (args[0] !== undefined && typeof args[0] !== 'string') return 'listTasks status must be a string';
     return null;
   },
+  [IPC.listEndedWorkers]: args => args.length === 1 && validWorkerQuery(args[0]) ? null : 'Invalid worker query',
+  [IPC.getWorkerRecord]: args => args.length === 1 ? requireString(args[0], 'workerId') : 'Expected workerId',
   [IPC.cancelTask]: (args) => {
     if (args.length !== 1) return 'cancelTask takes exactly one argument';
     return requireString(args[0], 'cancelTask taskId');
@@ -472,7 +483,7 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
   [IPC.subscribeWorkerConversation]: (args) => {
     if (args.length !== 1) return 'subscribeWorkerConversation takes exactly one argument';
     const request = args[0];
-    if (!isRecord(request)) return 'subscribeWorkerConversation request must be an object';
+    if (!isRecord(request) || (request.connectionEpoch !== undefined && !Number.isSafeInteger(request.connectionEpoch))) return 'subscribeWorkerConversation request must be an object';
     if (typeof request.workerId !== 'string' || request.workerId.length === 0) {
       return 'subscribeWorkerConversation workerId must be a non-empty string';
     }
@@ -482,7 +493,7 @@ export const IPC_ARG_VALIDATORS: Readonly<Record<InvokeChannel, IpcArgValidator>
     return null;
   },
   [IPC.unsubscribeWorkerConversation]: (args) => {
-    if (args.length !== 1) return 'unsubscribeWorkerConversation takes exactly one argument';
+    if (args.length !== 1 && !(args.length === 2 && Number.isSafeInteger(args[1]))) return 'Invalid unsubscribe arguments';
     return typeof args[0] === 'string' && args[0].length > 0 ? null : 'unsubscribeWorkerConversation workerId must be a non-empty string';
   },
   [IPC.contextUsage]: (args) => (args.length === 0 ? null : 'contextUsage takes no arguments'),

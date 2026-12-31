@@ -22,6 +22,8 @@ export interface TaskDetailCardProps {
   /** 主进程给的默认工作区（normalizeWorkspacePath 归一后的 defaultWorkerWorkspace）；取不到时不显示「默认」徽标。 */
   defaultWorkspace?: string;
   testId?: string;
+  expanded?: boolean;
+  onExpand?(next: boolean): void;
 }
 
 /**
@@ -34,15 +36,15 @@ export interface TaskDetailCardProps {
  * .wayang-worker-side__detail）；Collapse 走 grid-template-rows 0fr → 1fr，不量高度，
  * 动画到的就是限高后的高度。
  */
-export function TaskDetailCard({ task, now, defaultWorkspace, testId }: TaskDetailCardProps) {
-  const [open, setOpen] = useState(false);
+export function TaskDetailCard({ task, now, defaultWorkspace, testId, expanded, onExpand }: TaskDetailCardProps) {
+  const [open, setOpen] = useState(expanded ?? false);
   const started = task.startedAt;
   const ended = task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
   const duration = started ? formatGroupDuration((ended ? (task.completedAt ?? now) : now) - started) : null;
 
   return (
     <div className="wayang-worker-side__detail" data-state={open ? 'open' : 'closed'} data-testid={testId}>
-      <button type="button" className={LINE_BUTTON_CLASS} aria-expanded={open} onClick={() => setOpen(!open)} data-testid="task-detail-toggle">
+      <button type="button" className={LINE_BUTTON_CLASS} aria-expanded={open} onClick={() => { setOpen(!open); onExpand?.(!open); }} data-testid="task-detail-toggle">
         <ClipboardListIcon className="size-3 shrink-0" />
         <span className="truncate">任务详情</span>
         <span className="shrink-0 text-muted-foreground/70">· {STATUS_LABEL[task.status]}</span>

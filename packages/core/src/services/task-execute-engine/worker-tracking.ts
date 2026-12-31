@@ -225,6 +225,8 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
     const registered = this.ctx.persistence.workers[workerId];
     if (registered !== undefined) return registered.conversation;
 
+    const transcript = this.taskState.record(workerId)?.transcriptId;
+    if (transcript && isValidWorkerId(transcript)) return this.ctx.persistence.addWorker(transcript).conversation;
     const tasks = this.list();
     const task = taskId !== undefined
       ? tasks.find((t) => t.id === taskId)
@@ -299,7 +301,7 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
   protected startIdleTimer(workerId: string): void {
     this.clearIdleTimer(workerId);
     const timer = setTimeout(() => {
-      this.disposeIdleWorker(workerId, 'idle timeout');
+      if (this.idleTimers.get(workerId) === timer) this.disposeIdleWorker(workerId, 'idle timeout');
     }, this.idleTimeoutMs);
     // Allow the process to exit even if a timer is pending
     if (typeof timer === 'object' && timer && 'unref' in timer) {
@@ -326,6 +328,7 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
     if (!info || info.status !== 'idle') return;
 
     const worker = this.workers.get(workerId);
+    this.taskState.release(workerId, info.taskId, reason === 'idle timeout' ? 'idle_timeout' : 'disposed');
     worker?.abort();
     this.clearIdleTimer(workerId);
 

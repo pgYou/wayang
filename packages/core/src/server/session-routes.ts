@@ -2,7 +2,7 @@ import { roleModelProblem } from '../services/config/model-resolution';
 import type { Supervisor } from '../services/supervisor';
 import type { RpcServer, RpcHandler } from '@wayang-ai/protocol/rpc/rpc-server';
 import { METHOD, NOTIFY, RpcError, RPC_ERROR, type RpcTarget, type SubmitInputResult } from '@wayang-ai/protocol/rpc/protocol';
-import { isMessageUuid } from '@wayang-ai/protocol';
+import { validWorkerQuery, isMessageUuid } from '@wayang-ai/protocol';
 import { UserInputUuidError, type UserInputAcceptance } from '../services/signal/signal-queue';
 import type { ConversationEntry, ListPage, TaskDetail } from '@wayang-ai/protocol';
 import {
@@ -209,6 +209,12 @@ export function sessionRoutes(register: (method: string, handler: RpcHandler) =>
     const status = typeof params.status === 'string' ? (params.status as TaskDetail['status']) : undefined;
     return supervisor.engine.list(status);
   });
+
+  register(METHOD.LIST_ENDED_WORKERS, params => {
+    if (!validWorkerQuery(params)) throw new Error('Invalid worker query');
+    return supervisor.engine.listEndedWorkers(params);
+  });
+  register(METHOD.GET_WORKER_RECORD, params => supervisor.engine.getWorkerRecord(requiredString(params, 'workerId')));
 
   register(METHOD.CANCEL_TASK, (params) => {
     supervisor.engine.cancel(requiredString(params, 'taskId'));
