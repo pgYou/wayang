@@ -166,5 +166,5 @@ describe('injection-only config run — core has no config-source awareness', ()
       }, 25);
     });
     client.close();
-  }, 25_000); // 测试强度纪律：setInterval 轮询，事件驱动化待后续，保留原因见 PR 正文
+  }, 25_000); // setInterval 轮询，待事件驱动化
 });

@@ -137,7 +137,7 @@ async function spawnServer(extraArgs: string[] = []): Promise<SpawnedServer> {
         workspaceDir: String(params.workspaceDir),
       }));
     }),
-    wait(20_000).then(() => { // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+    wait(20_000).then(() => { // 真实子进程 e2e
       throw new Error(`Timed out waiting for server READY. stderr:\n${stderrText}`);
     }),
   ]);
@@ -157,7 +157,7 @@ async function wait(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-async function waitFor(predicate: () => boolean, what: string, timeoutMs = 15_000): Promise<void> { // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+async function waitFor(predicate: () => boolean, what: string, timeoutMs = 15_000): Promise<void> { // 真实子进程 e2e
   const start = Date.now();
   while (!predicate()) {
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for: ${what}`);
@@ -198,11 +198,11 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
     await srv.client.request(METHOD.SHUTDOWN);
     const result = await Promise.race([
       srv.exited,
-      wait(15_000).then(() => { throw new Error('server did not exit after shutdown'); }), // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      wait(15_000).then(() => { throw new Error('server did not exit after shutdown'); }), // 真实子进程 e2e
     ]);
     expect(result.signal).toBeNull();
     expect(result.code).toBe(0);
-  }, 30_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+  }, 30_000); // 真实子进程 e2e
 
   it('exits 0 on SIGTERM (graceful shutdown path)', async () => {
     const srv = await spawnServer();
@@ -210,10 +210,10 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
     srv.child.kill('SIGTERM');
     const result = await Promise.race([
       srv.exited,
-      wait(15_000).then(() => { throw new Error('server did not exit after SIGTERM'); }), // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      wait(15_000).then(() => { throw new Error('server did not exit after SIGTERM'); }), // 真实子进程 e2e
     ]);
     expect(result.code).toBe(0);
-  }, 30_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+  }, 30_000); // 真实子进程 e2e
 
   it('rejects an unknown activation and keeps serving on the same process', async () => {
     const srv = await spawnServer();
@@ -239,10 +239,10 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
 
     const result = await Promise.race([
       srv.exited,
-      wait(15_000).then(() => { throw new Error('killed server did not report exit'); }), // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      wait(15_000).then(() => { throw new Error('killed server did not report exit'); }), // 真实子进程 e2e
     ]);
     expect(result.signal).toBe('SIGKILL');
-  }, 30_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+  }, 30_000); // 真实子进程 e2e
 
   it('does not create any state outside the temp home dir', async () => {
     provider.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -253,7 +253,7 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
       expect(srv.ready.sessionDir.startsWith(join(wayangRootDir, '.wayang'))).toBe(true);
     } finally {
       await srv.client.request(METHOD.SHUTDOWN).catch(() => { /* best effort */ });
-      await Promise.race([srv.exited, wait(15_000)]); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      await Promise.race([srv.exited, wait(15_000)]); // 真实子进程 e2e
     }
-  }, 30_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+  }, 30_000); // 真实子进程 e2e
 });

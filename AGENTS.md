@@ -249,3 +249,4 @@ desktop-v1.2.0 发版 CI 的 `pnpm test` 被一条 30s 用例（真实计时器 
 - **整套 `pnpm test` 时长目标**：packages 全部 ≤ 3 分钟 runner 时间。这是目标不是硬卡：超了先定位慢用例，不加 CI timeout。
 - **并发度**：vitest worker 维持默认（按 CPU 数、`fileParallelism` 开），不在包内再调高；runner 吃不消时优先给慢包设 `maxWorkers`（建议 ≤4），不动超时。
 - **新增测试若突破以上任一条**：PR 描述必须写明原因与已尝试的替代方案，按「Before Implementing, Confirm the Approach」先问再合。
+- **放宽处注释写明原因即可**（如「真实子进程 e2e」），不写「见 PR 正文」。

@@ -364,7 +364,7 @@ describe.skipIf(!process.env.ACP_REAL_OPENCODE)('real opencode: cancel (opt-in)'
       //    service may legitimately keep running).
       const pid = (worker.getState().get<Record<string, any>>('runtimeState') ?? {}).acp?.pid;
       expect(typeof pid).toBe('number');
-      await waitFor('opencode process exit', () => !pidAlive(pid), 15_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      await waitFor('opencode process exit', () => !pidAlive(pid), 15_000); // 真实子进程 e2e
       expect(pgrep('opencode').map(Number)).not.toContain(pid);
 
       // 3) No residual tool subprocess (the sleep child must not be orphaned).

@@ -137,7 +137,7 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: full turn (opt
           `tools=[${toolCalls.map((c) => `${c.toolName}/${c.status}`).join(', ')}]`,
       );
     },
-    120_000, // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+    120_000, // 真实子进程 e2e
   );
 });
 
@@ -288,7 +288,7 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: cancel (opt-in
       // Abort once the long tool is actually in flight (well within the task's
       // prescribed 2–3s window after the round started producing work).
       try {
-        await waitFor('sleep 40 process to appear', () => pgrep('sleep 40').length > sleepBaseline.length, 30_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+        await waitFor('sleep 40 process to appear', () => pgrep('sleep 40').length > sleepBaseline.length, 30_000); // 真实子进程 e2e
       } catch {
         sawSleep = false;
         console.log('[real-acp] codebuddy cancel: sleep 40 never observed — aborting on the fallback window');
@@ -305,7 +305,7 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: cancel (opt-in
       // 2) The codebuddy process is gone and pgrep no longer lists its pid.
       const pid = (worker.getState().get<Record<string, any>>('runtimeState') ?? {}).acp?.pid;
       expect(typeof pid).toBe('number');
-      await waitFor('codebuddy process exit', () => !pidAlive(pid), 15_000); // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+      await waitFor('codebuddy process exit', () => !pidAlive(pid), 15_000); // 真实子进程 e2e
       expect(pgrep('codebuddy').map(Number)).not.toContain(pid);
 
       // 3) No residual tool subprocess (the sleep child must not be orphaned).
@@ -330,6 +330,6 @@ describe.skipIf(!process.env.ACP_REAL_CODEBUDDY)('real codebuddy: cancel (opt-in
           `transcript lines=${entries.length}, signals=[${queue.signals.map((s) => s.type).join(',') || 'none'}]`,
       );
     },
-    120_000, // 测试强度纪律：真实子进程 e2e，保留原因见 PR 正文
+    120_000, // 真实子进程 e2e
   );
 });
