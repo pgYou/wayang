@@ -238,3 +238,14 @@ find docs -name "*.md" | xargs wc -l | sort -rn | head -10
 - **Avoid same-second assumptions** in test IDs or timestamps — use unique prefixes or UUIDs.
 - **When writing tests for async/streaming behavior**, account for timing variability and signal type correctness.
 - **After fixing bugs discovered during testing, re-run the suite** to confirm no regressions.
+
+## 测试强度
+
+desktop-v1.2.0 发版 CI 的 `pnpm test` 被一条 30s 用例（真实计时器 + 真实 HTTP）拖到超时、runner 跑崩，发版中断。单测的职责是快速、确定性地给反馈，不是压 runner。以下为纪律：
+
+- **单测默认确定性**：用 fake timers / 事件驱动等待；禁止真实 `sleep`、真实计时轮询（如 `wait(…, 30_000)`）、真实网络与起服务；文件系统只用 `mkdtemp` + 用例内清理。
+- **真实进程 / 真实 HTTP / 真实计时器的集成测试走 e2e 车道**：`e2e/**/*.test.ts` + `e2e.config.ts`（testTimeout 90s / hookTimeout 30s），`pnpm run test:e2e`（先 build、against dist，CI 单独 step），不进默认 `pnpm test`。
+- **单条用例超时上限 10s**（vitest 当前默认 testTimeout 5s / hookTimeout 10s，各包 `vitest.config.ts` 均未覆盖）；不得靠调大超时掩盖慢——用例慢先改设计，存量 >10s 的显式放宽只减不增。
+- **整套 `pnpm test` 时长目标**：packages 全部 ≤ 3 分钟 runner 时间。这是目标不是硬卡：超了先定位慢用例，不加 CI timeout。
+- **并发度**：vitest worker 维持默认（按 CPU 数、`fileParallelism` 开），不在包内再调高；runner 吃不消时优先给慢包设 `maxWorkers`（建议 ≤4），不动超时。
+- **新增测试若突破以上任一条**：PR 描述必须写明原因与已尝试的替代方案，按「Before Implementing, Confirm the Approach」先问再合。
