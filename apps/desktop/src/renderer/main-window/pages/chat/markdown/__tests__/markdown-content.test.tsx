@@ -132,6 +132,25 @@ describe('MarkdownContent 裸链接边界', () => {
     expect(links(el)[0]!.getAttribute('href')).toBe(href);
   });
 
+  // PR #192 review：截断跳过了 marked 的 `_backpedal`，截断后要对齐它的半角标点回退。
+  it.each([
+    ['https://a.com/x)，见下文', 'https://a.com/x', ')，见下文'],
+    ['https://a.com/x.（注）', 'https://a.com/x', '.（注）'],
+    ['https://a.com/x.)（注）', 'https://a.com/x', '.)（注）'],
+  ])('%s → 截断后回退结尾半角标点，标点留在正文', (content, href, after) => {
+    const el = renderMarkdown(content);
+    expect(links(el)).toHaveLength(1);
+    expect(links(el)[0]!.getAttribute('href')).toBe(href);
+    expect(links(el)[0]!.nextSibling?.textContent).toBe(after);
+  });
+
+  it('截断后配对的半角括号仍留在链接内（对齐 marked _backpedal）', () => {
+    const el = renderMarkdown('https://a.com/x(abc)，后文');
+    const [a] = links(el);
+    expect(a!.getAttribute('href')).toBe('https://a.com/x(abc)');
+    expect(a!.nextSibling?.textContent).toBe('，后文');
+  });
+
   it('没有中文/全角标点的裸链接照旧', () => {
     const el = renderMarkdown('https://a.com/x?a=1&b=2 后文');
     expect(links(el)[0]!.getAttribute('href')).toBe('https://a.com/x?a=1&b=2');

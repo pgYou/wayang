@@ -21,6 +21,22 @@ const AUTOLINK_BREAK =
 const AUTOLINK_START = /^(?:[hH][tT][tT][pP][sS]?:\/\/|www\.)(?:[a-zA-Z0-9-]+\.?)+[^\s<]*/;
 
 /**
+ * 对齐 marked 的 `_backpedal`（gfm inline 规则）：URL 主体不吃结尾的半角标点——不成对的 `(`/`)`，
+ * 以及 `?!.,:;*_'"~`——这些要留在正文里。内建 url tokenizer 匹配后会反复用它回退到稳定，
+ * 而我们在 CJK/全角标点处直接 slice 构造 token，绕过了那一步，所以 `https://a.com/x)，见下文`
+ * 的 `)` 会被带进 href。正则与「循环到不再变化」都逐字取自 marked 的 url tokenizer。
+ */
+const MARKED_BACKPEDAL = /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/;
+function backpedalLikeMarked(candidate: string): string {
+  let text = candidate;
+  for (;;) {
+    const next = MARKED_BACKPEDAL.exec(text)?.[0] ?? '';
+    if (next === text) return text;
+    text = next;
+  }
+}
+
+/**
  * 覆盖 marked 的裸链接切分：命中 AUTOLINK_BREAK 就在它前面截断，剩余文字交给 marked 继续按文本处理。
  * 不带 renderer，渲染仍走 x-markdown 的链接渲染器。
  * 没命中标点就返回 undefined，让 marked 原逻辑（`_backpedal` 回退半角括号/句号等）照常生效。
@@ -38,9 +54,11 @@ const autolinkConfig: NonNullable<XMarkdownProps['config']> = {
         if (!match) return undefined;
         const idx = match[0].search(AUTOLINK_BREAK);
         if (idx < 0) return undefined;
-        const raw = match[0].slice(0, idx);
+        // 截断后沿用 marked 的半角标点回退；raw 必须等于实际消费长度，
+        // marked 按 raw.length 继续切剩余文本，回退出去的标点才会留在正文里。
+        const raw = backpedalLikeMarked(match[0].slice(0, idx));
         // `www.` 开头时 marked 会补上 `http://`，这里保持一致。
-        const href = match[0].startsWith('www.') ? `http://${raw}` : raw;
+        const href = raw.startsWith('www.') ? `http://${raw}` : raw;
         return { type: 'link', raw, href, text: raw, tokens: [{ type: 'text', raw, text: raw }] };
       },
     },
