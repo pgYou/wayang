@@ -9,7 +9,23 @@
 
 ## 独立需求与版本同时推进
 
-即使主 checkout 正在做桌面版本，也可以从 origin/main 为另一项需求开 feat、fix、docs 或 test 分支。用独立 worktree 开发并向 main 提 PR，可以先用 WIP 或 Draft 维护。此时保留待排期状态，版本号、版本 CHANGELOG 和 tag 由后续版本规划负责。已合入 main 的需求按发布基线和实际 diff 纳入版本；尚在评审的需求若确定改随某条 release，先核对分支差异，再由维护者确定调整 base，沿用原 PR 的评审记录。将方案移入版本目录并更新索引。
+即使主 checkout 正在做桌面版本，也可以从 origin/main 为另一项需求开 feat、fix、docs 或 test 分支。用独立 worktree 开发并向 main 提 PR，可以先用 WIP 或 Draft 维护。此时保留待排期状态，版本号、版本 CHANGELOG 和 tag 由后续版本规划负责。未选入本版的 PR 继续面向 main，保留原分支和文档位置。
+
+## 同一版本可以接收已有成果，也可以启动新需求
+
+版本主导 agent 与维护者确认本版范围，逐项记录来源、负责人、验收标准和当前状态。一个版本可以只走其中一条路径，也可以混合推进。
+
+### 接收已开发、待评审的独立 PR
+
+1. 沿用原分支、worktree、方案和 PR。先对照目标 release 检查提交范围、依赖和冲突，尤其注意分支是否依赖 release 切出后才进入 main 的改动。与维护者确认后把原 PR 的 base 从 main 改为目标 release，复查 Files changed，避免夹带无关提交。
+2. 功能负责人在原分支将方案从 `docs/develop/unscheduled/` 移到对应版本目录，修正相对链接和索引。版本主导 agent 在 CHANGELOG 总表登记原 PR，将 issue 关联移到版本总 PR。
+3. 按验收标准复核已有实现，解决冲突，针对新 base 重新跑检查并交维护者 review。仅补齐评审或集成发现的缺口，无需重做方案和实现。合入 release 后更新进度，再验证与其他需求组合后的行为。
+
+若独立 PR 已合入 main，先检查 release 是否已包含该提交。缺失时协调同步范围，避免重复应用。按实际交付补齐文档归档和 CHANGELOG。
+
+### 从本版新启动需求
+
+按[单任务流程](task.md)在目标 release 上开独立功能分支和 worktree，在版本目录编写方案，维护者确认后实施、测试并提交到该 release 评审。两类需求共用一张进度总表和一个 release → main 总 PR。
 
 ## 所有 worktree 共用的纪律
 
@@ -38,41 +54,41 @@
 1. 以 main 为基线找上一个对应 tag（CLI 看最新的 `v*`，桌面看最新的 `desktop-v*`），按组看 diff：
    - `git diff --name-only <上一个 v* tag> origin/main -- apps/cli packages/core packages/protocol packages/shared`
    - `git diff --name-only <上一个 desktop-v* tag> origin/main -- apps/desktop`
-2. 按组决定：有变更的组 bump 对应 `package.json` 的 `version`；无变更的组不动——不占版本号、不发。三组都没变就不发版。典型形态：
+2. 按组决定：有变更的组 bump 对应 `package.json` 的 `version`；无变更的组不动——不占版本号、不发。此时仅检查基线，尚未合入的需求也可进入规划。收口时比较上一 tag 与 release 最终内容，三组都没变才取消发布。典型形态：
    - 只改了桌面端：只 bump `apps/desktop`，走桌面线，只打 `desktop-v*`。
    - 改了 `apps/cli`、`packages/core`、`packages/protocol` 或 `packages/shared`：bump `apps/cli` 与有变更的 core / protocol / shared（三者同步），走 CLI 线，只打 `v*`；桌面端不动。
    - 两个产品都有变更：两条线各走各的，版本号互不绑定（可以相同也可以不同）。
-3. 从 main 拉对应产品的 release 线并推送远端，例如 `git branch release/cli/1.0.1 main && git push -u origin release/cli/1.0.1`。
+3. 版本主导 agent 在干净的主 checkout 从最新 origin/main 拉对应产品的 release 线并推送远端，例如 `git switch -c release/cli/1.0.1 origin/main && git push -u origin release/cli/1.0.1`。
 4. 在该产品子包的 CHANGELOG 顶部（桌面 `apps/desktop/CHANGELOG.md`，CLI `apps/cli/CHANGELOG.md`）新增该版本的段落，写清版本号与日期。
 
 ### 版本规划
 
-- 版本范围从 issue 列表出发：规划开始时先通读当前 open issue 列表（`gh issue list`），结合上一版收口情况与遗留事项，向维护者给出建议纳入本版的范围清单（可包含未建 issue 的工作项，以条目形式列出）并说明取舍理由。范围未经维护者确认，不进入方案撰写。
-- 方案按 issue 撰写（方案文档放 `docs/develop/<产品>-vX.Y.Z/`，桌面即 `docs/develop/desktop-vX.Y.Z/`，每个 issue 一份），完成后交维护者 review。方案未经维护者确认，不得开始编码实施。
-- 范围与方案确认后，以 draft 形式把规划写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
+- 同时盘点待排期方案、面向 main 的开放 PR（含 Draft）和 issue。规划开始时先通读当前 open issue 列表（`gh issue list`），结合上一版收口情况与遗留事项，向维护者给出建议纳入本版的范围清单（可包含未建 issue 的工作项，以条目形式列出）并说明取舍理由。维护者确认纳入后再调整已有 PR 的目标分支。
+- 本版新启动的需求按 issue 撰写方案（方案文档放 `docs/develop/<产品>-vX.Y.Z/`，桌面即 `docs/develop/desktop-vX.Y.Z/`，每个 issue 一份），完成后交维护者 review。方案未经维护者确认，不得开始编码实施。
+- 范围确认后，以 draft 形式把规划写进对应产品 CHANGELOG 文件的新版本段落：包含本次要做的 issue、预期范围与里程碑，作为实施前的记录。
 - CHANGELOG 规划草稿在引言段之后放**进度总表**：一行一个事项，列为 事项 / 方案文档 / Issue / 状态；状态词固定五种（已合入 release（PR #n）· PR 待合（#n）· 实施中 · 方案Review 待复核 · 方案draft 待批注），待推进在前、已合入在后。**任何状态变化先改总表再改条目标记**；总表与条目末尾的〔进展〕标记同为规划期元数据，收口时一并移除。
 - 实施完成后按真实落地情况校准该段落：补齐条目、移除未做的项、修正描述。CHANGELOG 最终以实际交付为准，不保留与实施不符的规划文字。
 - 桌面线只写 `apps/desktop/CHANGELOG.md`，CLI 线只写 `apps/cli/CHANGELOG.md`；一个 `## vX.Y.Z (日期)` 段落对应一个 tag，发版 workflow 直接取该段落（缺失即失败）。
 - CHANGELOG 版本段落内的条目按「问题修复 / 体验优化 / 功能迭代」三类分小节组织，顺序固定为问题修复 → 体验优化 → 功能迭代，桌面与 CLI 同规则：修复错误行为的归「问题修复」，不改行为的显示 / 交互 / 手感改进归「体验优化」，新增能力归「功能迭代」；边界模糊的条目按主语义归类。
 - 段落内若还有产品 / 模块级小节（如桌面端的「桌面端」），三类小节置于其下；小节层级不影响发版取段——`scripts/changelog-section.mjs` 只认 `## vX.Y.Z` 版本级标题。
 - 版本规划定稿后，立即从 release 线向 main 开一个 PR（初稿用 Draft），不等开发完成：
-  - 本版所有纳入的 issue 用 `Fixes #N` 关联到这一个 PR（多个 issue 逐行写），维护者直接下达、没有 issue 的需求以条目形式注明；issue 的实现仍走 feat 分支本地合入 release 线，不另开 per-issue PR。
+  - 本版所有纳入的 issue 用 `Fixes #N` 关联到这一个 PR（多个 issue 逐行写），维护者直接下达、没有 issue 的需求以条目形式注明；总 PR 链接各需求 PR，保留独立评审记录。
   - GitHub 只在 PR 合入默认分支（main）时才自动关闭关联 issue，合入 release 线只建立关联、不关闭；收口即合并这一个 PR 到 main，本版 issue 随之统一自动关闭。
   - 不得出现「修复已合入但无 PR 关联 issue」的状态；补历史关联时用 `gh issue comment` 或编辑该 PR 正文回填 `Fixes` 引用。
 - 维护者直接下达、无需单独跟踪讨论的需求，可以不建 GitHub issue，直接进入版本规划：记入 CHANGELOG 规划段（条目不带 (#N) 引用），按「调研 → 方案 → 讨论 → 实施」推进；在这个版本 PR 的正文里以条目形式注明，不写 `Fixes` 引用。已建 issue 的工作项仍按上一条约定关联。
 
 ### 需求开发与合流
 
-- feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
-- 跨产品变更（一个需求同时改桌面与 CLI / 核心），还是遵守 feat -> release -> main 的代码合流路线。比如迭代 desktop 时 需要修改core，不可避免的影响、改动。整体改动依然随 release/desktop/xxx 合流。但是不 release分支合入main后，不发cli版本。
-- 需求开发完成、跑完门槛后：风险小的改动，与维护者确认后可在本地把 feat 分支合入对应产品的 release 线并推送（例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`）；其余情况推送 feat 分支并开 PR（base = 对应 release 线），由维护者合并。风险大小拿不准就问维护者。
+- 新启动需求的 feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
+- 跨产品变更（一个需求同时改桌面与 CLI / 核心），还是遵守 feat -> release -> main 的代码合流路线。比如迭代 desktop 时 需要修改core，不可避免的影响、改动。整体改动依然随 release/desktop/xxx 合流。该桌面版本合入 main 后只发布桌面端。
+- 需求开发完成、跑完门槛后：尚未开 PR 且风险小的改动，与维护者确认后可在本地把 feat 分支合入对应产品的 release 线并推送（例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`）；其余情况推送 feat 分支并开 PR（base = 对应 release 线），由维护者合并。风险大小拿不准就问维护者。
 - issue 关联与进度跟踪统一放在版本规划时开好的那一个 release → main PR 上（见「版本规划」）；feat → release 的 PR（如有）不写 Fixes / Refs 关键字。release 线合回 main 一律走 PR。
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
 - release 收口：按「版本准备」对一次 diff，只给有变更的组保留 bump（最终没变更的组撤回）；版本号与对应 CHANGELOG 段落按实际交付校准、门槛全绿后，把版本规划时开好的那一个 PR（`release/cli/x.y.z` → `main` 或 `release/desktop/x.y.z` → `main`）更新到位并取消 Draft，交维护者 review。
 - 不要过度验证，小改动不跑全量验证。多轮改动 每一轮只跑局部必要验证（或者完全不用验证，比如改文案、注释等），全改完一起跑大范围验证。
 - PR 由维护者 review 并合入 main；agent 不得自行合并到 main，也不得在 PR 未合并前打 tag。
 - 维护者合入后：切到 main、`git pull` 拉最新，只给本次有变更的产品打 tag——CLI 线打 `vX.Y.Z`，桌面线打 `desktop-vX.Y.Z`（push tag 即正式发布，见下节）。
-- 小改动（文档、文案、单文件修补）可直接在 release 分支上提交，不必单开 feat 分支。
+- 版本主导 agent 在 release 分支维护版本号和 CHANGELOG，需求文档随各自功能分支提交。
 
 ### Hotfix
 
@@ -110,8 +126,8 @@ npm 发布由 tag 驱动，只有两种入口，语义完全不同：
 ### 工作区布局
 
 - 主仓常驻当前活跃产品的 release 线（`release/cli/x.y.z` 或 `release/desktop/x.y.z`），不用于直接开发需求；它承担合流与发布收口的角色（正式发布在 main 上打 tag）。两条线同时活跃时，另一条线用独立 worktree 检出，例如 `git worktree add ../wayang-release-desktop release/desktop/x.y.z`。
-- 本版本需求在独立 worktree 的功能分支上开发，worktree 从对应产品的 release 线拉出，例如 `git worktree add -b feat/xxx ../wayang-xxx release/desktop/x.y.z`；并行需求各占一个 worktree。
-- 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂 `feat/xxx` 或 `docs/xxx`。
+- 本版新启动的需求在独立 worktree 的功能分支上开发，worktree 从对应产品的 release 线拉出，例如 `git worktree add -b feat/xxx ../wayang-xxx release/desktop/x.y.z`；并行需求各占一个 worktree。
+- 同一个分支只能被一个工作区检出：release 线由主仓（或挂它的那个 worktree）检出，需求 worktree 只挂各自的任务分支。
 - 需求完成后依照上文「需求开发与合流」选择 PR 或经维护者确认的本地合流。
 - 合流后清理：`git worktree remove ../wayang-xxx` 并删除已合入的功能分支，保持 `git worktree list` 只有主仓与在进行中的需求。
 - **feat worktree 与任务 workspace（权限坑）**：实施类任务若使用 feat worktree（`git worktree add` 建在主仓旁的兄弟目录），派工时 add_task 的 `workspace` 应直接指向该 worktree（先建目录再派），或显式传 `allowedDirs: [worktree路径]`。原因：任务的默认 workspace 是主仓，worktree 是其兄弟目录，`task-workspace` 规则的严格包含判断不命中，worker 的每次文件编辑都会逐个升级到权限询问。`add_task` 的 workspace/allowedDirs 与用户配置的 `permission.globalAllowedDirs` 是彼此独立的入参，不会互相合并；要让 `~/src/wayang` 下目录静默放行，全局做法是在设置里配置 `permission.globalAllowedDirs`（权限 → 共享访问目录）。已派发任务的 scope 固定，改派工参数需重新 add_task。
