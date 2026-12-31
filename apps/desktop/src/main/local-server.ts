@@ -44,7 +44,10 @@ export function forkServer(options: HostSessionOptions, config: WayangConfig, se
     '--log-dir', options.logDir,
     '--cache-dir', options.cacheDir,
     '--default-worker-workspace', options.defaultWorkerWorkspace,
-    '--session', sessionArg,
+    // `latest` is a host-only decision (GET_LATEST_SESSION + ACTIVATE_SESSION
+    // over the connection); the server's --session accepts `new` | `resume:<id>`
+    // only and rejects anything else fatally before READY.
+    '--session', sessionArg === 'latest' ? 'new' : sessionArg,
     '--log-level', options.logLevel,
   ], {
     stdio: 'pipe',

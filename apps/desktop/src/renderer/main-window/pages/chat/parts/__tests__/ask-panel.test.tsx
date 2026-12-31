@@ -9,11 +9,12 @@ import {
   type InquireQuestion,
   type PendingInquiry,
 } from '@wayang-ai/protocol';
-import { byTestId, allByTestId } from '@/renderer/shared/lib/__tests__/anchors';
+import { byTestId, allByTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 
 /**
- * ask_user_question 的回答面板：多题逐题显示、选项竖排、最后一项是「其他（自行
- * 输入）」、default 是主按钮并获得焦点、跳过与关闭、进度 n/m。
+ * ask_user_question 的回答面板：多题逐题显示、答案暂存本地答完最后一题才一次性按序送出
+ * （送出前可「上一步」回改）、选项竖排、最后一项是「其他（自行输入）」且行内输入、default 灰底
+ * 标出但不抢焦点、跳过与关闭、进度 n/m。
  *
  * UI shim 约定同向导测试：Button / IconButton / Textarea / Badge 是「能用」的
  * 原生替身（测试锚点照常透传；Button 的 variant 记到 data-variant 上，默认项另带 data-default）。
@@ -120,31 +121,44 @@ describe('AskPanel', () => {
     expect(answers).toEqual(['灰度分批']);
   });
 
-  it('the option named by default is marked (grey background) and takes focus — none is a filled primary button', () => {
+  it('the option named by default is marked (grey background) — none is a filled primary button', () => {
     render(pending([select({ default: '灰度分批' })]));
     const options = allByTestId('ask-option', container);
     expect(options.map((option) => option.hasAttribute('data-default'))).toEqual([false, true, false]);
     // 实心主色在一竖排选项里太重：所有选项同一变体，默认项只靠灰底区分。
     expect(options.every((option) => option.getAttribute('data-variant') === 'outline')).toBe(true);
-    expect(document.activeElement).toBe(options[1]);
   });
 
-  it('Other switches to free input; the answer goes back with the Other prefix', () => {
+  it('Other expands an inline input under its row while every option stays; 确认 (or Enter) sends the text with the Other prefix', () => {
     render(pending([select()]));
     click(allByTestId('ask-option', container)[2]);
+    // 行内展开：选项列表不消失。
+    expect(allByTestId('ask-option', container).map((option) => option.textContent)).toEqual(['一次性迁移', '灰度分批', INQUIRE_OTHER_OPTION]);
     const input = byTestId('ask-input', container) as HTMLTextAreaElement;
     // Empty input cannot be submitted.
-    expect(byTestId('ask-submit', container).hasAttribute('disabled')).toBe(true);
+    expect(byTestId('ask-other-submit', container).hasAttribute('disabled')).toBe(true);
     keydown(input, 'Enter');
     expect(answers).toEqual([]);
 
     type(input, '  svelte, actually  ');
-    expect(byTestId('ask-submit', container).hasAttribute('disabled')).toBe(false);
+    expect(byTestId('ask-other-submit', container).hasAttribute('disabled')).toBe(false);
     // Shift+Enter is a line break, not a submit.
     keydown(input, 'Enter', { shiftKey: true });
     expect(answers).toEqual([]);
     keydown(input, 'Enter');
     expect(answers).toEqual([`${INQUIRE_CUSTOM_ANSWER_PREFIX}svelte, actually`]);
+  });
+
+  it('clicking the Other row again collapses the inline input; picking a preset answers directly and drops the draft', () => {
+    render(pending([select()]));
+    click(allByTestId('ask-option', container)[2]);
+    type(byTestId('ask-input', container) as HTMLTextAreaElement, 'draft text');
+    click(allByTestId('ask-option', container)[2]);
+    expect(queryByTestId('ask-input', container)).toBeNull();
+    click(allByTestId('ask-option', container)[2]);
+    type(byTestId('ask-input', container) as HTMLTextAreaElement, 'draft text');
+    click(allByTestId('ask-option', container)[0]);
+    expect(answers).toEqual(['一次性迁移']);
   });
 
   it('allowOther=false drops the Other row', () => {
@@ -153,12 +167,20 @@ describe('AskPanel', () => {
   });
 
   it('confirm answers Yes / No (界面写「是 / 否」); default marks the one it names', () => {
-    render(pending([{ message: '继续？', type: 'confirm', default: 'No' }]));
+    // 两道 confirm：答完即收起，单题连点两次只送第一条，所以 Yes / No 各在一题里验。
+    render(pending([
+      { message: '继续？', type: 'confirm', default: 'No' },
+      { message: '再继续？', type: 'confirm', default: 'Yes' },
+    ]));
     const [yes, no] = allByTestId('ask-option', container);
     expect([yes.textContent, no.textContent]).toEqual(['是', '否']);
     expect([yes.hasAttribute('data-default'), no.hasAttribute('data-default')]).toEqual([false, true]);
     click(no);
-    click(yes);
+    // 第一题只暂存在本地，什么都不送。
+    expect(answers).toEqual([]);
+    const [yes2, no2] = allByTestId('ask-option', container);
+    expect([yes2.hasAttribute('data-default'), no2.hasAttribute('data-default')]).toEqual([true, false]);
+    click(yes2);
     expect(answers).toEqual(['No', 'Yes']);
   });
 
@@ -172,32 +194,131 @@ describe('AskPanel', () => {
     expect(answers).toEqual(['先不动']);
   });
 
-  it('Esc skips the question on screen; the skip button does the same', () => {
+  it('the skip button records [SKIPPED] for the question on screen and moves on', () => {
     render(pending([select(), { message: '继续？', type: 'confirm' }]));
-    keydown(allByTestId('ask-option', container)[0], 'Escape');
-    expect(answers).toEqual([INQUIRE_SKIPPED_ANSWER]);
+    click(byTestId('ask-skip', container));
+    expect(byTestId('ask-progress', container).textContent).toBe('2/2');
+    // 只记在本地：还没到最后一题，什么都不送。
+    expect(answers).toEqual([]);
     click(byTestId('ask-skip', container));
     expect(answers).toEqual([INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER]);
   });
 
-  it('close skips every question still open, the one on screen included', () => {
+  it('close sends [SKIPPED] for every question when none was answered locally — pending.index does not shorten the list', () => {
     render(pending([{ message: 'A', type: 'text' }, { message: 'B', type: 'text' }, { message: 'C', type: 'text' }, { message: 'D', type: 'text' }], 1));
-    expect(byTestId('ask-progress', container).textContent).toBe('2/4');
+    expect(byTestId('ask-progress', container).textContent).toBe('1/4');
     click(byTestId('ask-close', container));
-    expect(answers).toEqual([INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER]);
+    // core 一条都还没收到：四题都得补齐它才 settle。
+    expect(answers).toEqual([INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER]);
   });
 
-  it('moves to the next question when the pending index changes, without carrying input over', () => {
-    render(pending([select({ allowOther: false }), { message: '第二题', type: 'text' }]));
+  it('close sends the answers already given, then [SKIPPED] for the rest', () => {
+    render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }, { message: '备注？', type: 'text' }]));
+    click(allByTestId('ask-option', container)[1]);
     click(byTestId('ask-close', container));
-    render(pending([{ message: '第一题', type: 'text' }, { message: '第二题', type: 'text' }], 1));
+    expect(answers).toEqual(['灰度分批', INQUIRE_SKIPPED_ANSWER, INQUIRE_SKIPPED_ANSWER]);
+  });
+
+  it('answering moves to the next question locally — pending.index is never consulted again and nothing is sent yet', () => {
+    render(pending([select({ allowOther: false }), { message: '第二题', type: 'text' }]));
+    click(allByTestId('ask-option', container)[0]);
     expect(byTestId('ask-progress', container).textContent).toBe('2/2');
     expect(byTestId('md', container).textContent).toBe('第二题');
     expect((byTestId('ask-input', container) as HTMLTextAreaElement).value).toBe('');
+    expect(answers).toEqual([]);
+    expect(byTestId('ask-back', container)).toBeTruthy();
   });
 
-  it('renders nothing when the index points past the list', () => {
-    render({ questions: [select()], index: 3 });
+  it('上一步 goes back to the earlier question (offered from the second one on) and re-answering overwrites the local answer', () => {
+    render(pending([select({ allowOther: false, message: 'Q1' }), select({ allowOther: false, message: 'Q2' }), select({ allowOther: false, message: 'Q3' })]));
+    expect(queryByTestId('ask-back', container)).toBeNull();
+    click(allByTestId('ask-option', container)[0]);
+    expect(byTestId('ask-back', container)).toBeTruthy();
+    click(allByTestId('ask-option', container)[1]);
+    expect(byTestId('ask-progress', container).textContent).toBe('3/3');
+    click(byTestId('ask-back', container));
+    expect(byTestId('ask-progress', container).textContent).toBe('2/3');
+    expect(byTestId('md', container).textContent).toBe('Q2');
+    click(byTestId('ask-back', container));
+    expect(queryByTestId('ask-back', container)).toBeNull();
+    expect(byTestId('md', container).textContent).toBe('Q1');
+    click(allByTestId('ask-option', container)[1]);
+    click(allByTestId('ask-option', container)[0]);
+    expect(byTestId('md', container).textContent).toBe('Q3');
+    // 中途回退从未触发送出。
+    expect(answers).toEqual([]);
+    click(allByTestId('ask-option', container)[1]);
+    expect(answers).toEqual(['灰度分批', '一次性迁移', '灰度分批']);
+  });
+
+  it('nothing reaches onAnswer until the last question; then every answer goes out at once, in question order', () => {
+    render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }, { message: '备注？', type: 'text' }]));
+    click(allByTestId('ask-option', container)[1]);
+    click(byTestId('ask-skip', container));
+    expect(answers).toEqual([]);
+    const input = byTestId('ask-input', container) as HTMLTextAreaElement;
+    type(input, '先这么办');
+    click(byTestId('ask-submit', container));
+    expect(answers).toEqual(['灰度分批', INQUIRE_SKIPPED_ANSWER, '先这么办']);
+  });
+
+  it('once the last answer is sent the panel folds at once — 跳过 / 关闭 / an option clicked afterwards do not reach onAnswer again', () => {
+    render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }]));
+    // 第二题（末题）在屏时的节点，送出后拿来连点。
+    const skip = byTestId('ask-skip', container);
+    const close = byTestId('ask-close', container);
+    const option = allByTestId('ask-option', container)[0];
+    click(allByTestId('ask-option', container)[0]);
+    click(allByTestId('ask-option', container)[0]);
+    expect(answers).toEqual(['一次性迁移', 'Yes']);
+    // 送出即收起：面板已经不在，随后的连点（旧节点已游离，到不了 React 的根监听）不再多送一条。
+    expect(queryByTestId('ask-panel', container)).toBeNull();
+    click(skip);
+    click(close);
+    click(option);
+    expect(answers).toEqual(['一次性迁移', 'Yes']);
+  });
+
+  it('a skipped question can still be answered properly after going back', () => {
+    render(pending([{ message: 'A', type: 'text' }, { message: '继续？', type: 'confirm' }]));
+    click(byTestId('ask-skip', container));
+    click(byTestId('ask-back', container));
+    type(byTestId('ask-input', container) as HTMLTextAreaElement, '补上的答案');
+    keydown(byTestId('ask-input', container), 'Enter');
+    click(allByTestId('ask-option', container)[0]);
+    expect(answers).toEqual(['补上的答案', 'Yes']);
+  });
+
+  it('nothing in the panel takes focus when it mounts — not the default option', () => {
+    render(pending([select({ default: '灰度分批' })]));
+    const options = allByTestId('ask-option', container);
+    expect(options).not.toContain(document.activeElement);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('options carry no keydown handler — Space / Enter / Escape on one (and Escape on the panel) send nothing and stay on the question', () => {
+    render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }]));
+    const option = allByTestId('ask-option', container)[0];
+    keydown(option, ' ');
+    keydown(option, 'Enter');
+    keydown(option, 'Escape');
+    keydown(byTestId('ask-panel', container), 'Escape');
+    expect(answers).toEqual([]);
+    expect(byTestId('ask-progress', container).textContent).toBe('1/2');
+  });
+
+  it('option rows wrap long labels instead of overflowing: h-auto + min-h-8, whitespace-normal, break-words, text-left', () => {
+    render(pending([select({ allowOther: false })]));
+    for (const option of allByTestId('ask-option', container)) {
+      const classes = option.className.split(/\s+/);
+      expect(classes).toEqual(expect.arrayContaining(['h-auto', 'min-h-8', 'whitespace-normal', 'break-words', 'text-left']));
+      expect(classes).not.toContain('whitespace-nowrap');
+      expect(classes).not.toContain('h-8');
+    }
+  });
+
+  it('renders nothing when there is no question to show', () => {
+    render({ questions: [], index: 0 });
     expect(container.textContent).toBe('');
   });
 
@@ -215,11 +336,11 @@ describe('AskPanel', () => {
       },
     );
     try {
-      // Nothing on screen first (index past the list): no observer until the panel actually mounts.
+      // Nothing on screen first (no questions): no observer until the panel actually mounts.
       act(() => {
         root.render(
           <div className="wayang-chat-column">
-            <AskPanel pending={{ questions: [select()], index: 3 }} onAnswer={onAnswer} />
+            <AskPanel pending={{ questions: [], index: 0 }} onAnswer={onAnswer} />
           </div>,
         );
       });

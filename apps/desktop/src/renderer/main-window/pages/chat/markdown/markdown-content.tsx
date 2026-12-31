@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { XMarkdown, type ComponentProps } from '@ant-design/x-markdown';
+import { XMarkdown, type ComponentProps, type Tokens, type XMarkdownProps } from '@ant-design/x-markdown';
 import { CheckIcon, CopyIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { cn } from '@/renderer/shared/lib/cn';
@@ -7,6 +7,63 @@ import { cn } from '@/renderer/shared/lib/cn';
 import '@ant-design/x-markdown/dist/x-markdown.css';
 import '@ant-design/x-markdown/themes/light.css';
 import './x-markdown-tiny.scss';
+
+/**
+ * 裸链接遇到第一个中文/全角标点就断开。
+ * marked 内建的 GFM url 规则用 `[^\s<]*` 一路吃到空白，`_backpedal` 只回退 ASCII 标点，
+ * 所以 `https://a.com/x（注）` 会把全角括号及其后文字整段吞进 href。
+ * 只列标点、不列汉字：URL 里的中文路径（`/中文页面`）要保持完整。
+ */
+const AUTOLINK_BREAK =
+  /[\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65\u2014\u2026\u201C\u201D\u2018\u2019\u00B7]/;
+// 与 marked 内建 GFM url 规则逐字对齐：协议 `[hH][tT][tT][pP][sS]?` 大小写不敏感，
+// `www\.` 只认小写；scheme 后必须跟同样的主机段，否则 `https://（注）` 这类裸前缀 marked 视为纯文本，这里也不做链接。
+const AUTOLINK_START = /^(?:[hH][tT][tT][pP][sS]?:\/\/|www\.)(?:[a-zA-Z0-9-]+\.?)+[^\s<]*/;
+
+/**
+ * 对齐 marked 的 `_backpedal`（gfm inline 规则）：URL 主体不吃结尾的半角标点——不成对的 `(`/`)`，
+ * 以及 `?!.,:;*_'"~`——这些要留在正文里。内建 url tokenizer 匹配后会反复用它回退到稳定，
+ * 而我们在 CJK/全角标点处直接 slice 构造 token，绕过了那一步，所以 `https://a.com/x)，见下文`
+ * 的 `)` 会被带进 href。正则与「循环到不再变化」都逐字取自 marked 的 url tokenizer。
+ */
+const MARKED_BACKPEDAL = /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/;
+function backpedalLikeMarked(candidate: string): string {
+  let text = candidate;
+  for (;;) {
+    const next = MARKED_BACKPEDAL.exec(text)?.[0] ?? '';
+    if (next === text) return text;
+    text = next;
+  }
+}
+
+/**
+ * 覆盖 marked 的裸链接切分：命中 AUTOLINK_BREAK 就在它前面截断，剩余文字交给 marked 继续按文本处理。
+ * 不带 renderer，渲染仍走 x-markdown 的链接渲染器。
+ * 没命中标点就返回 undefined，让 marked 原逻辑（`_backpedal` 回退半角括号/句号等）照常生效。
+ */
+const autolinkConfig: NonNullable<XMarkdownProps['config']> = {
+  extensions: [
+    {
+      name: 'link',
+      level: 'inline',
+      start: (src) => src.search(/[hH][tT][tT][pP][sS]?:\/\/|www\./),
+      tokenizer(src): Tokens.Link | undefined {
+        // 已在 `[text](url)` 的链接文字里时不再切，避免 `<a>` 嵌套。
+        if (this.lexer.state.inLink) return undefined;
+        const match = AUTOLINK_START.exec(src);
+        if (!match) return undefined;
+        const idx = match[0].search(AUTOLINK_BREAK);
+        if (idx < 0) return undefined;
+        // 截断后沿用 marked 的半角标点回退；raw 必须等于实际消费长度，
+        // marked 按 raw.length 继续切剩余文本，回退出去的标点才会留在正文里。
+        const raw = backpedalLikeMarked(match[0].slice(0, idx));
+        // `www.` 开头时 marked 会补上 `http://`，这里保持一致。
+        const href = raw.startsWith('www.') ? `http://${raw}` : raw;
+        return { type: 'link', raw, href, text: raw, tokens: [{ type: 'text', raw, text: raw }] };
+      },
+    },
+  ],
+};
 
 interface MarkdownContentProps {
   content: string;
@@ -66,6 +123,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <XMarkdown
       openLinksInNewTab
+      config={autolinkConfig}
       streaming={streaming ? { hasNextChunk: true } : undefined}
       components={components}
       className={cn('x-markdown-light x-markdown-tiny', className)}

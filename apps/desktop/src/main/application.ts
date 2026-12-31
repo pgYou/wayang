@@ -49,7 +49,7 @@ function resolveSessionOptions(envelope: ConfigEnvelope | null): DesktopSessionO
     cacheDir: storage.cacheDir,
     workspaceDir: workspace.controllerWorkspace,
     defaultWorkerWorkspace: workspace.defaultWorkerWorkspace,
-    session: process.env.WAYANG_DESKTOP_SESSION?.replace(/^latest$/, 'new') ?? 'new',
+    session: process.env.WAYANG_DESKTOP_SESSION ?? 'latest',
     logLevel: process.env.WAYANG_DESKTOP_LOG_LEVEL ?? 'info',
   };
 }

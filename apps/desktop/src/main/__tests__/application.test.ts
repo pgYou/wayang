@@ -73,7 +73,11 @@ vi.mock('../security-guard', () => ({
   },
 }));
 
-const sessionState = vi.hoisted(() => ({ instances: [] as unknown[], pathsAtStart: [] as Array<string | undefined> }));
+const sessionState = vi.hoisted(() => ({
+  instances: [] as unknown[],
+  pathsAtStart: [] as Array<string | undefined>,
+  options: [] as Array<{ session?: string }>,
+}));
 vi.mock('../session-service', () => ({
   SessionService: class {
     registerIpc = vi.fn(() => {
@@ -85,8 +89,9 @@ vi.mock('../session-service', () => ({
     });
     stop = vi.fn(async () => undefined);
     resendSnapshot = vi.fn();
-    constructor() {
+    constructor(deps: { options: { session?: string } }) {
       sessionState.instances.push(this);
+      sessionState.options.push(deps.options);
     }
   },
 }));
@@ -123,6 +128,7 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
     windowsState.instances.length = 0;
     sessionState.instances.length = 0;
     sessionState.pathsAtStart.length = 0;
+    sessionState.options.length = 0;
     dockIconState.installDevDockIcon.mockClear();
     shellEnvState.resolveShellPath.mockReset();
     shellEnvState.resolveShellPath.mockResolvedValue({
@@ -224,5 +230,32 @@ describe('Application (§2.9 assembly + §2.10 second-instance)', () => {
     expect(preventDefault).toHaveBeenCalledTimes(1);
     await flush();
     expect(session.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('boots into the latest session by default (startup-latest-session regression)', async () => {
+    const previous = process.env.WAYANG_DESKTOP_SESSION;
+    delete process.env.WAYANG_DESKTOP_SESSION;
+    try {
+      new Application().run();
+      await flush();
+      expect(sessionState.options).toHaveLength(1);
+      expect(sessionState.options[0]?.session).toBe('latest');
+    } finally {
+      if (previous === undefined) delete process.env.WAYANG_DESKTOP_SESSION;
+      else process.env.WAYANG_DESKTOP_SESSION = previous;
+    }
+  });
+
+  it.each(['resume:abc', 'new'])('WAYANG_DESKTOP_SESSION=%s overrides the default unchanged', async (value) => {
+    const previous = process.env.WAYANG_DESKTOP_SESSION;
+    process.env.WAYANG_DESKTOP_SESSION = value;
+    try {
+      new Application().run();
+      await flush();
+      expect(sessionState.options[0]?.session).toBe(value);
+    } finally {
+      if (previous === undefined) delete process.env.WAYANG_DESKTOP_SESSION;
+      else process.env.WAYANG_DESKTOP_SESSION = previous;
+    }
   });
 });
