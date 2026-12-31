@@ -84,6 +84,13 @@ describe('MarkdownContent 裸链接边界', () => {
     expect(a!.nextSibling?.textContent).toBe('（注）');
   });
 
+  it('www. 前缀大小写敏感：WWW. 不生成链接、文本原样（对齐 marked 内建）', () => {
+    const content = 'WWW.a.com/x（注）';
+    const el = renderMarkdown(content);
+    expect(links(el)).toHaveLength(0);
+    expect(el.textContent?.trim()).toBe(content);
+  });
+
   it.each([
     ['https://（注）'],
     ['www.（注）'],
