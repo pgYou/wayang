@@ -1,7 +1,8 @@
 // #51 layer 2 — the bash capability gate: exec / network / dynamic / unknown
-// verbs ask, reads inside the allowed directories and writes inside the
-// workspace allow, side-effect-free verbs in a bare segment allow as inert,
-// and write targets that escape the workspace ask with the write-scope rule.
+// verbs ask, reads inside the allowed directories and writes the path policy
+// allows (workspace, task allowedDirs, config globalAllowedDirs) allow,
+// side-effect-free verbs in a bare segment allow as inert, and write targets
+// outside all of them ask with the write-scope rule.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,28 +12,35 @@ import { evaluateBashAccess } from '@/services/tools/permission-rules/bash-acces
 import type { WorkerAccessScope } from '@/services/tools/permission-rules/types';
 
 let home: string;
+// `ws` and `shared` are siblings under one root, so `../shared/x` is the
+// relative spelling of a directory outside the workspace.
+let root: string;
 let ws: string;
+let shared: string;
 let realHome: string | undefined;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'wayang-cap-home-'));
-  ws = mkdtempSync(join(tmpdir(), 'wayang-cap-ws-'));
+  root = mkdtempSync(join(tmpdir(), 'wayang-cap-root-'));
+  ws = join(root, 'ws');
+  shared = join(root, 'shared');
   realHome = process.env.HOME;
   process.env.HOME = home;
   mkdirSync(join(home, '.ssh'), { recursive: true });
   writeFileSync(join(home, '.ssh', 'id_rsa'), 'secret');
   mkdirSync(join(ws, 'src'), { recursive: true });
   writeFileSync(join(ws, 'src', 'index.ts'), 'export {};\n');
+  mkdirSync(shared, { recursive: true });
 });
 
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
-  rmSync(ws, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
   process.env.HOME = realHome;
 });
 
-function scope(): WorkerAccessScope {
-  return { userHome: home, workspace: ws };
+function scope(overrides: Partial<WorkerAccessScope> = {}): WorkerAccessScope {
+  return { userHome: home, workspace: ws, ...overrides };
 }
 
 describe('evaluateBashAccess capability gate (#51 layer 2)', () => {
@@ -154,6 +162,61 @@ describe('evaluateBashAccess capability gate (#51 layer 2)', () => {
       const verdict = evaluateBashAccess(scope(), command);
       expect(verdict.decision).toBe('ask');
       expect(verdict.matchedRule).toBe('write-scope');
+    });
+  });
+
+  describe('relative writes into an allowed directory allow (#183)', () => {
+    // The same file spelled absolutely was already silent (config-allowed /
+    // task-allowed); the relative spelling must not ask merely for being
+    // relative.
+    it.each(['echo hi > ../shared/NOTES.md', 'tee ../shared/NOTES.md', 'cp x ../shared/y'])(
+      'globalAllowedDirs: %s → allow',
+      (command) => {
+        const verdict = evaluateBashAccess(scope({ permission: { globalAllowedDirs: [shared] } }), command);
+        expect(verdict.decision).toBe('allow');
+      },
+    );
+
+    it('taskAllowedDirs: echo hi > ../shared/x → allow', () => {
+      const verdict = evaluateBashAccess(scope({ taskAllowedDirs: [shared] }), 'echo hi > ../shared/x');
+      expect(verdict.decision).toBe('allow');
+    });
+
+    it('resolves against the actual cwd: cd src && echo hi > ../shared/x → allow', () => {
+      const verdict = evaluateBashAccess(
+        scope({ permission: { globalAllowedDirs: [shared] } }),
+        'cd src && echo hi > ../shared/x',
+      );
+      expect(verdict.decision).toBe('allow');
+    });
+
+    it('a read of the shared directory is allowed regardless', () => {
+      const verdict = evaluateBashAccess(scope({ permission: { globalAllowedDirs: [shared] } }), 'cat ../shared/x');
+      expect(verdict.decision).toBe('allow');
+    });
+
+    // The grant covers the listed directory only — anything else outside the
+    // workspace keeps asking.
+    it.each(['tee ../y', 'echo hi > ../outside.md'])('%s → ask (write-scope)', (command) => {
+      const verdict = evaluateBashAccess(scope({ permission: { globalAllowedDirs: [shared] } }), command);
+      expect(verdict.decision).toBe('ask');
+      expect(verdict.matchedRule).toBe('write-scope');
+    });
+
+    // Side effect accepted by the plan (§4): a relative write that hits the
+    // sensitive list used to be silent (inside the workspace); it now asks
+    // like the absolute spelling, naming the entry.
+    it('echo hi > .ssh/x → ask (sensitive-list)', () => {
+      const verdict = evaluateBashAccess(scope(), 'echo hi > .ssh/x');
+      expect(verdict.decision).toBe('ask');
+      expect(verdict.matchedRule).toBe('sensitive-list');
+      expect(verdict.matchedEntry).toBe('.ssh');
+    });
+
+    it('sensitiveMode: deny keeps the relative sensitive write a deny', () => {
+      const verdict = evaluateBashAccess(scope({ permission: { sensitiveMode: 'deny' } }), 'echo hi > .ssh/x');
+      expect(verdict.decision).toBe('deny');
+      expect(verdict.matchedRule).toBe('sensitive-list');
     });
   });
 
