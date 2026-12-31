@@ -87,7 +87,7 @@ describe('injection-only config run — core has no config-source awareness', ()
     await supervisor.start();
     await supervisor.shutdown();
     expect(vi.mocked(validateConfig)).not.toHaveBeenCalled();
-  }, 15_000);
+  });
 
   it('runWayangServer boots from the object and serves a real controller turn — no file, no env, no validation', async () => {
     provider.reset([{ match: isControllerRequest, text: 'injected ok.' }]);
@@ -166,5 +166,5 @@ describe('injection-only config run — core has no config-source awareness', ()
       }, 25);
     });
     client.close();
-  }, 25_000);
+  }, 25_000); // setInterval 轮询，待事件驱动化
 });

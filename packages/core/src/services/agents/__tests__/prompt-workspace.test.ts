@@ -67,8 +67,10 @@ describe('controller prompt — workspace rules', () => {
       new SkillRegistry([]),
     );
 
+    // Anchored on the first numbered item, not the lead-in sentence: the
+    // lead-in gets reworded (PR #190), the list itself is what the rule sits in.
     const descriptionRules = prompt.slice(
-      prompt.indexOf('Write the task description in this order'),
+      prompt.indexOf('1. What to do'),
       prompt.indexOf('In every add_task call'),
     );
     expect(descriptionRules).toContain('`.agents/tmp/` inside the task workspace, not `/tmp`');

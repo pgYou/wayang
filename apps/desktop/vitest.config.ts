@@ -24,6 +24,11 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // 单条用例 / 钩子上限 10s，显式写出，不靠 vitest 默认。
+    testTimeout: 10_000,
+    hookTimeout: 10_000,
+    // CI runner 吃不消时限 worker 数（≤4）；本地维持 vitest 默认。
+    maxWorkers: process.env.CI ? 4 : undefined,
     server: {
       deps: {
         inline: ['lucide-react', /^@radix-ui\//, /^@ant-design\//, 'html-react-parser'],
