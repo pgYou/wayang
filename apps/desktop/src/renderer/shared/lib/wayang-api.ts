@@ -48,14 +48,16 @@ export const wayang = {
     bridge().respondPermission(requestId, approved, reason),
   listTasks: (status?: Parameters<WayangBridge['listTasks']>[0]): ReturnType<WayangBridge['listTasks']> =>
     bridge().listTasks(status),
+  listEndedWorkers: (query: Parameters<WayangBridge['listEndedWorkers']>[0]) => bridge().listEndedWorkers(query),
+  getWorkerRecord: (workerId: Parameters<WayangBridge['getWorkerRecord']>[0]) => bridge().getWorkerRecord(workerId),
   cancelTask: (taskId: string): Promise<void> => bridge().cancelTask(taskId),
   readList: (request: ListReadRequest): ReturnType<WayangBridge['readList']> => bridge().readList(request),
   locateList: (request: ListLocateRequest): ReturnType<WayangBridge['locateList']> => bridge().locateList(request),
   subscribeWorkerConversation: (
     request: SubscribeWorkerConversationRequest,
   ): ReturnType<WayangBridge['subscribeWorkerConversation']> => bridge().subscribeWorkerConversation(request),
-  unsubscribeWorkerConversation: (workerId: string): ReturnType<WayangBridge['unsubscribeWorkerConversation']> =>
-    bridge().unsubscribeWorkerConversation(workerId),
+  unsubscribeWorkerConversation: (workerId: string, epoch?: number): ReturnType<WayangBridge['unsubscribeWorkerConversation']> =>
+    bridge().unsubscribeWorkerConversation(workerId, epoch),
   getContextUsage: (): ReturnType<WayangBridge['getContextUsage']> => bridge().getContextUsage(),
   getInitialState: (): ReturnType<WayangBridge['getInitialState']> => bridge().getInitialState(),
   newSession: (): ReturnType<WayangBridge['newSession']> => bridge().newSession(),

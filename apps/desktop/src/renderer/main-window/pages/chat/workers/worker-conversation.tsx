@@ -141,7 +141,7 @@ export function WorkerConversation({
       </p>
     );
   } else if (items.length === 0) {
-    body = <p className="wayang-worker-side__notice">worker 还没有输出</p>;
+    body = <p className="wayang-worker-side__notice">{active ? 'Worker 还没有输出' : '暂无可读取的会话记录'}</p>;
   } else {
     body = (
       <div className="flex flex-col gap-3">

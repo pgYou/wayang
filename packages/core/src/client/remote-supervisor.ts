@@ -64,6 +64,8 @@ export class RemoteSupervisor {
      */
     worker(workerId: string): RemoteSubscribable;
     list(status?: TaskDetail['status']): Promise<TaskDetail[]>;
+    listEndedWorkers(query: import('@wayang-ai/protocol').WorkerQuery): Promise<import('@wayang-ai/protocol').WorkerPage>;
+    getWorkerRecord(workerId: string): Promise<import('@wayang-ai/protocol').WorkerDetail | null>;
     cancel(taskId: string): Promise<void>;
     getActiveWorkers(): ActiveWorkerInfo[];
   };
@@ -104,6 +106,10 @@ export class RemoteSupervisor {
       worker: (workerId: string) => new RemoteSubscribable(store, 'worker', { workerId }),
       list: (status?: TaskDetail['status']) =>
         this.rpc.request<TaskDetail[]>(METHOD.LIST_TASKS, status ? { status } : {}),
+      listEndedWorkers: (query: import('@wayang-ai/protocol').WorkerQuery) =>
+        this.rpc.request<import('@wayang-ai/protocol').WorkerPage>(METHOD.LIST_ENDED_WORKERS, {...query}),
+      getWorkerRecord: (workerId: string) =>
+        this.rpc.request<import('@wayang-ai/protocol').WorkerDetail | null>(METHOD.GET_WORKER_RECORD, {workerId}),
       cancel: async (taskId: string) => {
         await this.rpc.request(METHOD.CANCEL_TASK, { taskId });
       },

@@ -5,6 +5,7 @@ import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { beginNewSession, cancelLazyNewSession } from '@/renderer/shared/lib/session-lazy';
 import { Badge } from '@/renderer/shared/components/ui/badge';
+import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/renderer/shared/components/ui/dialog';
 import {
@@ -34,11 +35,12 @@ function formatTime(ts: number): string {
 }
 
 interface SessionMenuProps {
+  onNewSession?: () => void;
   /** Disable while a turn is running or a switch is in flight. */
   disabled?: boolean;
 }
 
-export function SessionMenu({ disabled }: SessionMenuProps) {
+export function SessionMenu({ disabled, onNewSession }: SessionMenuProps) {
   const [confirmNew, setConfirmNew] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionIndexEntry[] | null>(null);
@@ -60,6 +62,7 @@ export function SessionMenu({ disabled }: SessionMenuProps) {
   /** 「新会话」走懒加载：本地清空即完成，server 会话等首条消息再创建。 */
   const startLazyNew = (): void => {
     beginNewSession();
+    onNewSession?.();
     setConfirmNew(false);
     setSelected(null);
   };
@@ -69,9 +72,10 @@ export function SessionMenu({ disabled }: SessionMenuProps) {
     setSwitching(true);
     setError(null);
     // 切换即取消懒新会话态：恢复旧会话视图后，下一条输入不得被误判为新会话首条消息。
-    cancelLazyNewSession();
     try {
       await action();
+      cancelLazyNewSession();
+      onNewSession?.();
       await wayangStore.rehydrate();
       setConfirmNew(false);
       setHistoryOpen(false);
@@ -87,9 +91,9 @@ export function SessionMenu({ disabled }: SessionMenuProps) {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" data-testid="session-menu-trigger" aria-label="会话菜单" disabled={disabled}>
+          <IconButton preset="header" data-testid="session-menu-trigger" label="会话菜单" disabled={disabled}>
             <EllipsisIcon />
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>会话</DropdownMenuLabel>

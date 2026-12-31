@@ -1,3 +1,4 @@
+import { SideTabs } from './side-pages';
 import { action, makeObservable, observable, observableRef, reaction } from 'mobx';
 import { browserStorage, createDebouncedWrite } from '@/renderer/shared/lib/local-storage';
 
@@ -24,6 +25,7 @@ import { browserStorage, createDebouncedWrite } from '@/renderer/shared/lib/loca
 const STORAGE_KEY = 'wayang.composerDraft.v1';
 
 export class SessionViewStore {
+  readonly sideTabs = new SideTabs();
   /**
    * composer 草稿分两份存（issue 128）：发送文本（提交时才 trim），和编辑器状态的 JSON——
    * 引用块靠后者在重挂载时原样恢复；没有内容时为 `null`。两个都是字符串，整份替换。
@@ -132,15 +134,16 @@ export class SessionViewStore {
    * 既不重置也不改写上次记录。首次进入不重置——启动恢复的草稿和回填的正文归开场会话，
    * 没有「上一场」可清。
    */
-  enterSession(sessionId: string | undefined): void {
+  enterSession(sessionId: string | undefined, preserveTabs = false): void {
     if (sessionId === undefined || sessionId === this.sessionId) return;
     const first = this.sessionId === undefined;
     this.sessionId = sessionId;
-    if (!first) this.reset();
+    if (!first) this.reset(preserveTabs);
   }
 
   /** 整组视图状态回到初始值。 */
-  reset(): void {
+  reset(preserveTabs = false): void {
+    if (!preserveTabs) this.sideTabs.reset();
     this.expandedRows.clear();
     this.expandedGroups = new Set();
     this.composerText = '';

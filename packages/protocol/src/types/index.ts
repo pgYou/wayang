@@ -136,3 +136,4 @@ export type { ContextUsage, ContextBreakdown, ContextLastUsage } from './context
 // --- Deployment storage & workspace contracts (monorepo-design 4.2 改造二) ---
 export type { StoragePaths, WorkspacePolicy } from './paths';
 
+export * from './worker-record';

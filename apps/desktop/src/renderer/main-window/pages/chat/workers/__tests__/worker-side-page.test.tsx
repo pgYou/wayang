@@ -18,7 +18,7 @@ const { subscribeWorkerConversation, unsubscribeWorkerConversation, readList, ca
 }));
 
 vi.mock('@/renderer/shared/lib/wayang-api', () => ({
-  wayang: { subscribeWorkerConversation, unsubscribeWorkerConversation, readList, cancelTask, getAppInfo },
+  wayang: { getWorkerRecord: async () => null, subscribeWorkerConversation, unsubscribeWorkerConversation, readList, cancelTask, getAppInfo },
 }));
 
 /**
@@ -71,26 +71,29 @@ const stepEntry: ConversationEntry = {
 const page = (entries: ConversationEntry[], found = true): ListPage => ({ entries, pending: null, before: null, after: null, found });
 const subscribed = (entries: ConversationEntry[], found = true) => ({ key: 'unused', page: page(entries, found) });
 
+function workerTabs(ids: string[], active: string): WorkerPanelController['side'] {
+  return { tabs: ids.map(workerId => ({ kind: 'worker', workerId })), activeTab: 'worker:' + active };
+}
+
 function makeController(overrides: Partial<WorkerPanelController> = {}): WorkerPanelController {
   return {
     mode: 'hidden',
     floatingMounted: false,
     floatingClosing: false,
-    side: { tabs: ['w1', 'w2', 'w9'], activeTab: 'w1' },
+    side: workerTabs(['w1', 'w2', 'w9'], 'w1'),
     sideOpen: true,
     sideMounted: true,
     sideWidth: 400,
     resizing: false,
     indicatorProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn(), onClick: vi.fn() },
     floatingProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn() },
-    pin: vi.fn(),
-    close: vi.fn(),
+    toggleSide: vi.fn(),
+    openPage: vi.fn(),
     openWorker: vi.fn(),
     selectTab: vi.fn(),
     closeTab: vi.fn(),
     setSideWidth: vi.fn(),
     setResizing: vi.fn(),
-    reset: vi.fn(),
     ...overrides,
   } as WorkerPanelController;
 }
@@ -105,6 +108,7 @@ describe('WorkerSidePage', () => {
     unsubscribeWorkerConversation.mockReset().mockResolvedValue(undefined);
     readList.mockReset().mockResolvedValue(page([]));
     wayangStore.resetSlices();
+    wayangStore.applyStatus({phase:'ready',sessionId:'s'});
     cancelTask.mockReset().mockResolvedValue(undefined);
     // 工作区锚点（issue #129 / 130）：任务详情卡的 defaultWorkspace 与会话区的根都来自它。
     getAppInfo.mockReset().mockResolvedValue({
@@ -143,12 +147,12 @@ describe('WorkerSidePage', () => {
     });
   };
 
-  it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', async () => {
+  it('one tab per worker, in order; a temporarily missing worker stays open; the active one is marked', async () => {
     render();
     // The conversation read resolves a tick later: let it land inside act like the other cases.
     await flush();
     const tabs = Array.from(container.querySelectorAll<HTMLElement>('.wayang-worker-tab'));
-    expect(tabs.map((t) => t.dataset.testid)).toEqual(['worker-tab-w1', 'worker-tab-w2']);
+    expect(tabs.map((t) => t.dataset.testid)).toEqual(['worker-tab-w1', 'worker-tab-w2', 'worker-tab-w9']);
     expect(byTestId('worker-tab-w1', container).dataset.active).toBe('true');
     expect(byTestId('worker-tab-w2', container).dataset.active).toBe('false');
     // A finished worker keeps its title and gets an emoji back from its type.
@@ -164,9 +168,9 @@ describe('WorkerSidePage', () => {
     render(controller);
     await flush();
     click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__select') as Element);
-    expect(controller.selectTab).toHaveBeenCalledWith('w2');
+    expect(controller.selectTab).toHaveBeenCalledWith('worker:w2');
     click(byTestId('worker-tab-w2', container).querySelector('.wayang-worker-tab__close') as Element);
-    expect(controller.closeTab).toHaveBeenCalledWith('w2');
+    expect(controller.closeTab).toHaveBeenCalledWith('worker:w2');
     expect(controller.selectTab).toHaveBeenCalledTimes(1);
   });
 
@@ -186,7 +190,7 @@ describe('WorkerSidePage', () => {
 
   it('the detail card receives the anchors\' defaultWorkspace (issue 129): a task on the default workspace gets the 默认 badge, one elsewhere does not', async () => {
     rootRender(
-      { tabs: ['w2'], activeTab: 'w2' },
+      workerTabs(['w2'], 'w2'),
       [
         task('t2', {
           title: '迁移订单库',
@@ -203,7 +207,7 @@ describe('WorkerSidePage', () => {
     expect(byTestId('task-detail-workspace-path', container).textContent).toBe('/home/me/.agents/wayang-workspace');
     expect(byTestId('task-detail-body', container).textContent).toContain('默认');
     rootRender(
-      { tabs: ['w3'], activeTab: 'w3' },
+      workerTabs(['w3'], 'w3'),
       [
         task('t3', {
           title: '归档慢查询日志',
@@ -226,7 +230,7 @@ describe('WorkerSidePage', () => {
     // not grow with it, or it pushes the conversation out of the side page.
     const long = 'x'.repeat(20000);
     rootRender(
-      { tabs: ['w2'], activeTab: 'w2' },
+      workerTabs(['w2'], 'w2'),
       [
         task('t2', {
           title: '迁移订单库',
@@ -286,22 +290,41 @@ describe('WorkerSidePage', () => {
     expect(queryByTestId('worker-finished-banner', container)).toBeNull();
   });
 
+  it('keeps the same conversation but never offers to cancel a past stage or an idle worker', async () => {
+    const old = task('old', {workerSessionId: 'w1', result: 'stage A'});
+    const side = {tabs: [{kind: 'worker' as const, workerId: 'w1', taskId: 'old'}], activeTab: 'worker:w1'};
+    render(makeController({side}), [old,...TASKS]);
+    await flush();
+    expect(byTestId('task-detail-result', container).textContent).toContain('stage A');
+    expect(queryByTestId('worker-cancel', container)).toBeNull();
+    render();
+    await flush();
+    expect(byTestId('worker-cancel', container)).toBeDefined();
+    expect(subscribeWorkerConversation).toHaveBeenCalledTimes(1);
+    act(() => root.render(<WorkerSidePage panel={makeController()} workers={[{...ACTIVE[0], status:'idle'}]}
+      tasks={[old, {...TASKS[0], status:'completed'}]} />));
+    await flush();
+    expect(queryByTestId('worker-cancel', container)).toBeNull();
+    expect(queryByTestId('worker-busy-indicator', container)).toBeNull();
+    expect(subscribeWorkerConversation).toHaveBeenCalledTimes(1);
+  });
+
   it('a finished worker keeps its tab and shows the banner for how it ended', async () => {
-    render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: 'w2' } }));
+    render(makeController({ side: workerTabs(['w2', 'w3', 'w4'], 'w2') }));
     await flush();
     // A worker that is gone is followed the same way: the server reads its
     // conversation through the task; the opening page is all there is.
     expect(subscribeWorkerConversation).toHaveBeenCalledWith({ workerId: 'w2', limit: 200 });
-    expect(byTestId('worker-finished-banner', container).textContent).toBe('任务完成，worker 已停止运行');
+    expect(byTestId('worker-finished-banner', container).textContent).toBe('任务完成');
     expect(byTestId('worker-finished-banner', container).dataset.tone).toBe('done');
     expect(queryByTestId('worker-status', container)).toBeNull();
     expect(queryByTestId('worker-busy-indicator', container)).toBeNull();
 
     for (const [workerId, tone, text] of [
-      ['w3', 'failed', '任务失败，worker 已停止运行'],
-      ['w4', 'cancelled', '任务已取消，worker 已停止运行'],
+      ['w3', 'failed', '任务失败'],
+      ['w4', 'cancelled', '任务已取消'],
     ] as const) {
-      render(makeController({ side: { tabs: ['w2', 'w3', 'w4'], activeTab: workerId } }));
+      render(makeController({ side: workerTabs(['w2', 'w3', 'w4'], workerId) }));
       await flush();
       expect(byTestId('worker-finished-banner', container).dataset.tone).toBe(tone);
       expect(byTestId('worker-finished-banner', container).textContent).toBe(text);
@@ -327,7 +350,7 @@ describe('WorkerSidePage', () => {
     await flush();
     expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
 
-    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    rootRender(workerTabs(['w1', 'w2'], 'w2'));
     await flush();
     expect(byTestId('worker-conversation-error', container).textContent).toContain('timed out after 15000ms');
     expect(byTestId('worker-conversation', container).textContent).not.toContain('先看源库大小。');
@@ -349,14 +372,14 @@ describe('WorkerSidePage', () => {
     await flush();
     expect(byTestId('worker-conversation-error', container).textContent).toContain('server gone');
 
-    rootRender({ tabs: ['w1', 'w2'], activeTab: 'w2' });
+    rootRender(workerTabs(['w1', 'w2'], 'w2'));
     await flush();
     expect(queryByTestId('worker-conversation-error', container)).toBeNull();
     expect(byTestId('worker-conversation', container).textContent).toContain('先看源库大小。');
   });
 
   it('a tab whose task cannot be found still shows the conversation and says the task is missing', async () => {
-    rootRender({ tabs: ['w1'], activeTab: 'w1' }, []);
+    rootRender(workerTabs(['w1'], 'w1'), []);
     await flush();
     expect(byTestId('worker-task-missing', container).textContent).toBe('找不到这个 worker 对应的任务');
     expect(byTestId('worker-conversation', container).textContent).toContain('迁移订单库的任务说明');
@@ -366,7 +389,7 @@ describe('WorkerSidePage', () => {
     // A collapsed side page must leave nothing behind: its tab strip is a window-drag region, and
     // Electron sizes drag regions from the element's own box regardless of ancestor clipping —
     // a hidden one would sit on top of the header's buttons and swallow their clicks.
-    render(makeController({ side: { tabs: ['w1'], activeTab: 'w1' }, sideOpen: false, sideMounted: false }));
+    render(makeController({ side: workerTabs(['w1'], 'w1'), sideOpen: false, sideMounted: false }));
     // The page still reads the worker's conversation while unmounted (the hook sits above the mount
     // check): that update belongs to this test too.
     await flush();
@@ -439,7 +462,7 @@ describe('WorkerSidePage', () => {
     expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
 
     // Select w2: its page has not landed yet, w1's entries stay on screen where the reader left them.
-    render(makeController({ side: { tabs: ['w1', 'w2'], activeTab: 'w2' } }));
+    render(makeController({ side: workerTabs(['w1', 'w2'], 'w2') }));
     expect(scroller.scrollTop).toBe(200);
     expect(byTestId('worker-conversation-bottom', container)).toBeDefined();
 
@@ -502,6 +525,30 @@ describe('WorkerSidePage', () => {
     const text = byTestId('worker-conversation', container).textContent ?? '';
     expect(text).toContain('收尾。');
     expect(text.split('先看源库大小。')).toHaveLength(2);
+  });
+
+  it('re-subscribes after a same-session reconnect and ignores the old opening page', async () => {
+    let resolveOld!: (result: ReturnType<typeof subscribed>) => void;
+    subscribeWorkerConversation
+      .mockImplementationOnce(() => new Promise<ReturnType<typeof subscribed>>((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(subscribed([stepEntry]));
+    wayangStore.applyStatus({ phase: 'ready', sessionId: 's', connectionEpoch: 10 });
+    render();
+    await flush();
+    expect(subscribeWorkerConversation).toHaveBeenNthCalledWith(1, { workerId: 'w1', connectionEpoch: 10, limit: 200 });
+
+    await act(async () => {
+      wayangStore.applyStatus({ phase: 'ready', sessionId: 's', connectionEpoch: 11 });
+    });
+    expect(unsubscribeWorkerConversation).toHaveBeenCalledWith('w1', 10);
+    expect(subscribeWorkerConversation).toHaveBeenNthCalledWith(2, { workerId: 'w1', connectionEpoch: 11, limit: 200 });
+
+    await act(async () => {
+      resolveOld(subscribed([userEntry]));
+    });
+    const text = byTestId('worker-conversation', container).textContent;
+    expect(text).toContain('先看源库大小。');
+    expect(text).not.toContain('迁移订单库的任务说明');
   });
 
   it('closing the side page ends the subscription', async () => {

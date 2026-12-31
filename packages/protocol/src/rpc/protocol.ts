@@ -112,6 +112,8 @@ export const METHOD = {
   SUBMIT_INPUT: 'submit_input',
   RESOLVE_INQUIRY: 'resolve_inquiry',
   LIST_TASKS: 'list_tasks',
+  LIST_ENDED_WORKERS: 'list_ended_workers',
+  GET_WORKER_RECORD: 'get_worker_record',
   CANCEL_TASK: 'cancel_task',
   UPDATE_TASK: 'update_task',
   RESPOND_PERMISSION: 'respond_permission',

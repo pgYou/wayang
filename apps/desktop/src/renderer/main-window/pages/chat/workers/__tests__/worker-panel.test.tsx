@@ -53,14 +53,13 @@ function makeController(overrides: Partial<WorkerPanelController> = {}): WorkerP
     resizing: false,
     indicatorProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn(), onClick: vi.fn() },
     floatingProps: { onMouseEnter: vi.fn(), onMouseLeave: vi.fn() },
-    pin: vi.fn(),
-    close: vi.fn(),
+    toggleSide: vi.fn(),
+    openPage: vi.fn(),
     openWorker: vi.fn(),
     selectTab: vi.fn(),
     closeTab: vi.fn(),
     setSideWidth: vi.fn(),
     setResizing: vi.fn(),
-    reset: vi.fn(),
     ...overrides,
   } as WorkerPanelController;
 }
@@ -93,22 +92,10 @@ describe('WorkerPanel', () => {
     });
   };
 
-  it('hidden: nothing floats; the pinned column is there but closed — and empty, so nothing re-renders while it is hidden', () => {
+  it('hidden: no floating or pinned cards', () => {
     render(makeController());
     expect(queryByTestId('worker-panel-floating', container)).toBeNull();
-    const pinned = byTestId('worker-panel-pinned', container);
-    expect(pinned.dataset.open).toBe('closed');
-    expect(pinned.textContent).toBe('');
-    expect(container.querySelectorAll('[data-testid^="worker-card-"]')).toHaveLength(0);
-    // Showing it mounts the cards; hiding it again takes them back out once the width has settled.
-    render(makeController({ mode: 'pinned' }));
-    expect(container.querySelectorAll('[data-testid^="worker-card-"]')).toHaveLength(2);
-    render(makeController());
-    expect(container.querySelectorAll('[data-testid^="worker-card-"]')).toHaveLength(2);
-    act(() => {
-      vi.advanceTimersByTime(400);
-    });
-    expect(container.querySelectorAll('[data-testid^="worker-card-"]')).toHaveLength(0);
+    expect(queryByTestId('worker-panel-pinned', container)).toBeNull();
   });
 
   it('floating: a frosted sheet above the header, carrying the cards; its hover handlers reach the controller', () => {
@@ -133,21 +120,12 @@ describe('WorkerPanel', () => {
 
   it('floating with no workers: the sheet says so instead of being an empty bubble', () => {
     render(makeController({ mode: 'floating', floatingMounted: true }), []);
-    expect(byTestId('worker-panel-floating-empty', container).textContent).toBe('没有运行中的 worker');
+    expect(byTestId('worker-panel-floating-empty', container).textContent).toBe('没有活跃的 Worker');
   });
 
   it('floating, closing: the fade-out class is on', () => {
-    render(makeController({ mode: 'pinned', floatingMounted: true, floatingClosing: true }));
+    render(makeController({ mode: 'hidden', floatingMounted: true, floatingClosing: true }));
     expect(byTestId('worker-panel-floating', container).classList.contains('wayang-worker-floating--closing')).toBe(true);
-  });
-
-  it('pinned: the column is open and there is no floating sheet', () => {
-    render(makeController({ mode: 'pinned' }));
-    expect(queryByTestId('worker-panel-floating', container)).toBeNull();
-    const pinned = byTestId('worker-panel-pinned', container);
-    expect(pinned.dataset.open).toBe('open');
-    expect(pinned.classList.contains('wayang-worker-panel')).toBe(true);
-    expect(byTestId('worker-list-pinned', container)).not.toBeNull();
   });
 
   it('cards: one per worker — title, emoji + type + elapsed, and the latest progress with its time first', () => {
@@ -155,7 +133,7 @@ describe('WorkerPanel', () => {
       target: 'controllerAgent',
       path: 'conversation', data: page([progressEntry('w1', '待归档 2.1 TB，按天打包中', 12), progressEntry('w1', '已打包 11 月，共 380 GB', 19)],)
     });
-    render(makeController({ mode: 'pinned' }));
+    render(makeController({ mode: 'floating', floatingMounted: true }));
     const card = byTestId('worker-card-w1', container);
     expect(card.querySelector('.wayang-worker-card__title')?.textContent).toBe('重试归档慢查询日志');
     expect(card.querySelector('.wayang-worker-card__meta')?.textContent).toBe('🧸 puppet · 已运行 11 小时 50 分');
@@ -167,7 +145,7 @@ describe('WorkerPanel', () => {
   });
 
   it('clicking a card opens that worker', () => {
-    const controller = makeController({ mode: 'pinned' });
+    const controller = makeController({ mode: 'floating', floatingMounted: true });
     render(controller);
     act(() => {
       byTestId('worker-card-w2', container).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -175,8 +153,4 @@ describe('WorkerPanel', () => {
     expect(controller.openWorker).toHaveBeenCalledWith('w2');
   });
 
-  it('pinned with no workers says so instead of showing an empty list', () => {
-    render(makeController({ mode: 'pinned' }), []);
-    expect(byTestId('worker-panel-pinned-empty', container).textContent).toBe('没有运行中的 worker');
-  });
 });

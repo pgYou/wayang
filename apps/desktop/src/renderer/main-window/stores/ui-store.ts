@@ -1,3 +1,4 @@
+import { SideLayout } from './side-pages';
 import { createContext, createElement, useContext, type ReactNode } from 'react';
 import { SessionViewStore } from './session-view-store';
 
@@ -11,6 +12,7 @@ import { SessionViewStore } from './session-view-store';
  *   测试自己 `createUiStore()`，与 WayangStore 可用假 bridge 构造的做法一致。
  */
 export class UiStore {
+  readonly sideLayout = new SideLayout();
   /** 当前会话的视图状态：换会话时整组重置。 */
   readonly sessionView = new SessionViewStore();
 }

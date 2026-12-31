@@ -347,7 +347,10 @@ export class SessionService {
     return { sessionId: nextHost.currentSessionId };
   }
 
+  private connectionEpoch = 0;
+
   private emitStatus(status: ConnectionStatus): void {
+    if (status.phase === 'ready' && status.sessionId) status = {...status, connectionEpoch: ++this.connectionEpoch};
     this.lastStatus = status;
     if (status.phase === 'crashed') {
       this.log.error('connection crashed', { detail: status.detail?.slice(0, 2000) });
@@ -404,15 +407,18 @@ export class SessionService {
       return this.requireRpc().request(METHOD.RESPOND_PERMISSION, request);
     });
     typedHandle(IPC.listTasks, router, ([status]) => this.requireSupervisor().engine.list(status));
+    typedHandle(IPC.listEndedWorkers, router, ([query]) => this.requireSupervisor().engine.listEndedWorkers(query));
+    typedHandle(IPC.getWorkerRecord, router, ([workerId]) => this.requireSupervisor().engine.getWorkerRecord(workerId));
     typedHandle(IPC.cancelTask, router, ([taskId]) => this.requireSupervisor().engine.cancel(taskId));
     // Conversations as lists (issue #124): read by cursor, locate, and follow a worker's.
     typedHandle(IPC.readList, router, ([request]) => this.requireRpc().request(METHOD.LIST_READ, { ...request }));
     typedHandle(IPC.locateList, router, ([request]) => this.requireRpc().request(METHOD.LIST_LOCATE, { ...request }));
-    typedHandle(IPC.subscribeWorkerConversation, router, ([request]) =>
-      this.requireHost().subscribeWorkerConversation(request.workerId, request.limit),
-    );
-    typedHandle(IPC.unsubscribeWorkerConversation, router, ([workerId]) =>
-      this.requireHost().unsubscribeWorkerConversation(workerId),
+    typedHandle(IPC.subscribeWorkerConversation, router, ([request]) => {
+      if (request.connectionEpoch !== undefined && request.connectionEpoch !== this.connectionEpoch) throw new Error('Stale subscription');
+      return this.requireHost().subscribeWorkerConversation(request.workerId, request.limit);
+    });
+    typedHandle(IPC.unsubscribeWorkerConversation, router, ([workerId, epoch]) =>
+      epoch !== undefined && epoch !== this.connectionEpoch ? Promise.resolve() : this.requireHost().unsubscribeWorkerConversation(workerId),
     );
     typedHandle(IPC.contextUsage, router, () => this.requireSupervisor().getContextUsage());
     typedHandle(IPC.getInitialState, router, () => this.getInitialState());

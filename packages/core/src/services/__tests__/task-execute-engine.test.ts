@@ -249,6 +249,10 @@ describe('TaskExecuteEngine — multi-stage worker lifecycle', () => {
     expect(done?.status).toBe('completed');
     expect(done?.result).toBe('s2');
     expect(done?.assignedFromWorkerId).toBe(idleId);
+    expect(engine.getWorkerRecord(idleId)).toMatchObject({
+      phase: 'ended', reason: 'completed', taskIds: ['t1','t2'], latestTaskId: 't2',
+    });
+    expect(engine.listEndedWorkers({}).rows).toHaveLength(1);
   });
 
   it('assignToExistingWorker rejects a non-existent or running worker', () => {
@@ -354,6 +358,7 @@ describe('TaskExecuteEngine — multi-stage worker lifecycle', () => {
 
     engine.abortAll();
     expect(engine.getActiveWorkers()).toHaveLength(0);
+    expect(engine.listEndedWorkers({}).rows[0].reason).toBe('shutdown');
   });
 });
 

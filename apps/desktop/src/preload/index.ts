@@ -74,6 +74,8 @@ const api = {
     typedInvoke(IPC.respondPermission, { requestId, approved, reason }),
   listTasks: (status?: IpcInvokeContract[typeof IPC.listTasks]['args'][number]): Promise<IpcInvokeContract[typeof IPC.listTasks]['result']> =>
     typedInvoke(IPC.listTasks, status),
+  listEndedWorkers: (query: IpcInvokeContract[typeof IPC.listEndedWorkers]['args'][0]) => typedInvoke(IPC.listEndedWorkers, query),
+  getWorkerRecord: (workerId: IpcInvokeContract[typeof IPC.getWorkerRecord]['args'][0]) => typedInvoke(IPC.getWorkerRecord, workerId),
   cancelTask: (taskId: string): Promise<void> => typedInvoke(IPC.cancelTask, taskId),
   readList: (request: IpcInvokeContract[typeof IPC.readList]['args'][0]): Promise<IpcInvokeContract[typeof IPC.readList]['result']> =>
     typedInvoke(IPC.readList, request),
@@ -81,8 +83,8 @@ const api = {
     typedInvoke(IPC.locateList, request),
   subscribeWorkerConversation: (request: IpcInvokeContract[typeof IPC.subscribeWorkerConversation]['args'][0]): Promise<IpcInvokeContract[typeof IPC.subscribeWorkerConversation]['result']> =>
     typedInvoke(IPC.subscribeWorkerConversation, request),
-  unsubscribeWorkerConversation: (workerId: string): Promise<void> =>
-    typedInvoke(IPC.unsubscribeWorkerConversation, workerId),
+  unsubscribeWorkerConversation: (workerId: string, epoch?: number): Promise<void> =>
+    epoch === undefined ? typedInvoke(IPC.unsubscribeWorkerConversation, workerId) : typedInvoke(IPC.unsubscribeWorkerConversation, workerId, epoch),
   getContextUsage: (): Promise<IpcInvokeContract[typeof IPC.contextUsage]['result']> => typedInvoke(IPC.contextUsage),
   /** Full snapshot pull (§2.7): first-paint hydration and refresh replay. */
   getInitialState: (): Promise<IpcInvokeContract[typeof IPC.getInitialState]['result']> =>
