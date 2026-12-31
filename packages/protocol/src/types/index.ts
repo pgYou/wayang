@@ -83,7 +83,7 @@ export type {
 } from './conversation';
 export { EEntryType, ESystemSubtype, ESignalSubtype, isSystemEntry, isSignalEntry, isCompactMarker, isCompactionSummary, getEntryContent } from './conversation';
 
-export type { TaskDetail } from './task';
+export type { TaskDetail, ExecutionReport } from './task';
 
 export type {
   ControllerSignal,

@@ -22,6 +22,7 @@ export interface WorkerResult {
 
 /** Runtime info for an active worker, stored in ControllerState. */
 export interface ActiveWorkerInfo {
+  executionReport?: import('./task').ExecutionReport;
   workerId: string;
   taskId: string;
   startedAt: number;

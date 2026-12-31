@@ -256,7 +256,7 @@ export class WorkerAgent extends BaseAgent implements IWorkerInstance {
       ...tools,
       // Deprecated stub — messages arrive via prepareStep injection now.
       check_controller_messages: checkControllerMessagesTool(),
-    }, this.recorder);
+    }, this.recorder, this.state.reportTool);
 
     // Turn cap: config `worker.maxTurns`, unset or invalid = unlimited
     // (resolveMaxTurns warns once on invalid values). Infinity is folded to

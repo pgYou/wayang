@@ -322,6 +322,7 @@ export class WorkerDispatchEngine extends WorkerWiringEngine {
       workerType: meta.label,
       emoji: meta.emoji,
       startedAt: Date.now(),
+      executionReport: undefined,
       lastStageSummary: undefined,
       idleSinceMs: undefined,
     });

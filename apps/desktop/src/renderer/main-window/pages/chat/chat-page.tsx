@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { ReportContext } from './workers/execution-report';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownIcon, Settings2Icon } from 'lucide-react';
 import { useConnectionStatus, useBusy, useCompacting, useCompactionQueued, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
 import { router } from '@/renderer/shared/lib/router';
@@ -45,17 +46,28 @@ export function ChatPage() {
   const connection = useConnectionStatus();
   const { atBottom, scrollToBottom } = useAtBottom();
   const panel = useWorkerPanel();
+  const [reportRequest, requestReport] = useState<{ workerId: string; taskId: string }>();
+  const { openWorker } = panel;
+  const reports = useMemo(() => ({
+    tasks: new Map(allTasks.map(task => [task.id, task])),
+    open(workerId: string, taskId: string) {
+      openWorker(workerId);
+      requestReport({ workerId, taskId });
+    },
+  }), [allTasks, openWorker]);
   // 发送失败回填的目标：composer 草稿在 UI store（不在 Composer 的本地 state），页面层直接写。
   const { sessionView } = useUiStore();
   // 换会话：上一场的 worker 都不在了，卡片面板和侧边页一起收掉。
   const { reset } = panel;
   useEffect(() => {
     reset();
+    requestReport(undefined);
   }, [reset, connection.sessionId]);
 
   return (
     // skill 列表：composer 的 `/` 候选面板和用户气泡里的引用块共用（issue 128 2.6）。
     <SkillCatalogProvider sessionKey={connection.sessionId} phase={connection.phase}>
+    <ReportContext.Provider value={reports}>
     <div className="flex h-full bg-background">
       {/* 左块：header + 对话区。worker 侧边页在它右边通到窗口顶，所以 header 只包住这一块。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
@@ -144,8 +156,9 @@ export function ChatPage() {
       </div>
 
       {/* 右块：worker 会话侧边页，一个 worker 一个 tab。 */}
-      <WorkerSidePage panel={panel} workers={activeWorkers} tasks={allTasks} />
+      <WorkerSidePage reportRequest={reportRequest} panel={panel} workers={activeWorkers} tasks={allTasks} />
     </div>
+    </ReportContext.Provider>
     </SkillCatalogProvider>
   );
 }

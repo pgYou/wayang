@@ -10,11 +10,33 @@ import type {
   TaskQueuedSignalPayload,
   WorkerStartedSignalPayload,
 } from '@wayang-ai/protocol';
+import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
+import { emptyReport, reportBrief, TaskReportCollector } from '../task-report';
+import type { liveReport } from './live-report';
 import type { WorkspaceRef } from '../../infra/workspace-registry';
 import { getWorkerMeta } from '../agents/worker-defaults';
 import { TaskEngineBase, PUPPET_WORKER_TYPE } from './engine-base';
 
 export abstract class TaskLifecycleEngine extends TaskEngineBase {
+  protected readonly reports = new Map<string, ReturnType<typeof liveReport>>();
+
+  private finalReport(task: TaskDetail, end: number, cancelled: boolean) {
+    const live = this.reports.get(task.id);
+    try {
+      if (live) return live.collector.snapshot(end, 'final', cancelled ? 'cancelled' : undefined);
+      if (task.reportSource && task.workerTranscriptId && isValidWorkerId(task.workerTranscriptId)) {
+        const list = this.ctx.persistence.addWorker(task.workerTranscriptId).conversation;
+        return new TaskReportCollector(list, task.reportSource, task.startedAt, task.workspace?.path)
+          .snapshot(end, 'final', 'interrupted');
+      }
+    } catch (err) { this.logger.warn({ err }, 'Task report unavailable'); }
+    finally {
+      live?.close();
+      this.reports.delete(task.id);
+    }
+    return emptyReport('unavailable', end);
+  }
+
   /**
    * Methods provided by the dispatch layer (a subclass): scheduling and abort
    * are implemented further down the engine chain.
@@ -59,7 +81,9 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
       ...this.taskState.get<TaskDetail[]>('tasks.running'),
       ...this.taskState.get<TaskDetail[]>('tasks.history'),
     ];
-    return all.find(t => t.id === id);
+    const task = all.find(t => t.id === id);
+    const live = this.reports.get(id);
+    return live && task ? { ...task, executionReport: live.collector.snapshot(Date.now()) } : task;
   }
 
   list(status?: TaskDetail['status']): TaskDetail[] {
@@ -103,6 +127,7 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
       this.taskState.append('tasks.history', {
         ...task,
         status: 'cancelled',
+        executionReport: emptyReport('not_started', Date.now()),
         completedAt: Date.now(),
       });
       // Pending tasks never pass through `moveToHistory`, so their approval
@@ -247,6 +272,10 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
 
   /** Enqueue a worker signal with the worker's turn lineage attached. */
   protected enqueueWorkerSignal(workerId: string, sig: NewSignalInput): void {
+    if (sig.type === 'completed' || sig.type === 'failed' || sig.type === 'task_cancelled') {
+      const executionBrief = reportBrief(this.get(sig.payload.taskId)?.executionReport);
+      if (executionBrief) sig.payload.executionBrief = executionBrief;
+    }
     this.signalQueue.enqueue({ ...sig, ...this.workerLineage(workerId) } as NewSignalInput);
   }
 
@@ -342,12 +371,15 @@ export abstract class TaskLifecycleEngine extends TaskEngineBase {
     }
     const updated = [...running];
     const [task] = updated.splice(idx, 1);
+    const completedAt = Date.now();
+    const executionReport = this.finalReport(task, completedAt, status === 'cancelled');
     this.taskState.set('tasks.running', updated);
     this.taskState.append('tasks.history', {
       ...task,
       ...extra,
       status,
-      completedAt: Date.now(),
+      executionReport,
+      completedAt,
     });
     // This is the single exit for a RUNNING task into a terminal state
     // (completed / failed / cancelled), so it is also where the task's

@@ -203,6 +203,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
       resolveConversation: deps.resolveWorkerConversation,
     }),
     read_worker_conversation: readWorkerConversationTool({
+      getTask: deps.getTask,
       resolveConversation: deps.resolveWorkerConversation,
       listWorkers: () => deps.getActiveWorkers?.() ?? [],
       listTasks: () => deps.listTasks(),

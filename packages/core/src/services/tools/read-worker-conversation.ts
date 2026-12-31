@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
+import { EEntryType, type ActiveWorkerInfo, type TaskDetail } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
@@ -33,6 +33,7 @@ export interface ReadWorkerConversationDeps {
   /** Active workers — used to tell the failure modes apart. */
   listWorkers?: () => ActiveWorkerInfo[];
   /** Known tasks — finished workers stay referenced via workerSessionId/workerTranscriptId. */
+  getTask?: (id: string) => TaskDetail | undefined;
   listTasks?: () => TaskDetail[];
   /** Injectable clock (tests). */
   now?: () => number;
@@ -50,6 +51,8 @@ export function readWorkerConversationTool(deps: ReadWorkerConversationDeps) {
       'Truncation is always marked explicitly and reported as totalEntries / returnedEntries / ' +
       'offset / truncated.',
     parameters: z.object({
+      taskId: z.string().optional().describe('Required with toolCallId to retrieve a reported invocation'),
+      toolCallId: z.string().optional().describe('Return one command or failure by report callId within taskId'),
       workerId: z.string().describe('Worker ID (e.g. w-1793587065421-6h37)'),
       limit: z.number().int().min(1).optional().describe(`Max entries to return (default ${DEFAULT_LIMIT})`),
       offset: z.number().int().min(0).optional().describe('Skip the newest N entries (default 0)'),
@@ -58,7 +61,7 @@ export function readWorkerConversationTool(deps: ReadWorkerConversationDeps) {
       type: z.enum(FILTER_TYPES).optional()
         .describe('Only entries of this type; "tool" = assistant entries that made tool calls'),
     }),
-    execute: safeExecute('read_worker_conversation', async ({ workerId, limit, offset, maxChars, full, type }) => {
+    execute: safeExecute('read_worker_conversation', async ({ workerId, taskId, toolCallId, limit, offset, maxChars, full, type }) => {
       const now = deps.now?.() ?? Date.now();
       if (!isValidWorkerId(workerId)) {
         return `Invalid worker id "${workerId}" — worker ids are alphanumeric with dashes/underscores only.`;
@@ -73,6 +76,24 @@ export function readWorkerConversationTool(deps: ReadWorkerConversationDeps) {
           : `Unknown worker ${workerId}: no active worker and no task references it.`;
       }
 
+      if (toolCallId !== undefined || taskId !== undefined) {
+        if (!taskId || !toolCallId) return 'Provide both taskId and toolCallId to locate an invocation.';
+        const task = deps.getTask?.(taskId);
+        const report = task?.executionReport;
+        if (!task || !report?.range || (task.workerSessionId !== workerId && task.workerTranscriptId !== workerId)) {
+          return 'No matching task report for this worker.';
+        }
+        const ref = [...report.commands, ...report.failures].find(c => c.callId === toolCallId);
+        const position = ref?.position;
+        if (!position || position <= report.range.startExclusive || position > report.range.endInclusive) {
+          return 'No committed record for this call in the task report.';
+        }
+        const entry = list.readRange(position, position)[0];
+        if (entry?.type !== EEntryType.Assistant || entry.uuid !== ref.entryId ||
+            (entry.turnId && entry.turnId !== report.executionTurnId)) return 'Record no longer available.';
+        const result = entry.toolResults?.find(t => t.toolCallId === toolCallId);
+        return result ? JSON.stringify(result) : 'Result not recorded.';
+      }
       const entries = list.readAll();
       if (entries.length === 0) {
         return `Worker ${workerId} exists but has not written any conversation entries yet.`;

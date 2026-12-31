@@ -30,6 +30,7 @@ export interface InputSignalPayload {
 
 /** Worker task completed signal payload. */
 export interface CompletedSignalPayload {
+  executionBrief?: string;
   taskId: string;
   workerId: string;
   /** Task title for display context. */
@@ -52,6 +53,7 @@ export interface CompletedSignalPayload {
 
 /** Worker task failed signal payload. */
 export interface FailedSignalPayload {
+  executionBrief?: string;
   taskId: string;
   workerId: string;
   /** Task title for display context. */
@@ -101,6 +103,7 @@ export interface CancelledSignalPayload {
  * cancelled — a terminal outcome, but not a failure.
  */
 export interface TaskCancelledSignalPayload {
+  executionBrief?: string;
   taskId: string;
   /** Worker executing the task, when the cancel hit a running task. */
   workerId?: string;

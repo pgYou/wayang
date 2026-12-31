@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
-import type { ActiveWorkerInfo, ConversationEntry, ListPage, TaskDetail } from '@wayang-ai/protocol';
+import type { ActiveWorkerInfo, ExecutionReport, ConversationEntry, ListPage, TaskDetail } from '@wayang-ai/protocol';
 import { EEntryType, type AssistantEntry, type UserEntry } from '@wayang-ai/protocol/types/conversation';
 import { byTestId, queryByTestId } from '@/renderer/shared/lib/__tests__/anchors';
 import { WorkerSidePage } from '../worker-side-page';
@@ -142,6 +142,47 @@ describe('WorkerSidePage', () => {
       el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
   };
+
+  it('keeps the selected report open on completion and jumps to its recorded step', async () => {
+    const report: ExecutionReport = {
+      version: 1, phase: 'live', revision: 1, asOf: START, coverage: 'recorded', reasons: [],
+      current: [{ callId: 'cmd', tool: 'Bash', preview: 'pnpm test' }], commands: [], steps: 0,
+      tools: [], failures: [], files: [], unknownFileEffects: 0, totals: { calls: 1, failed: 0, files: 0 },
+    };
+    const panel = makeController();
+    act(() => root.render(<WorkerSidePage panel={panel} workers={[{ ...ACTIVE[0], executionReport: report }]} tasks={TASKS} />));
+    await flush();
+    const toggle = () => Array.from(container.querySelectorAll('button')).find(el => el.textContent === '执行报告')!;
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    click(toggle());
+    expect(byTestId('execution-report', container).textContent).toContain('pnpm test');
+    const final: ExecutionReport = {
+      ...report, current: [], phase: 'final', steps: 1,
+      commands: [{ preview: 'pnpm test', callId: 'cmd', entryId: 'a1', status: 'succeeded' }],
+    };
+    act(() => root.render(<WorkerSidePage panel={panel} workers={[]} tasks={[
+      { ...TASKS[0], status: 'completed', executionReport: final, result: 'finished' },
+    ]} />));
+    await flush();
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(byTestId('execution-report', container).textContent).toContain('finished');
+    click(Array.from(container.querySelectorAll('button')).find(el => el.textContent === '查看调用 ↗')!);
+    expect(container.querySelector('[data-entry="a1"]')?.classList.contains('ring-2')).toBe(true);
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('selects the requested historical stage even when its worker has another active task', async () => {
+    const prior = task('prior', { workerSessionId: 'w1', result: 'prior result', executionReport: {
+      version: 1, phase: 'final', revision: 1, asOf: START, coverage: 'partial', reasons: ['cancelled'],
+      current: [], commands: [], tools: [], failures: [], files: [], unknownFileEffects: 0, totals: { calls: 0, failed: 0, files: 0 },
+    } });
+    act(() => root.render(<WorkerSidePage panel={makeController()} workers={ACTIVE} tasks={[...TASKS, prior]}
+      reportRequest={{ workerId: 'w1', taskId: 'prior' }} />));
+    await flush();
+    expect(byTestId('execution-report', container).textContent).toContain('prior result');
+    expect(queryByTestId('worker-cancel', container)).toBeNull();
+    expect(container.querySelector('select')?.value).toBe('prior');
+  });
 
   it('one tab per worker, in order; a worker nobody knows any more is dropped; the active one is marked', async () => {
     render();

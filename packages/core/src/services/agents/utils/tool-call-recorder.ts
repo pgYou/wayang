@@ -93,6 +93,7 @@ export function recordToolCalls(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- heterogeneous zod-inferred tool set (see common.ts relaxation boundary)
   tools: Record<string, any>,
   recorder: ToolCallRecorder,
+  observe?: (record: import('@wayang-ai/protocol').ToolCallRecord | import('@wayang-ai/protocol').ToolResultRecord) => void,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pass-through of the input tool set's shape
 ): Record<string, any> {
   const wrapped: Record<string, Tool> = {};
@@ -108,6 +109,11 @@ export function recordToolCalls(
         const toolCallId = options?.toolCallId
           ?? `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         recorder.start(toolCallId, name);
+        if (observe) {
+          let input = '{}';
+          try { input = JSON.stringify(args); } catch { /* non-JSON tool input */ }
+          observe({ toolCallId, toolName: name, arguments: input, startedAt: nowISO() });
+        }
         try {
           const result = await original(args, options);
           // safeExecute (used by all Wayang tools) converts thrown errors into
@@ -117,9 +123,11 @@ export function recordToolCalls(
           } else {
             recorder.finish(toolCallId, 'succeeded');
           }
+          observe?.({ toolCallId, toolName: name, output: { type: 'text', value: typeof result === 'string' ? result : '' }, endedAt: nowISO() });
           return result;
         } catch (err) {
           recorder.finish(toolCallId, 'failed', (err as { constructor?: { name?: string } })?.constructor?.name ?? 'Error');
+          observe?.({ toolCallId, toolName: name, isError: true, output: { type: 'text', value: String(err) }, endedAt: nowISO() });
           throw err;
         }
       },
