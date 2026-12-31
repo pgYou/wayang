@@ -10,7 +10,7 @@
 
 | 事项 | 方案文档 | Issue | 状态 |
 |---|---|---|---|
-| Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | PR 待合（#186） |
+| Server 分阶段启动、连接握手、list_skills | [server-lifecycle-stages.md](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md) | [#145](https://github.com/pgYou/wayang/issues/145) | 已合入 release（PR #186，dfc2e8d） |
 | 自定义思考档位与失效提示 | [reasoning-model-settings.md](../../docs/develop/desktop-v1.2.0/reasoning-model-settings.md) | #153 | 已合入 release（PR #185，e9bd5f2） |
 | controller 对话页时间线虚拟列表 | [chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md) | [#146](https://github.com/pgYou/wayang/issues/146) | 已合入 release（PR #184，3163d33） |
 | 「最大并发」移入高级页「运行参数」+ 高级页文案整理 | [concurrency-form-label.md](../../docs/develop/desktop-v1.2.0/concurrency-form-label.md) | [#163](https://github.com/pgYou/wayang/issues/163) | 已合入 release（PR #182，8f8e9f1） |
@@ -47,7 +47,7 @@
 
 #### 功能迭代
 
-- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。新装技能或更改技能目录后，重启 Server 生效。Server 可停在配置就绪，桌面通过 RPC 浏览会话列表与最近消息预览。空白对话首次发送时才创建会话，打开历史对话时按需恢复，两者复用同一进程和连接。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)〔进展：PR 待合（#186）〕
+- **Server 分阶段启动，客户端连接时主动查询就绪状态**。桌面端和 CLI 通过 `hello` 获取协议版本、服务实例、可用能力与启动进度。配置和工作区就绪后，桌面端即可通过 `list_skills` 查询与 Agent 共用的技能列表。新装技能或更改技能目录后，重启 Server 生效。Server 可停在配置就绪，桌面通过 RPC 浏览会话列表与最近消息预览。空白对话首次发送时才创建会话，打开历史对话时按需恢复，两者复用同一进程和连接。此为 core 行为，随桌面包内联生效。详见 [#145 方案](../../docs/develop/desktop-v1.2.0/server-lifecycle-stages.md)〔进展：已完成合入release〕
 - **对话页时间线虚拟列表**：已加载的会话内容只渲染视口附近的块（一条消息或一组连续信号），视口外只留按真实高度 / 同类中位数占位的撑高层，DOM 数量不再随已加载条数增长（默认窗口 1000 条、上翻继续加载都适用）。滚动行为不变：生成中贴底、上滚停止跟随、回底恢复、往上加载更早一页后正在看的内容不动；正在输出的那一轮始终渲染、不进虚拟列表。轮次导航与成对事件回跳改为先把目标块滚入挂载再定位，目标在远处也能跳。（方案：[docs/develop/desktop-v1.2.0/chat-virtualization.md](../../docs/develop/desktop-v1.2.0/chat-virtualization.md)；#146）〔进展：已合入 release（PR #184，3163d33）〕
 - **Controller 和 Puppet 可分别设置思考强度**。设置页按模型列出可选档位，改档或恢复「模型厂商默认」无需重启。Controller 下一轮生效，Puppet 下次派发生效。切换到别的型号时，思考强度换成那个型号上次的设置（见下一条）。回放记录保留当步使用的档位。此功能随桌面包内联生效，本版不支持 Anthropic 扩展思考。（方案：[docs/develop/desktop-v1.2.0/reasoning-effort-config.md](../../docs/develop/desktop-v1.2.0/reasoning-effort-config.md)；#153）〔进展：已完成合入release〕
 - **补全思考强度预设**。GLM-5.3-Flash 和 FlashX 可选 low、high、max，GLM-5.2 可选 none、high、max。补充 Kimi、阶跃、千问、豆包、DeepSeek 等模型和托管版本的档位，修正早期千问快照错误显示思考开关的问题。随桌面包内联生效。（#153）
