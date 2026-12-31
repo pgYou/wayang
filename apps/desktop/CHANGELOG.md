@@ -2,28 +2,21 @@
 
 桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
-## v1.2.1 (未发布)
+## v1.2.1 (2026-12-31)
 
-1.2.1 是补丁版本，只装小修复：四个事项、四条条目——Markdown 渲染器识别 URL 边界（#171）；bash 以相对路径写入共享访问目录不再误弹审批（#183）；启动默认回到最近活跃的会话（#145 回归，维护者直下）；「向用户提问」面板交互优化（#176）。方案文档见 [docs/develop/desktop-v1.2.1/](../../docs/develop/desktop-v1.2.1/)。
-
-| 事项 | 方案文档 | Issue | 状态 |
-| --- | --- | --- | --- |
-| Markdown 渲染器识别 URL 边界 | [171-md-url-boundary.md](../../docs/develop/desktop-v1.2.1/171-md-url-boundary.md) | #171 | PR 待合（#192） |
-| bash 相对路径写共享目录误弹审批 | [183-bash-relative-path-approval.md](../../docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md) | #183 | PR 待合（#193） |
-| 启动默认回到最近活跃会话 | [startup-latest-session.md](../../docs/develop/desktop-v1.2.1/startup-latest-session.md) | 维护者直下 | PR 待合（#195） |
-| 「向用户提问」面板交互优化 | [176-ask-panel-interaction.md](../../docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md) | #176 | PR 待合（#194） |
+1.2.1 是补丁版本，共 4 个事项、4 条条目：Markdown 渲染器识别 URL 边界（#171）；bash 以相对路径写入共享访问目录不再误弹审批（#183）；启动默认回到最近活跃的会话（#145 回归，维护者直下）；「向用户提问」面板交互优化（#176）。方案文档见 [docs/develop/desktop-v1.2.1/](../../docs/develop/desktop-v1.2.1/)。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
 ### 桌面端
 
 #### 问题修复
 
-- **Markdown 链接识别 URL 边界**：中文全角括号等不再被吞进链接（〔进展〕PR 待合（#192）；方案：[docs/develop/desktop-v1.2.1/171-md-url-boundary.md](../../docs/develop/desktop-v1.2.1/171-md-url-boundary.md)；#171）
-- **bash 以相对路径写入共享访问目录 / 任务 allowedDirs 不再误弹审批**：相对路径与绝对路径走同一条判断，一样放行。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（〔进展〕PR 待合（#193）；方案：[docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md](../../docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md)；#183）
-- **启动默认回到最近活跃的会话**：1.2.0 的 Server 生命周期重构把启动默认改成新会话，启动后停在空白对话；现在配置就绪后查询最近会话并在原连接上续开，查不到或续开失败照旧空白对话（〔进展〕PR 待合（#195）；方案：[docs/develop/desktop-v1.2.1/startup-latest-session.md](../../docs/develop/desktop-v1.2.1/startup-latest-session.md)）
+- **Markdown 链接识别 URL 边界**：正文里的裸链接在第一个中文 / 全角标点处断开，`https://a.com/x（注）` 不再把括号吞进链接；半角标点仍按原规则回退，`https://a.com/x(abc)` 配对括号照旧留在链接内（方案：[docs/develop/desktop-v1.2.1/171-md-url-boundary.md](../../docs/develop/desktop-v1.2.1/171-md-url-boundary.md)；#171）
+- **bash 以相对路径写入共享访问目录 / 任务 allowedDirs 不再误弹审批**：相对路径按命令实际 cwd 解析后与绝对路径走同一条判断，一样放行；解析后落在敏感目录的改为询问，与绝对路径一致。此为 core 行为，随桌面包内联生效，CLI 下次发版再记进它的 CHANGELOG（方案：[docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md](../../docs/develop/desktop-v1.2.1/183-bash-relative-path-approval.md)；#183）
+- **启动默认回到最近活跃的会话**：1.2.0 的 Server 生命周期重构后启动停在空白对话；现在配置就绪后查询最近会话并在原连接上续开，查不到或续开失败照旧空白对话，查询期间连接断开按启动失败处理（方案：[docs/develop/desktop-v1.2.1/startup-latest-session.md](../../docs/develop/desktop-v1.2.1/startup-latest-session.md)）
 
 #### 体验优化
 
-- **「向用户提问」面板交互优化**：可回改、Other 内联、去掉键盘快捷操作、长选项换行（〔进展〕PR 待合（#194）；方案：[docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md](../../docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md)；#176）
+- **「向用户提问」面板交互优化**：答案先暂存在本地，答完最后一题才一次性送出，中途可「上一步」重答；「其他」在选项下方内联展开输入框，不再替换掉整个选项列表；去掉默认选项的自动聚焦与 Esc 跳过，避免误触；长选项文案换行显示，不再画出边框（方案：[docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md](../../docs/develop/desktop-v1.2.1/176-ask-panel-interaction.md)；#176）
 
 ## v1.2.0 (2026-12-31)
 
