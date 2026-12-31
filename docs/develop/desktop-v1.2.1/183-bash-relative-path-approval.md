@@ -27,7 +27,7 @@
 
 ## 4. 不做
 
-- 不放宽 symlink（`decideAccess` 不解析 realpath，与绝对路径一致）；不碰敏感目录优先级。副作用：相对写命中敏感列表由静默变询问（实测 `echo hi > .ssh/x` 现为 allow），方向从紧，顺带钉住。
+- 不放宽 symlink：相对写从纯词法包含判断改为与绝对拼写一致的 realpath 判断（`normalizePath`，`policy.ts:297-311`，对最深存在祖先做 realpath）；ws 内 symlink 指向外部的由静默变询问（更紧），不构成放行面扩大。不碰敏感目录优先级。副作用：相对写命中敏感列表由静默变询问（实测 `echo hi > .ssh/x` 现为 allow），方向从紧，顺带钉住。
 - 不把相对路径并入候选扫描（连带改审计方向与 `askPaths`，超出本 issue）。
 
 ## 5. 验收
