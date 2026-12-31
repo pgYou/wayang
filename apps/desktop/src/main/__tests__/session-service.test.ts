@@ -153,7 +153,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
       cacheDir: join(dir, 'caches'),
       workspaceDir: join(dir, 'workspace'),
       defaultWorkerWorkspace: join(dir, 'agents-workspace'),
-      session: 'new',
+      session: 'resume:session-1',
       logLevel: 'info',
     };
     writeFileSync(options.configPath, JSON.stringify(makeEnvelope(validConfig)));
@@ -334,13 +334,8 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     await service.start(validConfig);
     const result = await invoke(IPC.switchSession, ['target-1']);
     expect(result).toMatchObject({ ok: true, data: { sessionId: 'target-1' } });
-    // The old server was gracefully stopped; the new fork boots the target.
-    expect(servers[0].shutdownRequests).toBe(1);
-    const sessionIdx = servers[1].argv.indexOf('--session');
-    expect(servers[1].argv[sessionIdx + 1]).toBe('resume:target-1');
-    // The window saw the switch as connecting → ready (no reconnecting).
-    const phases = statusEvents().map((s) => s.phase);
-    expect(phases).toEqual(['connecting', 'ready', 'connecting', 'ready']);
+    expect(servers[0].shutdownRequests).toBe(0);
+    expect(servers).toHaveLength(1);
     await service.stop();
   });
 

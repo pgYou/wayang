@@ -54,6 +54,7 @@ describe('SUBMIT_INPUT with message UUID (issue #158)', () => {
     const serverIn = new PassThrough();
     const serverOut = new PassThrough();
     const client = new RpcClient(createStreamTransport(serverOut, serverIn));
+    client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
     const appended: ConversationEntry[] = [];
     const ready = new Promise<string>((resolve) => client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve(String(p.sessionId))));
     void runWayangServer(

@@ -109,7 +109,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
       cacheDir: join(dir, 'caches'),
       workspaceDir: join(dir, 'workspace'),
       defaultWorkerWorkspace: join(dir, 'agents-workspace'),
-      session: 'new',
+      session: 'resume:session-1',
       logLevel: 'info',
     };
     writeFileSync(options.configPath, JSON.stringify(makeEnvelope(validConfig)));
@@ -120,17 +120,18 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
   });
 
   it('makes Skills available while the session and its subscriptions are still unavailable', async () => {
+    options.session = 'new';
     setup('manual');
     const host = makeHost();
     const started = host.start();
     const skills = host.listSkills();
     servers[0].notifyConfigured();
     expect(await skills).toEqual([{ name: 'deploy', description: 'Deploy the release' }]);
-    expect(host.currentPhase).toBe('starting');
-    expect(servers[0].subscribeRequests).toHaveLength(0);
-    expect(statuses).toHaveLength(0);
-    servers[0].notifyReady();
     await started;
+    expect(host.currentPhase).toBe('ready');
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    expect(host.currentSessionId).toBeUndefined();
+    await host.switchSession('new');
     expect(servers[0].subscribeRequests).toHaveLength(Object.keys(SLICE).length);
     await host.stop();
   });
@@ -334,19 +335,13 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     const host = makeHost(testBackoff({ maxAttempts: 1 }));
     await host.start();
     await host.switchSession('resume:target-9');
-    // The current server was gracefully stopped (session state preserved).
-    expect(servers[0].shutdownRequests).toBe(1);
-    // The new fork boots the TARGET session.
-    expect(servers.length).toBe(2);
-    const sessionIdx = servers[1].argv.indexOf('--session');
-    expect(servers[1].argv[sessionIdx + 1]).toBe('resume:target-9');
-    // User action: connecting → ready, no reconnecting, no crashed, no fatal.
-    expect(statuses.map((s) => s.phase)).toEqual(['ready', 'connecting', 'ready']);
+    expect(servers[0].shutdownRequests).toBe(0);
+    expect(servers).toHaveLength(1);
     expect(host.currentPhase).toBe('ready');
     expect(host.currentSessionId).toBe('target-9');
     // Snapshot replay restored the target session's slices.
     await vi.waitFor(() => {
-      expect(servers[1].subscribeRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
+      expect(servers[0].subscribeRequests.length).toBeGreaterThanOrEqual(Object.values(SLICE).length);
     });
     await host.stop();
   });
@@ -355,19 +350,10 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     setup();
     const host = makeHost(testBackoff({ maxAttempts: 3 }));
     await host.start();
-    // The switch target dies before ready.
-    electronState.forkImpl = (_m, argv) => {
-      const server = new LoopbackServer('session-2');
-      (server as unknown as { argv: string[] }).argv = argv;
-      servers.push(server);
-      setImmediate(() => server.emitExit(1));
-      return server.child;
-    };
-    await expect(host.switchSession('resume:missing')).rejects.toThrow(/switch to resume:missing failed/);
-    expect(host.currentPhase).toBe('fatal');
-    expect(statuses.at(-1)?.phase).toBe('crashed');
-    // A failed switch is NOT a self-heal episode: no further forks.
-    expect(servers.length).toBe(2);
+    await expect(host.switchSession('resume:missing')).rejects.toThrow(/unknown session/);
+    expect(host.currentPhase).toBe('ready');
+    expect(servers).toHaveLength(1);
+    await host.stop();
   });
 
   it('getSnapshotSlices returns every subscribed slice; rejects without a live server', async () => {

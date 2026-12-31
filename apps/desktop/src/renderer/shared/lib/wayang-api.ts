@@ -68,7 +68,7 @@ export const wayang = {
     bridge().saveConfig(config, desktop),
   readConfig: (): Promise<ReadConfigResult> => bridge().readConfig(),
   chooseDirectory: (): Promise<ChooseDirectoryResult> => bridge().chooseDirectory(),
-  restartServer: (): Promise<{ sessionId: string }> => bridge().restartServer(),
+  restartServer: (): Promise<{ sessionId?: string }> => bridge().restartServer(),
   windowControl: (action: WindowControlAction): Promise<void> => bridge().windowControl(action),
   getAppInfo: (): Promise<AppInfo> => bridge().getAppInfo(),
   listSkills: (): Promise<ListSkillsResult> => bridge().listSkills(),

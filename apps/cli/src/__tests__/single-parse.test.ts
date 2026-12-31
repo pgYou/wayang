@@ -60,6 +60,9 @@ describe('single-parse flow: host loads once, server consumes the object', () =>
     const serverIn = new PassThrough();
     const serverOut = new PassThrough();
     const client = new RpcClient(createStreamTransport(serverOut, serverIn));
+    client.on(NOTIFY.READY, p => {
+      if (p.stage === 'configLoaded') void client.request(METHOD.ACTIVATE_SESSION, { mode: 'new' });
+    });
     const readyPromise = new Promise<void>((resolve) => {
       client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve());
     });

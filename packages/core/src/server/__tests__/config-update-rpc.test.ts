@@ -75,6 +75,7 @@ async function bootServer(config: WayangConfig): Promise<Booted> {
   const serverIn = new PassThrough();
   const serverOut = new PassThrough();
   const client = new RpcClient(createStreamTransport(serverOut, serverIn));
+  client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
 
   let lastConversation: unknown[] = [];
   const readyPromise = new Promise<void>((resolve) => {

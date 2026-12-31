@@ -98,8 +98,16 @@ export type BootFailure = {
   message: string; data?: Record<string, unknown>;
 };
 
+export interface SessionPreviewMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 export const METHOD = {
   HELLO: 'hello',
+  LIST_SESSIONS: 'list_sessions',
+  GET_LATEST_SESSION: 'get_latest_session',
+  ACTIVATE_SESSION: 'activate_session',
   LIST_SKILLS: 'list_skills',
   SUBMIT_INPUT: 'submit_input',
   RESOLVE_INQUIRY: 'resolve_inquiry',

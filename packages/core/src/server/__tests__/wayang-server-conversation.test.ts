@@ -146,6 +146,7 @@ async function bootServer(): Promise<Booted> {
   const serverIn = new PassThrough();
   const serverOut = new PassThrough();
   const client = new RpcClient(createStreamTransport(serverOut, serverIn));
+  client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
 
   // READY is notified after every handler is registered — awaiting it
   // removes any registration race.

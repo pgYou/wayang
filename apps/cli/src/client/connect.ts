@@ -121,6 +121,9 @@ export async function connectRemoteServer(options: ConnectOptions): Promise<Remo
     connection.close(new Error(`server exited before becoming ready (code ${code}).`));
   });
   try {
+    await connection.whenConfigured();
+    await rpc.request(METHOD.ACTIVATE_SESSION, options.session === 'new'
+      ? { mode: 'new' } : { mode: 'resume', sessionId: options.session.resume });
     await connection.ready;
   } catch (error) {
     await new Promise(resolve => setImmediate(resolve));
@@ -131,7 +134,9 @@ export async function connectRemoteServer(options: ConnectOptions): Promise<Remo
       timer.unref();
       void exited.then(() => clearTimeout(timer));
     }
-    throw new Error(`Wayang ${error instanceof Error ? error.message : String(error)}\n${stderrTail}`);
+    const reason = error instanceof Error ? error.message : String(error);
+    const exitDetail = exitCode !== undefined && !reason.includes('code ') ? ` (exit code ${exitCode ?? child.signalCode})` : '';
+    throw new Error(`Wayang ${reason}${exitDetail}\n${stderrTail}`);
   }
   let stopping = false;
 

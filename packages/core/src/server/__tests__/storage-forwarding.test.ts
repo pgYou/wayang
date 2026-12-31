@@ -34,8 +34,14 @@ vi.mock('@/services/supervisor', () => ({
 
 import { serverMain as launch, type ServerMainOptions } from '../main';
 
-function serverMain(options: ServerMainOptions) {
-  return launch(options, { stdin: new PassThrough(), stdout: new PassThrough() });
+import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
+import { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
+
+async function serverMain(options: ServerMainOptions) {
+  const stdin = new PassThrough(), stdout = new PassThrough();
+  const rpc = new RpcClient(createStreamTransport(stdout, stdin));
+  await launch(options, { stdin, stdout });
+  await rpc.request('activate_session', { mode: 'new' });
 }
 
 const config: WayangConfig = {

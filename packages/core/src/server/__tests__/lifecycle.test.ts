@@ -8,6 +8,7 @@ import { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import { ServerConnection } from '@wayang-ai/protocol/rpc/server-connection';
 import { METHOD, NOTIFY, type HelloResult } from '@wayang-ai/protocol/rpc/protocol';
 import { WayangServer, type WayangServerOptions } from '../wayang-server';
+import { conversationFileOf } from '../../infra/persistence/file-persistence-manager';
 import { serverMain } from '../main';
 
 const roots: string[] = [];
@@ -77,8 +78,9 @@ describe('staged server', () => {
       error: { data: { reason: 'rejected', currentStage: 'configLoaded', requiredStage: 'sessionStarted' } },
     });
     skill('extra', 'b', 'next boot');
-    gates.shift()!();
     await boot;
+    expect(await client.request(METHOD.LIST_SESSIONS)).toEqual([]);
+    await client.request(METHOD.ACTIVATE_SESSION, { mode: 'new' });
     expect(stages).toEqual(['configLoaded', 'sessionStarted']);
     const late = new ServerConnection(attach(server), { serverId: 'test', timeoutMs: 2000 });
     const session = await late.ready;
@@ -102,11 +104,31 @@ describe('staged server', () => {
       await Promise.resolve();
     }
     await rpc.request(METHOD.SHUTDOWN);
-    gates.shift()!();
+    gates.shift()?.();
     await boot;
     await server.stop();
     expect(ready).toHaveBeenCalledTimes(boundary);
     expect(stopped).toHaveBeenCalledOnce();
+  });
+
+  it('reads bounded previews over RPC before activating a session', async () => {
+    const opts = options();
+    const dir = join(opts.dataDir, 'sessions', 's1');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'meta.json'), JSON.stringify({
+      sessionId: 's1', workspace: opts.workspaceDir, firstInput: 'intro', createdAt: 1, lastActiveAt: 2,
+    }));
+    const messages = ['old', 'one', 'two', 'x'.repeat(240)].map(content =>
+      JSON.stringify({ type: 'user', message: { content } }));
+    writeFileSync(conversationFileOf(dir), messages.join('\n'));
+    const server = create(opts);
+    const rpc = new RpcClient(attach(server));
+    await server.start();
+    expect(await rpc.request(METHOD.LIST_SESSIONS)).toMatchObject([
+      { sessionId: 's1', title: 'intro', preview: ['one', 'two', 'x'.repeat(160)].map(text => ({ role: 'user', text })) },
+    ]);
+    expect(await rpc.request(METHOD.GET_LATEST_SESSION)).toBe('s1');
+    expect(await rpc.request(METHOD.HELLO)).toMatchObject({ stage: 'configLoaded' });
   });
 
   it('reports config failure over the already attached channel', async () => {
@@ -125,14 +147,17 @@ describe('staged server', () => {
     const owner = create(opts);
     const client = new RpcClient(attach(owner));
     await owner.start();
+    await client.request(METHOD.ACTIVATE_SESSION, { mode: 'new' });
     const { sessionId } = await client.request<{ sessionId: string }>(METHOD.GET_STATUS);
     const resume = { ...opts, session: { mode: 'resume' as const, sessionId } };
     const blocked = create(resume);
-    const failure = vi.fn();
-    new RpcClient(attach(blocked)).on(NOTIFY.FAILED, failure);
-    await expect(blocked.start()).rejects.toThrow();
-    expect(failure).toHaveBeenCalledWith(expect.objectContaining({ phase: 'session', code: 'SESSION_LOCKED' }));
+    const other = new RpcClient(attach(blocked));
+    await blocked.start();
+    await expect(other.request(METHOD.ACTIVATE_SESSION, resume.session)).rejects.toThrow();
     await owner.stop();
-    await create(resume).start();
+    expect(await other.request(METHOD.ACTIVATE_SESSION, resume.session)).toMatchObject({ sessionId });
+    const next = await other.request<{ sessionId: string }>(METHOD.ACTIVATE_SESSION, { mode: 'new' });
+    expect(next.sessionId).not.toBe(sessionId);
+    expect(await other.request(METHOD.ACTIVATE_SESSION, resume.session)).toMatchObject({ sessionId });
   });
 });

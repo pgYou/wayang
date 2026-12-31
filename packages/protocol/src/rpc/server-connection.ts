@@ -6,6 +6,7 @@ interface ConnectionOptions {
   serverId: string;
   resume?: string;
   timeoutMs: number;
+  configOnly?: boolean;
   onClose?: (error: Error) => void;
   bind?: (store: RemoteStateStore, session: SessionIdentity) => void;
 }
@@ -25,6 +26,7 @@ export class ServerConnection {
   private stage: Progress['stage'] = 'initiated';
   private binding = false;
   private closed = false;
+  private closeError?: Error;
   private handshake?: HelloResult;
 
   get hello(): HelloResult | undefined { return this.handshake; }
@@ -85,6 +87,11 @@ export class ServerConnection {
     }
     if (!this.hello || this.stage === 'initiated') return;
     this.allowConfig();
+    if (this.options.configOnly) {
+      clearTimeout(this.timer);
+      this.session = undefined;
+      return;
+    }
     if (!this.session || this.binding) return;
     this.binding = true;
     void this.initialize(this.session).catch(error => this.close(error));
@@ -98,15 +105,21 @@ export class ServerConnection {
     this.resolveReady(session);
   }
 
+  async whenConfigured(): Promise<void> {
+    await Promise.race([this.configured, this.ready]);
+    if (this.closed) throw this.closeError;
+  }
+
   async listSkills(): Promise<Array<{ name: string; description: string }>> {
     await this.configured;
-    if (this.closed) throw new Error('Server connection closed');
+    if (this.closed) throw this.closeError;
     return this.rpc.request(METHOD.LIST_SKILLS, {});
   }
 
   close(error = new Error('Server connection closed')): void {
     if (this.closed) return;
     this.closed = true;
+    this.closeError = error;
     clearTimeout(this.timer);
     this.allowConfig();
     this.rejectReady(error);

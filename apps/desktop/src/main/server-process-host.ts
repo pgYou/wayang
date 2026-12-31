@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { WayangConfig } from '@wayang-ai/protocol';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
 import { ServerConnection } from '@wayang-ai/protocol/rpc/server-connection';
-import type { RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
+import { type RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
 import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import {
@@ -142,12 +142,12 @@ export class ServerProcessHost {
 
   /** Live client stack; undefined unless a boot reached ready. */
   get supervisor(): RemoteSupervisor | undefined {
-    return this.phase === 'ready' ? (this.wiring?.supervisor) : undefined;
+    return this.phase === 'ready' && !this.switching ? (this.wiring?.supervisor) : undefined;
   }
 
   /** Live RPC client (respondPermission forward); undefined unless ready. */
   get rpc(): RpcClient | undefined {
-    return this.phase === 'ready' ? (this.wiring?.rpc) : undefined;
+    return this.phase === 'ready' && !this.switching ? (this.wiring?.rpc) : undefined;
   }
 
   /** True while a user-initiated session switch is in flight. */
@@ -176,11 +176,7 @@ export class ServerProcessHost {
   }
 
   /**
-   * Session switch (§2.9 switch path): gracefully stop the current server
-   * (its session state is preserved and remains resumable), then boot with
-   * `sessionArg` (`new` for a fresh session, `resume:<id>` for a target).
-   * A user action — never degraded/fatal semantics, never counted against
-   * the self-heal backoff. Resolves once the new session is ready.
+   * Replace the active session over the existing connection.
    */
   async switchSession(sessionArg: string): Promise<void> {
     if (this.stopping) throw new Error('host is stopping');
@@ -192,21 +188,24 @@ export class ServerProcessHost {
     this.generation++;
     this.hostLog.info('switching session', { sessionArg });
     try {
-      // The victim's exit is owned by the graceful stop (swallowed above), so
-      // the current session's state is left intact on disk.
-      const victim = this.wiring;
-      this.wiring = null;
-      if (victim) await gracefulStop(victim);
-      if (this.stopping) return;
-      this.setPhase('starting');
-      this.onStatus('connecting', `switching session (${sessionArg})`);
-      await this.boot(sessionArg);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (this.stopping) return;
-      const failure = new Error(`session switch to ${sessionArg} failed: ${message}`);
-      this.enterFatal(failure.message);
-      throw failure;
+      const wiring = this.wiring;
+      if (!wiring) throw new Error('Server unavailable');
+      try {
+        await this.activate(wiring, sessionArg);
+      } catch (error) {
+        // Validation can leave the old session intact; recovery can fail after it was released.
+        if (this.wiring === wiring && !this.stopping) {
+          const progress = await wiring.rpc.request<{ stage: string }>(METHOD.HELLO);
+          if (progress.stage === 'configLoaded') {
+            wiring.store?.dispose();
+            wiring.store = undefined;
+            wiring.supervisor = undefined;
+            this.readySessionId = undefined;
+            this.onStatus('ready');
+          }
+        }
+        throw error;
+      }
     } finally {
       this.switching = false;
     }
@@ -226,6 +225,8 @@ export class ServerProcessHost {
     if (this.phase !== 'ready' || !wiring) {
       throw new Error(`no live server for a snapshot (phase: ${this.phase})`);
     }
+    if (!wiring.store) return {};
+    const store = wiring.store;
     const revisions = new Map(wiring.revisions);
     const entries = await Promise.all(
       STATE_SLICE_PATHS.map(async ([target, path]) => {
@@ -233,7 +234,7 @@ export class ServerProcessHost {
         return [sliceKey(target, path), res.data] as const;
       }),
     );
-    if (this.wiring !== wiring) throw new Error('Server changed during snapshot');
+    if (this.wiring !== wiring || wiring.store !== store) throw new Error('Server changed during snapshot');
     return Object.fromEntries(entries.filter(([key]) => revisions.get(key) === wiring.revisions.get(key)));
   }
 
@@ -257,7 +258,7 @@ export class ServerProcessHost {
       subscription.subscribers += 1;
     } else {
       const unsubscribe = store.subscribe('worker', 'conversation', (event) => {
-        if (this.wiring !== wiring) return;
+        if (this.wiring !== wiring || wiring.store !== store || this.switching) return;
         this.sendState({
           target: workerConversationTarget(workerId),
           path: 'conversation',
@@ -268,7 +269,7 @@ export class ServerProcessHost {
       this.workerConversations.set(workerId, subscription);
     }
     const page = await wiring.rpc.request<ListPage>(METHOD.LIST_READ, { list: { worker: workerId }, limit });
-    if (this.wiring !== wiring) throw new Error('Server changed during subscription');
+    if (this.wiring !== wiring || wiring.store !== store || this.switching) throw new Error('Session changed during subscription');
     return { key: workerConversationKey(workerId), page };
   }
 
@@ -334,33 +335,51 @@ export class ServerProcessHost {
     this.onStatus('crashed', detail);
   }
 
+  private async activate(wiring: ServerWiring, sessionArg: string): Promise<void> {
+    const session = await wiring.rpc.request<{ sessionId: string }>(METHOD.ACTIVATE_SESSION,
+      sessionArg === 'new' ? { mode: 'new' } : { mode: 'resume', sessionId: sessionArg.slice(7) });
+    if (this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    wiring.store?.dispose();
+    for (const sub of this.workerConversations.values()) sub.unsubscribe();
+    this.workerConversations.clear();
+    wiring.revisions.clear();
+    const store = wiring.store = new RemoteStateStore(wiring.rpc);
+    const pending: StateUpdate[] = [];
+    let bound = false;
+    for (const [target, path] of STATE_SLICE_PATHS) {
+      store.subscribe(target, path, event => {
+        if (this.wiring !== wiring || wiring.store !== store || this.stopping) return;
+        const key = sliceKey(target, path);
+        wiring.revisions.set(key, (wiring.revisions.get(key) ?? 0) + 1);
+        const update = { target, path, data: event.data };
+        if (bound) this.sendState(update);
+        else pending.push(update);
+      }, { emitEmpty: true });
+    }
+    await store.initialized();
+    if (this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    wiring.supervisor = new RemoteSupervisor(wiring.rpc, store, this.options.workspaceDir, {
+      stop: () => gracefulStop(wiring),
+    });
+    bound = true;
+    this.readySessionId = session.sessionId;
+    this.attempts = 0;
+    this.onStatus('ready', undefined, session.sessionId);
+    for (const update of pending) this.sendState(update);
+  }
+
   private async boot(sessionArg: string): Promise<ServerWiring> {
     const { child, io, exited, stderrTail } = forkServer(this.options, this.config, sessionArg, this.serverLog);
-    const pending: StateUpdate[] = [];
     const revisions = new Map<string, number>();
     let dead = false;
     let reachedReady = false;
     const connection = new ServerConnection(createStreamTransport(io.stdin, io.stdout), {
-      serverId: 'desktop-local',
-      resume: sessionArg.startsWith('resume:') ? sessionArg.slice(7) : undefined,
-      timeoutMs: READY_TIMEOUT_MS,
+      serverId: 'desktop-local', configOnly: true, timeoutMs: READY_TIMEOUT_MS,
       onClose: () => {
         if (reachedReady && !dead && this.wiring === wiring) child.kill();
       },
-      bind: store => {
-        for (const [target, path] of STATE_SLICE_PATHS) {
-          store.subscribe(target, path, event => {
-            if (this.wiring !== wiring || this.stopping) return;
-            const key = sliceKey(target, path);
-            revisions.set(key, (revisions.get(key) ?? 0) + 1);
-            const update = { target, path, data: (event as { data?: unknown }).data };
-            if (reachedReady) this.sendState(update);
-            else pending.push(update);
-          }, { emitEmpty: true });
-        }
-      },
     });
-    const { rpc, store } = connection;
+    const { rpc } = connection;
 
     // Register before awaiting ready so a quit racing the boot can still
     // reach (and stop) the freshly forked child. store/supervisor follow once
@@ -388,36 +407,38 @@ export class ServerProcessHost {
       this.onUnexpectedExit(wiring, code);
     });
 
-    const ready = await connection.ready.catch(async error => {
+    await connection.whenConfigured().catch(async error => {
       await new Promise(resolve => setImmediate(resolve));
       if (this.wiring === wiring) {
         this.wiring = null;
-        if (!dead) child.kill();
+        if (!dead && error.cause?.phase === 'config') {
+          // A reported boot failure is followed by server-side cleanup and exit.
+          const timer = setTimeout(() => child.kill(), 5000);
+          timer.unref();
+          void exited.then(() => clearTimeout(timer));
+        } else if (!dead) {
+          child.kill();
+        }
       }
       throw new Error(`${error.message}\n${stderrTail()}\nServer-side logs: ${join(this.options.logDir, 'wayang.log')}`);
     });
     if (dead || this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
-    wiring.store = store;
-    wiring.supervisor = new RemoteSupervisor(rpc, store, this.options.workspaceDir, {
-      stop: () => gracefulStop(wiring),
-    });
+    if (sessionArg.startsWith('resume:')) {
+      try {
+        await this.activate(wiring, sessionArg);
+      } catch (error) {
+        if (this.wiring === wiring) {
+          this.wiring = null;
+          await gracefulStop(wiring);
+        }
+        throw error;
+      }
+    } else {
+      this.readySessionId = undefined;
+      this.onStatus('ready');
+    }
     reachedReady = true;
-    this.readySessionId = ready.sessionId;
-    this.attempts = 0;
-
-    this.hostLog.info('server ready', {
-      sessionId: ready.sessionId,
-      sessionDir: ready.sessionDir,
-      serverLog: join(this.options.logDir, 'wayang.log'),
-    });
-    // The renderer status bar waits for this to show 已连接 — without it the
-    // connection stays "connecting" forever even though the server is up.
     this.setPhase('ready');
-    this.onStatus('ready', undefined, ready.sessionId);
-
-    // Publish each initial snapshot and its following deltas in wire order.
-    for (const update of pending) this.sendState(update);
-    pending.length = 0;
     return wiring;
   }
 

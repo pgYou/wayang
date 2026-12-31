@@ -56,6 +56,8 @@ async function bootServer(): Promise<Booted> {
   const clientTransport = createStreamTransport(serverOut, serverIn);
 
   const client = new RpcClient(clientTransport);
+
+  client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
   const readyPromise = new Promise<string>((resolve) => {
     client.on(NOTIFY.READY, (params) => params.stage === 'sessionStarted' && resolve(String(params.sessionId)));
   });
@@ -205,9 +207,14 @@ describe('WayangServer over RPC', () => {
   it('fails fast when resuming a nonexistent session', async () => {
     const serverIn = new PassThrough();
     const serverOut = new PassThrough();
-    await expect(runWayangServer(
+    const rpc = new RpcClient(createStreamTransport(serverOut, serverIn));
+    await runWayangServer(
       { config, dataDir, workspaceDir, session: { mode: 'resume', sessionId: 'does-not-exist' }, logLevel: 'silent' },
       { stdin: serverIn, stdout: serverOut },
-    )).rejects.toThrow(/not found/i);
+    );
+    await expect(rpc.request(METHOD.ACTIVATE_SESSION, { mode: 'resume', sessionId: 'does-not-exist' })).rejects.toThrow(/SESSION_NOT_FOUND/);
+    const exits = exitSpy.mock.calls.length;
+    await rpc.request(METHOD.SHUTDOWN);
+    await waitFor(() => exitSpy.mock.calls.length > exits, 'server stopped');
   }, 10_000);
 });

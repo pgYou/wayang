@@ -125,7 +125,10 @@ async function spawnServer(extraArgs: string[] = []): Promise<SpawnedServer> {
   );
 
   const stages: Record<string, unknown>[] = [];
-  client.on(NOTIFY.READY, p => stages.push(p));
+  client.on(NOTIFY.READY, p => {
+    stages.push(p);
+    if (p.stage === 'configLoaded') void client.request(METHOD.ACTIVATE_SESSION, { mode: 'new' });
+  });
   const ready = await Promise.race([
     new Promise<{ sessionId: string; sessionDir: string; workspaceDir: string }>((resolve) => {
       client.on(NOTIFY.READY, (params) => params.stage === 'sessionStarted' && resolve({
@@ -212,43 +215,13 @@ describe.skipIf(!HAS_BUILD)('wayang server — spawn-level e2e', () => {
     expect(result.code).toBe(0);
   }, 30_000);
 
-  it('rejects a resume of a nonexistent session with a nonzero exit', async () => {
-    const child = spawn(
-      process.execPath,
-      [
-        CLI_PATH,
-        'server',
-        '--wayang-root', wayangRootDir,
-        '--workspace-dir', workspaceDir,
-        '--config', configPath,
-        '--log-level', 'silent',
-        '--session', 'resume:does-not-exist',
-      ],
-      { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv() },
-    );
-
-    const failed: Record<string, unknown>[] = [];
-    const client = new RpcClient(createStreamTransport(child.stdout!, child.stdin!));
-    client.on(NOTIFY.FAILED, params => failed.push(params));
-    let stderrText = '';
-    child.stderr!.setEncoding('utf-8');
-    child.stderr!.on('data', (chunk: string) => { stderrText += chunk; });
-
-    const result = await Promise.race([
-      new Promise<{ code: number | null }>((resolve) => {
-        child.on('exit', (code) => resolve({ code }));
-      }),
-      wait(15_000).then(() => {
-        child.kill('SIGKILL');
-        throw new Error(`server did not exit after resume failure. stderr:\n${stderrText}`);
-      }),
-    ]);
-
-    // The CLI's fatal() path exits 1 and prints the reason to stderr.
-    expect(result.code).toBe(1);
-    expect(stderrText).toMatch(/not found/i);
-    expect(failed).toEqual([expect.objectContaining({ phase: 'session', code: 'SESSION_NOT_FOUND' })]);
-  }, 30_000);
+  it('rejects an unknown activation and keeps serving on the same process', async () => {
+    const srv = await spawnServer();
+    await expect(srv.client.request(METHOD.ACTIVATE_SESSION, { mode: 'resume', sessionId: 'missing' })).rejects.toThrow();
+    expect(await srv.client.request(METHOD.GET_STATUS)).toMatchObject({ sessionId: srv.ready.sessionId });
+    await srv.client.request(METHOD.SHUTDOWN);
+    expect((await srv.exited).code).toBe(0);
+  });
 
   it('fails in-flight and subsequent requests when the server process is killed abruptly', async () => {
     const srv = await spawnServer();

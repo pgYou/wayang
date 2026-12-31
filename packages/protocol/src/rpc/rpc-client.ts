@@ -153,8 +153,15 @@ export class RemoteStateStore {
   private entries = new Map<string, SubscriptionEntry>();
   private byId = new Map<string, SubscriptionEntry>();
 
+  private readonly offEvents: () => void;
+
+  dispose(): void {
+    this.offEvents();
+    for (const [key, entry] of this.entries) this.teardown(entry, key);
+  }
+
   constructor(private readonly rpc: RpcClient) {
-    rpc.on(NOTIFY.STATE_EVENT, (params) => {
+    this.offEvents = rpc.on(NOTIFY.STATE_EVENT, (params) => {
       const entry = this.byId.get(String(params.subscriptionId));
       if (!entry) return;
       entry.data = params.data;

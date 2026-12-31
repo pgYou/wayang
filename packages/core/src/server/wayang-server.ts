@@ -9,7 +9,8 @@ import {
 } from '@wayang-ai/protocol/rpc/protocol';
 import { parseConfigUpdateRequest, type StoragePaths, type WayangConfig, type WorkspacePolicy } from '@wayang-ai/protocol';
 import { SessionLockedError } from '../infra/session-lock';
-import { getSession } from '../infra/session-helpers';
+import { listSessionOverviews } from '../infra/session-overviews';
+import { getLatestSessionForWorkspace, getSession } from '../infra/session-helpers';
 import { Supervisor } from '../services/supervisor';
 import { SkillRegistry } from '../services/skills/registry';
 import { resolveSkillDirs } from '../services/skills/skill-dir';
@@ -63,6 +64,8 @@ export class WayangServer {
   private skills!: SkillRegistry;
   private updates!: ConfigUpdateService;
   private supervisor?: Supervisor;
+  private options?: WayangServerOptions;
+  private activation?: Promise<Progress>;
   private stopping = false;
   private startup?: Promise<void>;
   private cleanup?: Promise<void>;
@@ -100,6 +103,24 @@ export class WayangServer {
       setImmediate(() => { void this.stop(); });
       return {};
     });
+    register('configLoaded', METHOD.LIST_SESSIONS, () => {
+      const options = this.options!;
+      return listSessionOverviews(options.storagePaths?.dataDir ?? options.dataDir);
+    });
+    register('configLoaded', METHOD.GET_LATEST_SESSION, () => {
+      const options = this.options!;
+      return getLatestSessionForWorkspace(options.storagePaths?.dataDir ?? options.dataDir, options.workspaceDir)?.sessionId ?? null;
+    });
+    register('configLoaded', METHOD.ACTIVATE_SESSION, params => {
+      if (this.activation) throw new Error('Session activation in progress');
+      if (params.mode !== 'new' && !(params.mode === 'resume' && typeof params.sessionId === 'string')) {
+        throw new RpcError(RPC_ERROR.INVALID_PARAMS, 'Invalid session target');
+      }
+      const target: WayangServerOptions['session'] = params.mode === 'new'
+        ? { mode: 'new' } : { mode: 'resume', sessionId: String(params.sessionId) };
+      this.activation = this.activate(target).finally(() => { this.activation = undefined; });
+      return this.activation;
+    });
     register('configLoaded', METHOD.LIST_SKILLS, () => this.skills.list()
       .map(({ name, description }) => ({ name, description }))
       .sort((a, b) => a.name.localeCompare(b.name)));
@@ -135,7 +156,7 @@ export class WayangServer {
     try {
       await this.schedule();
       if (this.stopping) return;
-      const options = this.prepare();
+      const options = this.options = this.prepare();
       const dataDir = options.storagePaths?.dataDir ?? options.dataDir;
       this.updates = new ConfigUpdateService(options.config);
       this.skills = new SkillRegistry(
@@ -143,35 +164,15 @@ export class WayangServer {
         pino({ level: options.logLevel ?? 'warn' }, process.stderr),
       );
       this.publish({ stage: 'configLoaded' });
-      await this.schedule();
-      if (this.stopping) return;
-      let resume;
-      if (options.session.mode === 'resume') {
-        const existing = getSession(dataDir, options.session.sessionId);
-        if (!existing) throw new SessionMissing(`Session "${options.session.sessionId}" not found.`);
-        resume = { sessionId: existing.sessionId, sessionDir: existing.sessionDir };
-      }
-      const supervisor = this.supervisor = new Supervisor({ ...options, skills: this.skills, resume, dataDir });
-      await supervisor.restore();
-      if (this.stopping) return;
-      await supervisor.start();
-      if (this.stopping) return;
-      for (const peer of this.peers.values()) peer.bind(supervisor);
-      const { sessionId, sessionDir, workspaceDir } = supervisor.ctx;
-      this.publish({ stage: 'sessionStarted', sessionId, sessionDir, workspaceDir });
     } catch (err) {
       if (this.stopping) return;
       this.stopping = true;
       const code = err instanceof Error && 'code' in err ? err.code : undefined;
       const failure: BootFailure = {
         instanceId: this.instanceId,
-        phase: this.progress.stage === 'initiated' ? 'config' : 'session',
-        code: err instanceof SessionMissing ? 'SESSION_NOT_FOUND' : err instanceof SessionLockedError ? 'SESSION_LOCKED'
-          : code === 'CONFIG_MISSING' || code === 'CONFIG_INVALID' ? code : 'INTERNAL',
+        phase: 'config',
+        code: code === 'CONFIG_MISSING' || code === 'CONFIG_INVALID' ? code : 'INTERNAL',
         message: err instanceof Error ? err.message : String(err),
-        ...(err instanceof SessionLockedError && { data: { holder: {
-          pid: err.holder.pid, hostname: err.holder.hostname, startedAt: err.holder.startedAt,
-        } } }),
       };
       const frame = { method: NOTIFY.FAILED, params: failure };
       await Promise.race([
@@ -180,6 +181,37 @@ export class WayangServer {
       ]);
       await this.release();
       throw err;
+    }
+  }
+
+  private async activate(target: WayangServerOptions['session']): Promise<Progress> {
+    const options = this.options!;
+    const dataDir = options.storagePaths?.dataDir ?? options.dataDir;
+    const resume = target.mode === 'resume' ? getSession(dataDir, target.sessionId) : undefined;
+    if (target.mode === 'resume' && !resume) throw new SessionMissing('SESSION_NOT_FOUND: ' + target.sessionId);
+    if (resume && this.progress.stage === 'sessionStarted' && resume.sessionId === this.progress.sessionId) return this.progress;
+    this.progress = { stage: 'configLoaded' };
+    for (const peer of this.peers.values()) peer.dispose();
+    await this.supervisor?.shutdown();
+    this.supervisor = undefined;
+    if (this.stopping) throw new Error('Server stopping');
+    try {
+      const supervisor = this.supervisor = new Supervisor({ ...options, skills: this.skills, resume: resume ?? undefined, dataDir });
+      await supervisor.restore();
+      if (this.stopping) throw new Error('Server stopping');
+      await supervisor.start();
+      if (this.stopping) throw new Error('Server stopping');
+      for (const peer of this.peers.values()) peer.bind(supervisor);
+      const { sessionId, sessionDir, workspaceDir } = supervisor.ctx;
+      this.publish({ stage: 'sessionStarted', sessionId, sessionDir, workspaceDir });
+      return this.progress;
+    } catch (error) {
+      await this.supervisor?.shutdown();
+      this.supervisor = undefined;
+      if (error instanceof SessionLockedError) {
+        throw new RpcError(RPC_ERROR.INTERNAL, error.message, { reason: 'SESSION_LOCKED', holder: error.holder });
+      }
+      throw error;
     }
   }
 
@@ -193,6 +225,7 @@ export class WayangServer {
     this.stopping = true;
     return this.cleanup ??= (async () => {
       try { await this.startup; } catch { return; } // boot already released resources and reported failure
+      await this.activation?.catch(() => {});
       await this.release();
       this.onStopped();
     })();

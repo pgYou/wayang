@@ -229,6 +229,7 @@ export interface ConnectionStatus {
 
 /** Session index entry (§4.2 工作项⑤): time + summary per session. */
 export interface SessionIndexEntry {
+  preview?: import('@wayang-ai/protocol/rpc/protocol').SessionPreviewMessage[];
   sessionId: string;
   /** Explicit title when present, else the first user input (summary). */
   title: string | null;
@@ -366,7 +367,7 @@ export interface IpcInvokeContract {
   };
   [IPC.readConfig]: { args: []; result: ReadConfigResult };
   [IPC.chooseDirectory]: { args: []; result: ChooseDirectoryResult };
-  [IPC.restartServer]: { args: []; result: { sessionId: string } };
+  [IPC.restartServer]: { args: []; result: { sessionId?: string } };
   [IPC.windowControl]: { args: [action: WindowControlAction]; result: void };
   [IPC.getAppInfo]: { args: []; result: AppInfo };
   [IPC.listSkills]: { args: []; result: ListSkillsResult };

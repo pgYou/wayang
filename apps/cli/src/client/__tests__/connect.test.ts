@@ -63,6 +63,7 @@ function serveRpc(child: FakeChild): void {
           protocolVersion: 1, capabilities: Object.values(METHOD) };
         child.stdout.write(JSON.stringify({ id: msg.id, result }) + '\n');
       }
+      if (msg.method === METHOD.ACTIVATE_SESSION) child.stdout.write(JSON.stringify({ id: msg.id, result: {} }) + '\n');
       if (msg.method === METHOD.SHUTDOWN) {
         child.stdout.write(`${JSON.stringify({ id: msg.id, result: {} })}\n`);
         child.emit('exit', 0);

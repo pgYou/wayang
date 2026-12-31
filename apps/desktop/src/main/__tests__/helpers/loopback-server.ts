@@ -89,6 +89,13 @@ export class LoopbackServer {
       protocolVersion: 1, serverVersion: '1', serverId: 'desktop-local', instanceId: this.sessionId,
       stage: 'initiated', capabilities: Object.values(METHOD),
     }));
+    this.rpc.register(METHOD.ACTIVATE_SESSION, p => {
+      if (String(p.sessionId).startsWith('missing')) throw new Error('unknown session ' + p.sessionId);
+      return { sessionId: p.sessionId ?? this.sessionId };
+    });
+    this.rpc.register(METHOD.LIST_SESSIONS, () => [{
+      sessionId: 'target-1', title: 'help me ship the desktop app', createdAt: 1730000000000, lastActiveAt: 1730000100000,
+    }]);
     this.rpc.register(METHOD.LIST_SKILLS, () => [{ name: 'deploy', description: 'Deploy the release' }]);
     this.rpc.register(METHOD.SUBSCRIBE, (params) => {
       this.subscribeRequests.push({
