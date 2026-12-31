@@ -77,6 +77,13 @@ export class AcpPromptTracker {
   private beginCancel(tracking: PromptTracking): void {
     tracking.cancelTimer = null;
     this.hooks.onExpiry(tracking.sessionId);
+    this.armCancelGrace(tracking.sessionId);
+  }
+
+  armCancelGrace(sessionId: string): void {
+    const tracking = this.active.get(sessionId);
+    if (!tracking || tracking.graceTimer) return;
+    if (tracking.cancelTimer) clearTimeout(tracking.cancelTimer);
     tracking.graceTimer = setTimeout(() => {
       tracking.graceTimer = null;
       this.peer.rejectById(

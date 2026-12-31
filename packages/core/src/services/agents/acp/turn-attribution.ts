@@ -2,7 +2,7 @@
  * Pure ACP turn attribution + loop guard primitives (#56): no IO, no logging,
  * no shared mutable state, and no mutation of arguments.
  */
-export type CancelFact = 'abort' | 'prompt-timeout' | null;
+export type CancelFact = 'abort' | 'prompt-timeout' | 'steer' | null;
 export type DenialSource = 'policy' | 'timeout' | 'controller';
 export interface TurnDenial {
   source: DenialSource; toolName: string; reason: string;

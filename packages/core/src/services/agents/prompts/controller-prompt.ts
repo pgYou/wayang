@@ -192,7 +192,7 @@ const JUDGING = section('Judging and acting',
  * types are simply never listed (the loop walks the config only).
  */
 const ACP_WORKER_HINT =
-  'external ACP agent: its injected tools are update_progress + ask_question only — no done/fail tool, it expresses completion by ending its turn and its last message is the result; chat_worker messages are delivered at its next turn boundary; sensitive operations still surface as permission requests you must answer; it needs its CLI installed and logged in — a missing CLI fails the task fast with an install hint';
+  'external ACP agent: its injected tools are update_progress + ask_question only — no done/fail tool, it expresses completion by ending its turn and its last message is the result; chat_worker interrupts an active turn and continues in the same session with the new guidance; sensitive operations still surface as permission requests you must answer; it needs its CLI installed and logged in — a missing CLI fails the task fast with an install hint';
 
 /**
  * Semantics hint for `claude-code` rows (#84): the injected MCP surface is
@@ -201,7 +201,7 @@ const ACP_WORKER_HINT =
  * characters, a 3-minute idle fallback reports its latest reply.
  */
 const CLAUDE_CODE_WORKER_HINT =
-  'third-party Claude Code agent: its injected tools are update_progress + ask_question — no done/fail, the run ends when the CLI finishes; progress is reported through update_progress (one message of at most 200 characters, a longer one is rejected with an error) with a 3-minute idle fallback that reports its latest reply; chat_worker messages are delivered at its next turn boundary; sensitive operations surface as permission requests you must answer; it needs the CLI installed and logged in';
+  'third-party Claude Code agent: its injected tools are update_progress + ask_question — no done/fail, the run ends when the CLI finishes; progress is reported through update_progress (one message of at most 200 characters, a longer one is rejected with an error) with a 3-minute idle fallback that reports its latest reply; chat_worker guidance arrives after a tool call or in a follow-up turn; sensitive operations surface as permission requests you must answer; it needs the CLI installed and logged in';
 
 
 /**

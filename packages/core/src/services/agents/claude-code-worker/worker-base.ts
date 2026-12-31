@@ -284,15 +284,7 @@ export class ClaudeWorkerBase {
   }
 
   /**
-   * Accept a message from the controller. The message is queued and handed
-   * to the SDK only when it pulls the next prompt: the CLI parks pulled
-   * prompts in an internal queue that it drains strictly BETWEEN turns, so
-   * delivery always lands on a turn boundary — a tool call in progress is
-   * never cut off (the v0.6 interrupt delivery did exactly that and killed
-   * the session with an orphaned tool_use; see docs/develop/v0.6-design.md
-   * §6.1 — the hazard is any unclosed tool_use, not just a pending
-   * permission).
-   *
+   * Queue guidance for the next main-agent post-tool hook or follow-up prompt.
    * Returns false when delivery is impossible: the run's input has closed
    * (final result received) or the worker was aborted. Idle multi-stage
    * workers (no run in flight) always accept — the next stage folds the
@@ -302,10 +294,6 @@ export class ClaudeWorkerBase {
     if (this.abortController.signal.aborted) return false;
     if (this._runInFlight && this._inputClosed) return false;
     this._messageQueue.push(message);
-    if (this._messageResolve) {
-      this._messageResolve();
-      this._messageResolve = null;
-    }
     this.logger.info({ workerId: this.id }, 'Controller message accepted');
     return true;
   }

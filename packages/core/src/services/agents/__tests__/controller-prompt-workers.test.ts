@@ -36,7 +36,7 @@ describe('buildControllerSystemPrompt: worker list for *-acp rows (05 §7)', () 
     expect(prompt).toContain('external ACP agent: its injected tools are update_progress + ask_question only');
     expect(prompt).toContain('no done/fail tool');
     expect(prompt).toContain('expresses completion by ending its turn and its last message is the result');
-    expect(prompt).toContain('chat_worker messages are delivered at its next turn boundary');
+    expect(prompt).toContain('chat_worker interrupts an active turn and continues in the same session with the new guidance');
     // The old, wrong claim is gone.
     expect(prompt).not.toContain('no update_progress/done tools');
   });

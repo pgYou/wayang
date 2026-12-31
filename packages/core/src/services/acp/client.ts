@@ -91,9 +91,9 @@ export class AcpClient {
   // only by sessionCancel so the run layer can tell OUR cancel/timeout apart
   // from an agent that ended its turn on its own.
   private _cancelSentCount = 0;
-  private _lastCancelReason: 'abort' | 'prompt-timeout' | null = null;
+  private _lastCancelReason: 'abort' | 'prompt-timeout' | 'steer' | null = null;
   get cancelSentCount(): number { return this._cancelSentCount; }
-  get lastCancelReason(): 'abort' | 'prompt-timeout' | null { return this._lastCancelReason; }
+  get lastCancelReason(): 'abort' | 'prompt-timeout' | 'steer' | null { return this._lastCancelReason; }
 
   private readonly statsValue: AcpClientStats = {
     unknownResponseIds: 0,
@@ -226,9 +226,10 @@ export class AcpClient {
   }
 
   /** Fire-and-forget notification; also immediately answers every pending request_permission with outcome 'cancelled' (protocol MUST). */
-  sessionCancel(sessionId: string, reason: 'abort' | 'prompt-timeout' = 'abort'): void {
+  sessionCancel(sessionId: string, reason: 'abort' | 'prompt-timeout' | 'steer' = 'abort'): void {
     this._cancelSentCount += 1;
     this._lastCancelReason = reason;
+    if (reason === 'steer') this.prompts.armCancelGrace(sessionId);
     this.writeMessage({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
     this.permissionResponder.cancelAll();
   }

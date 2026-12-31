@@ -11,11 +11,9 @@ export function chatWorkerTool(deps: ChatWorkerToolDeps) {
     description:
       'Send a message to a running worker. Use this to provide additional guidance, ' +
       'correct the worker\'s approach, or ask the worker to check something. ' +
-      'The worker reads it at its next step (puppet) or turn boundary (third-party); ' +
-      'idle multi-stage workers read it when their next stage starts. ' +
-      'A third-party worker NEVER acts on the message mid-tool-call: it finishes the ' +
-      'current turn first, so "queued" can mean a delay of minutes. If the worker has ' +
-      'already finished, this tool fails explicitly — inspect its output instead.',
+      'Puppet reads at the next step. Claude Code receives guidance after a tool call or on a follow-up turn. ' +
+      'For an active ACP worker this interrupts the current turn (including running tools) and resumes in the same session. ' +
+      'Idle multi-stage workers read messages at the next stage.',
     parameters: z.object({
       workerId: z.string().describe('ID of the target worker'),
       message: z.string().describe('Message to send to the worker'),
@@ -31,11 +29,8 @@ export function chatWorkerTool(deps: ChatWorkerToolDeps) {
           `Use read_worker_conversation("${workerId}") / get_task_detail to inspect its output.`;
       }
       if (status === 'queued') {
-        return `Message queued for worker ${workerId} — QUEUED only, not delivered yet: the worker reads it at its ` +
-          `next step (puppet), turn boundary (third-party — the current turn, including any running tool call, ` +
-          `finishes first) or next stage start (idle). A stuck worker will never reach that point. ` +
-          `Verify with get_worker_status("${workerId}") (lastActivityAt / currentTool); ` +
-          `if it looks stuck, use cancel_task instead of waiting for this message.`;
+        return `Message queued for worker ${workerId}. Claude Code can read it after a tool call or at turn end. ` +
+          'Active ACP workers resume with queued guidance once the interrupted turn settles. Idle workers read it next stage.';
       }
       return `Message delivered to worker ${workerId} — it will be read at the worker's next step.`;
     }),

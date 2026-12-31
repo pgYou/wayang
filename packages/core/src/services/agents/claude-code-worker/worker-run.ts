@@ -2,7 +2,7 @@
 // iterable (controller-message boundary delivery), the ask_question and
 // update_progress MCP tools, abort. Extends ClaudeWorkerStream.
 
-import type { SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { HookCallback, SDKUserMessage, SdkMcpToolDefinition, Options } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { TaskDetail, WorkerResult } from '@wayang-ai/protocol';
 import { EEntryType, ESystemSubtype } from '@wayang-ai/protocol';
@@ -101,8 +101,20 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
       // Infinity omits the SDK option entirely — no cap is armed, and the
       // old `?? 1000` fallback is gone (v0.9.7).
       const maxTurns = resolveMaxTurns(this.config.maxTurns, this.logger, 'maxTurns');
+      const injectControllerMessages: HookCallback = async (input) => {
+        const event = input.hook_event_name;
+        if ((event !== 'PostToolUse' && event !== 'PostToolUseFailure') || input.agent_id ||
+            this.abortController.signal.aborted || this._messageQueue.length === 0) return {};
+        const additionalContext = this._messageQueue.splice(0)
+          .map(message => `[Controller message] ${message}`).join('\n\n');
+        return { hookSpecificOutput: { hookEventName: event, additionalContext } };
+      };
       const options: Options = {
         cwd: this.workspaceDir,
+        hooks: {
+          PostToolUse: [{ hooks: [injectControllerMessages] }],
+          PostToolUseFailure: [{ hooks: [injectControllerMessages] }],
+        },
         permissionMode: (wirePermissions ? 'default' : 'bypassPermissions') as 'default' | 'bypassPermissions',
         abortController: this.abortController,
         // SDK MCP calls (ask_question blocks up to 5 min waiting for the
@@ -277,55 +289,18 @@ export class ClaudeWorkerRun extends ClaudeWorkerStream {
                 done: false,
               };
             }
-            // Subsequent yields: controller messages from the queue.
-            //
-            // Boundary-delivery semantics: a message is handed over ONLY
-            // when the SDK pulls the next prompt. The CLI pulls eagerly and
-            // parks pulled prompts in an internal queue that it drains
-            // strictly between turns — one full query (every tool_use →
-            // tool_result cycle) per prompt — so handing a message over at
-            // ANY time lands it at the next turn boundary and can never cut
-            // a tool call in progress. There is deliberately no interrupt():
-            // interrupting mid-tool_use aborts the turn with an orphaned
-            // tool_use and the CLI kills the session with
-            // error_during_execution (verified against the real CLI — see
-            // docs/develop/v0.6-design.md §6.1).
-            while (true) {
-              if (this.abortController.signal.aborted) {
-                this._inputClosed = true;
-                return { value: undefined, done: true };
-              }
-              if (this._terminalResult) {
-                // A result has arrived for the latest turn. A message that
-                // raced in before the result was processed still gets its
-                // own turn; with nothing pending the session is over —
-                // return done so the SDK ends input and closes the child's
-                // stdin (issue #15: parking here left the stream open and
-                // the worker hung forever after its result).
-                if (this._messageQueue.length === 0) {
-                  this._inputClosed = true;
-                  return { value: undefined, done: true };
-                }
-              } else if (this._messageQueue.length === 0) {
-                // No result yet and nothing to deliver — park until a
-                // controller message arrives or a result wakes us.
-                await new Promise<void>((resolve) => {
-                  this._messageResolve = resolve;
-                });
-                continue;
-              }
-              break; // queue non-empty → deliver at the next turn boundary
+            // Keep messages available to the post-tool hooks while a turn is active.
+            // If no hook consumes them, its result wakes this pull for a follow-up.
+            while (this.turnInFlight() && !this.abortController.signal.aborted) {
+              await new Promise<void>(resolve => { this._messageResolve = resolve; });
+            }
+            if (this.abortController.signal.aborted || this._messageQueue.length === 0) {
+              this._inputClosed = true;
+              return { value: undefined, done: true };
             }
             const msg = this._messageQueue.shift()!;
-            // Every prompt handed over is a turn the CLI answers with its own
-            // result. Handed over with nothing else in flight (the result
-            // race above), it opens the next turn right now: per-turn progress
-            // reset. A mid-turn delivery needs no reset — the turn in flight
-            // keeps its gate and window, and its result resets for the parked
-            // prompt (handleResultMessage).
-            const wasInFlight = this.turnInFlight();
             this._turnsOpened += 1;
-            if (!wasInFlight) this.beginTurnProgress();
+            this.beginTurnProgress();
             return {
               value: {
                 type: 'user' as const,
