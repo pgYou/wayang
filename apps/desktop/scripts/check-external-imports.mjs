@@ -19,10 +19,12 @@
  *     doc comments with `require('micromatch')` / `from 'yaml'` examples —
  *     on the 1.0.1 output a regex version misreported ~10 package names.
  *   - `require()` / rollup's `__require()` (createRequire) literals are
- *     regex-matched AFTER comments are stripped by a string-aware scanner
- *     (string and template contents are preserved: ajv's generated-code
- *     templates embed real runtime `require("ajv/dist/runtime/...")` strings
- *     whose packages are staged).
+ *     regex-matched AFTER comments are stripped. Comment ranges come from a
+ *     full TypeScript parse (strings, templates, regex literals and nested
+ *     comment-looking tokens inside them are therefore handled by a real
+ *     lexer instead of a hand-written one). String and template contents are
+ *     PRESERVED: ajv's generated-code templates embed real runtime
+ *     `require("ajv/dist/runtime/...")` strings whose packages are staged.
  *
  * Known blind spot (R3): ajv compiles validators at RUNTIME and some of the
  * requires it emits then (`ajv/dist/runtime/*`) never appear as string
@@ -39,134 +41,75 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { builtinModules } from 'node:module';
 import { initSync, parse } from 'es-module-lexer';
+import ts from 'typescript';
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 initSync();
 
-/** Keywords after which a `/` starts a regex, not division. */
-const REGEX_KEYWORDS = new Set([
-  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
-  'throw', 'case', 'do', 'else', 'yield', 'await',
-]);
+/**
+ * Comment ranges of a JS source, collected via a full TypeScript parse.
+ *
+ * A hand-written lexer used to live here and mis-decided regex-vs-division on
+ * the rollup bundle; once it slipped, the rest of the file's comments were
+ * never stripped and JSDoc `require('braces')` text surfaced as a false
+ * positive in the dist check. The TypeScript scanner already knows every
+ * token boundary, so comments are simply the leading/trailing ranges of each
+ * token, wherever it sits (strings, templates and regex literals included).
+ */
+function collectCommentRanges(sourceFile) {
+  const text = sourceFile.text;
+  const ranges = [];
+  const push = (list) => { if (list) for (const r of list) ranges.push([r.pos, r.end]); };
+
+  push(ts.getLeadingCommentRanges(text, 0)); // file preamble
+  const visit = (node) => {
+    // Every node is inspected, not only leaves: TypeScript attaches a comment
+    // that follows a statement to the statement node (getEnd()), while a
+    // preceding comment is attached to the next token's getFullStart().
+    // Duplicate ranges are merged below, so over-collecting is harmless.
+    push(ts.getLeadingCommentRanges(text, node.getFullStart()));
+    push(ts.getTrailingCommentRanges(text, node.getEnd()));
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  // Trailing comments after the last token are attached to the EOF token.
+  push(ts.getLeadingCommentRanges(text, sourceFile.endOfFileToken.getFullStart()));
+  push(ts.getTrailingCommentRanges(text, sourceFile.endOfFileToken.getEnd()));
+
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
+}
 
 /**
- * Strip comments (line + block) while respecting string, template and regex
- * literals. String and template contents are PRESERVED (see header); regex
- * literals are blanked so quotes inside them cannot corrupt the scan.
- *
- * The regex-vs-division ambiguity is resolved with the previous significant
- * token. A `/` followed by `*` is always taken as a block comment: a regex
- * literal cannot start with an unescaped `*` (it would be written `/\*`),
- * while rollup output is full of `@__PURE__` annotation comments in exactly
- * that position (right after `=`).
+ * Strip comments (line + block) while leaving every other byte — string and
+ * template contents included — untouched. Comment characters are replaced by
+ * spaces and newlines are preserved so line numbers still match the input
+ * (the file is only fed to REQUIRE_RE, which ignores whitespace).
  */
 function stripComments(code) {
-  let out = '';
-  let i = 0;
-  let mode = 'code'; // code | sq | dq | tpl | block | line
-  /** Last significant token emitted in code mode: single char, keyword, or 'ident'. */
-  let last = '';
-  /** Stack of active template literals (each frame: `${...}` depth seen). */
-  const tplStack = [];
-  const n = code.length;
-
-  const regexAllowed = (prev) => {
-    if (prev === '') return true; // start of file
-    if (REGEX_KEYWORDS.has(prev)) return true;
-    if (prev === 'ident' || prev.length > 1) return false;
-    return '([={!&|?:;+-*%<>~^'.includes(prev);
-  };
-
-  while (i < n) {
-    const c = code[i];
-    const c2 = code[i + 1];
-    if (mode === 'code') {
-      if (c === '/' && c2 === '/') { mode = 'line'; i += 2; continue; }
-      if (c === '/' && c2 === '*') { mode = 'block'; i += 2; continue; }
-      if (c === '/' && regexAllowed(last)) {
-        // Regex literal: consume to the unescaped `/` (a `/` inside [...] does
-        // not terminate), then the flag suffix.
-        i++;
-        let inClass = false;
-        while (i < n) {
-          const r = code[i];
-          if (r === '\\') { i += 2; continue; }
-          if (r === '[') inClass = true;
-          else if (r === ']') inClass = false;
-          else if (r === '/' && !inClass) break;
-          i++;
-        }
-        while (i < n && /[a-z]/.test(code[i])) i++; // closing / + flags
-        out += '/re/';
-        last = 'ident';
-        continue;
-      }
-      if (c === "'" || c === '"' || c === '`') {
-        mode = c === "'" ? 'sq' : c === '"' ? 'dq' : 'tpl';
-        if (c === '`') tplStack.push(0);
-        out += c;
-        last = 'ident';
-        i++;
-        continue;
-      }
-      if (c === '}' && tplStack.length > 0) {
-        // Closes the innermost `${...}`: resume its template literal.
-        out += c;
-        mode = 'tpl';
-        last = 'ident';
-        i++;
-        continue;
-      }
-      out += c;
-      if (/[a-zA-Z_$]/.test(c)) {
-        const start = i;
-        while (i + 1 < n && /[a-zA-Z0-9_$]/.test(code[i + 1])) { out += code[i + 1]; i++; }
-        const word = code.slice(start, i + 1);
-        last = REGEX_KEYWORDS.has(word) ? word : 'ident';
-      } else {
-        last = c;
-      }
-      i++;
-      continue;
-    }
-    if (mode === 'sq' || mode === 'dq') {
-      const closer = mode === 'sq' ? "'" : '"';
-      if (c === '\\') { out += code.slice(i, i + 2); i += 2; continue; }
-      if (c === closer) { mode = 'code'; last = 'ident'; }
-      out += c;
-      i++;
-      continue;
-    }
-    if (mode === 'tpl') {
-      if (c === '\\') { out += code.slice(i, i + 2); i += 2; continue; }
-      if (c === '`') { tplStack.pop(); mode = 'code'; last = 'ident'; out += c; i++; continue; }
-      if (c === '$' && c2 === '{') {
-        tplStack[tplStack.length - 1] += 1; // inside ${...} interpolation
-        mode = 'code';
-        out += '${';
-        last = '{';
-        i += 2;
-        continue;
-      }
-      out += c;
-      i++;
-      continue;
-    }
-    if (mode === 'block') {
-      if (c === '*' && c2 === '/') { mode = 'code'; last = 'ident'; i += 2; continue; }
-      out += c === '\n' ? '\n' : ' ';
-      i++;
-      continue;
-    }
-    if (mode === 'line') {
-      if (c === '\n') { mode = 'code'; out += '\n'; }
-      i++;
-      continue;
-    }
+  const sourceFile = ts.createSourceFile('bundle.js', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  if (sourceFile.parseDiagnostics.length > 0) {
+    // Should not happen on rollup output; a broken parse would silently skip
+    // comments, so make it loud instead of producing a false "OK".
+    const first = sourceFile.parseDiagnostics[0];
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(first.start);
+    throw new Error(`check-external-imports: TypeScript failed to parse bundle (${first.messageText} at ${line + 1}:${character + 1})`);
+  }
+  const ranges = collectCommentRanges(sourceFile);
+  let out = code;
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    const [start, end] = ranges[i];
+    out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, ' ') + out.slice(end);
   }
   return out;
 }
@@ -270,4 +213,6 @@ function main() {
   );
 }
 
-main();
+export { stripComments, REQUIRE_RE };
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
