@@ -387,10 +387,12 @@ export function evaluateBashCommand(
   }
 
   // A redirection into a real file (#51 layer 2): the write is allowed exactly
-  // when every RELATIVE target resolves inside the workspace — a target that
-  // escapes it asks with the write-scope rule. Absolute / `~` targets were
-  // already judged as path candidates above, so only the relative spellings —
-  // the ones the candidate sweep never sees — are judged here.
+  // when the path policy allows every RELATIVE target (workspace, task
+  // allowedDirs, config globalAllowedDirs) — one it refuses asks with the
+  // write-scope rule, a sensitive-list hit gets the policy's own verdict.
+  // Absolute / `~` targets were already judged as path candidates above, so
+  // only the relative spellings — the ones the candidate sweep never sees —
+  // are judged here.
   if (redirections.writeTargets.length > 0 && !firstAsk && !sensitiveAsk) {
     const scopeAsk = redirectWriteScopeAsk(
       scope,
@@ -493,7 +495,7 @@ export function evaluateBashCommand(
 
   if (firstAllow) return firstAllow;
   // No candidate to judge: the line is a verified read or a write whose
-  // targets all landed inside the workspace — allow, still reporting the
+  // targets are all allowed by policy — allow, still reporting the
   // direction its segments justify for the audit trail.
   return { decision: 'allow', matchedRule: 'no-path', access: lineAccess };
 }

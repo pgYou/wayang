@@ -328,11 +328,11 @@ function ask(matchedRule: ToolAccessDecision['matchedRule'], reason: string): To
  * line with an inner command never reaches this gate — its ask must not be
  * outranked by, or carry the `askPaths` of, a path-candidate ask the approval
  * memory could reuse. What this gate adds is everything else: dynamic
- * constructs, out-of-workspace write / read targets, exec / network classes
- * and unknown verbs (a head word no capability table knows).
+ * constructs, write / read targets the path policy refuses, exec / network
+ * classes and unknown verbs (a head word no capability table knows).
  *
- * Ordering across segments: a dynamic construct or an out-of-workspace write
- * target (the two shapes that say something specific about WHAT runs) wins
+ * Ordering across segments: a dynamic construct or a write target the policy
+ * refuses (the two shapes that say something specific about WHAT runs) wins
  * over a read path ask, which wins over the capability classes exec → network
  * → unknown. All of them are asks; the order only picks the reason.
  */
@@ -436,7 +436,7 @@ function unknownCapabilityReason(
  * called from the redirection tier of `evaluateBashCommand`. Relative targets
  * were never path candidates, so they are resolved against the cwd cursor
  * here and judged by `relativeWriteAsk` (#183): every target the policy
- * allows → `undefined`; otherwise the ask it returns. Absolute and `~`
+ * allows → `undefined`; otherwise the ask / deny it returns. Absolute and `~`
  * spellings were already judged by the candidate sweep and are left to the
  * verdict that sweep produced.
  */

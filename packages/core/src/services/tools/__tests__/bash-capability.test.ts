@@ -13,7 +13,8 @@ import type { WorkerAccessScope } from '@/services/tools/permission-rules/types'
 
 let home: string;
 // `ws` and `shared` are siblings under one root, so `../shared/x` is the
-// relative spelling of a directory outside the workspace.
+// relative spelling of a directory outside the workspace. `ws/a/b` gives a
+// nested cwd for the cases that tell the real cursor apart from `ws`.
 let root: string;
 let ws: string;
 let shared: string;
@@ -30,6 +31,7 @@ beforeEach(() => {
   writeFileSync(join(home, '.ssh', 'id_rsa'), 'secret');
   mkdirSync(join(ws, 'src'), { recursive: true });
   writeFileSync(join(ws, 'src', 'index.ts'), 'export {};\n');
+  mkdirSync(join(ws, 'a', 'b'), { recursive: true });
   mkdirSync(shared, { recursive: true });
 });
 
@@ -182,10 +184,34 @@ describe('evaluateBashAccess capability gate (#51 layer 2)', () => {
       expect(verdict.decision).toBe('allow');
     });
 
-    it('resolves against the actual cwd: cd src && echo hi > ../shared/x → allow', () => {
+    // The cwd cursor must follow the `cd`: from `ws/a/b`, `../../../y` is
+    // `root/y` — outside the workspace and not the granted directory — while
+    // `../../shared/x` is `root/shared/x` (config-allowed). A cursor left
+    // behind on `ws` gets the second one wrong (it would resolve above
+    // `root` and ask).
+    it('resolves against the actual cwd: cd a/b && echo hi > ../../../y → ask (write-scope)', () => {
       const verdict = evaluateBashAccess(
         scope({ permission: { globalAllowedDirs: [shared] } }),
-        'cd src && echo hi > ../shared/x',
+        'cd a/b && echo hi > ../../../y',
+      );
+      expect(verdict.decision).toBe('ask');
+      expect(verdict.matchedRule).toBe('write-scope');
+    });
+
+    it('resolves against the actual cwd: cd a/b && echo hi > ../../shared/x → allow', () => {
+      const verdict = evaluateBashAccess(
+        scope({ permission: { globalAllowedDirs: [shared] } }),
+        'cd a/b && echo hi > ../../shared/x',
+      );
+      expect(verdict.decision).toBe('allow');
+    });
+
+    // A relative `cd` chain keeps moving the cursor one link at a time: the
+    // target is `shared/x`, granted.
+    it('a multi-step relative cd chain: cd a && cd ../shared && echo hi > x → allow', () => {
+      const verdict = evaluateBashAccess(
+        scope({ permission: { globalAllowedDirs: [shared] } }),
+        'cd a && cd ../shared && echo hi > x',
       );
       expect(verdict.decision).toBe('allow');
     });
@@ -201,6 +227,24 @@ describe('evaluateBashAccess capability gate (#51 layer 2)', () => {
       const verdict = evaluateBashAccess(scope({ permission: { globalAllowedDirs: [shared] } }), command);
       expect(verdict.decision).toBe('ask');
       expect(verdict.matchedRule).toBe('write-scope');
+      expect(verdict.askPaths).toBeUndefined();
+    });
+
+    // Side effect accepted by the plan (§4): a relative write that hits the
+    // sensitive list used to be silent (inside the workspace); it now asks
+    // like the absolute spelling, naming the entry. Both spellings — a
+    // redirection and a write-segment operand, source or destination — and
+    // neither carries `askPaths`.
+    it.each([
+      'echo hi > .ssh/x',
+      'cp .ssh/id_rsa x',
+      'mv a .ssh/x',
+    ])('%s → ask (sensitive-list)', (command) => {
+      const verdict = evaluateBashAccess(scope(), command);
+      expect(verdict.decision).toBe('ask');
+      expect(verdict.matchedRule).toBe('sensitive-list');
+      expect(verdict.matchedEntry).toBe('.ssh');
+      expect(verdict.askPaths).toBeUndefined();
     });
 
     // Side effect accepted by the plan (§4): a relative write that hits the
