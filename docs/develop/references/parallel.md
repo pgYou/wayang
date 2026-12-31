@@ -9,7 +9,7 @@
 
 ## 模型一 · 独立需求
 
-即使主 checkout 正在做桌面版本，也可以从 origin/main 为另一项需求开 feat、fix、docs 或 test 分支。用独立 worktree 开发并向 main 提 PR，可以先用 WIP 或 Draft 维护。此时保留待排期状态，版本号、版本 CHANGELOG 和 tag 由后续版本规划负责。未选入本版的 PR 继续面向 main，保留原分支和文档位置。
+即使主 checkout 正在做桌面版本，也可以从 origin/main 为另一项需求开 feat、fix、docs 或 test 分支。用独立 worktree 开发并向 main 提 PR，标题按[单任务交付规范](task.md)统一加 `WIP: ` 前缀。此时保留待排期状态，版本号、版本 CHANGELOG 和 tag 由后续版本规划负责。未选入本版的 PR 继续面向 main，保留原分支和文档位置。
 
 ### A. 独立方案设计
 
