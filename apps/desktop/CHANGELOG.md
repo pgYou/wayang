@@ -2,7 +2,7 @@
 
 桌面端（`apps/desktop`，tag `desktop-v*`）版本自 1.0.1 起独立记录；≤1.0.0 为桌面与 CLI 的合并记录，见 [apps/cli/CHANGELOG.md](../cli/CHANGELOG.md)。
 
-## v1.2.0 (未发布)
+## v1.2.0 (2026-12-31)
 
 1.2.0 共 13 个事项、17 条条目：Server 分阶段启动、连接握手与 `list_skills`（#145）；controller 对话页时间线虚拟列表（#146）；发送消息即时回显并按 UUID 去重（#158）；Markdown 表格长单元格换行（#143）；设置页提示词编辑体验（#161）；「最大并发」移入高级页运行参数与设置页文案整理（#163）；Controller / Puppet 思考强度及其后续扩展——更多模型预设、额外请求参数、自定义推理档位（#153，延续项 #169 / #170）；release 包屏蔽开发者快捷键（#164）；另有两项维护者直下、无 issue：对话正文字重 500、controller 派工指引补 worktree 场景。方案文档见 [docs/develop/desktop-v1.2.0/](../../docs/develop/desktop-v1.2.0/)。标了「随桌面包内联生效」的条目是 core 行为，CLI 下次发版再记进它的 CHANGELOG。
 
