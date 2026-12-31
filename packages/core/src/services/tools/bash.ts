@@ -92,8 +92,14 @@ async function runShell(command: string, options: RunOptions): Promise<string> {
       if (why === 'timeout') timedOut = true;
       else aborted = true;
       signalTree('SIGTERM');
-      // A process that traps SIGTERM still dies here.
-      sigkillTimer = setTimeout(() => signalTree('SIGKILL'), KILL_GRACE_MS);
+      sigkillTimer = setTimeout(() => {
+        signalTree('SIGKILL');
+        // A descendant outside the process group can keep the pipes open
+        // indefinitely. Stop draining at the grace deadline even without 'close'.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish({ kind: 'exit', code: null, signal: null, timedOut, aborted });
+      }, KILL_GRACE_MS);
       sigkillTimer.unref();
     };
     const onAbort = (): void => stop('abort');
