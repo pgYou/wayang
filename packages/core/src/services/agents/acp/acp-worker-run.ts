@@ -496,6 +496,10 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
     let events: AcpMappedEvent[];
     try {
       events = mapSessionUpdate(update, this._accumulator);
+      if (this.state.reportTool && 'toolCallId' in update && typeof update.toolCallId === 'string') {
+        const snapshot = this._accumulator.peek(update.toolCallId);
+        if (snapshot) this.state.reportTool(snapshotToToolCallRecord(snapshot));
+      }
     } catch (err) {
       // A throwing mapper must not break the client's read loop (the client
       // only debug-counts handler errors; we log and drop the update).
@@ -521,6 +525,7 @@ export abstract class AcpWorkerRun extends BaseAcpWorker implements IWorkerInsta
           this._progress?.recordReply();
           break;
         case 'tool-result':
+          this.state.reportTool?.(event.record);
           this._turnWriter.addToolResult(event.record);
           this._turnToolResults += 1;
           break;

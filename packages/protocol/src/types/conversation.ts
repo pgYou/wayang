@@ -89,6 +89,7 @@ export interface ToolCallRecord {
 
 /** Tool result data stored within an AssistantEntry. */
 export interface ToolResultRecord {
+  fileOperations?: Array<{ path: string; operation: 'create' | 'modify' | 'delete' }>;
   toolCallId: string;
   toolName: string;
   output: { type: 'text'; value: string };

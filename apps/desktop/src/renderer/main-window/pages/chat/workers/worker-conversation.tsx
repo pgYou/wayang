@@ -57,7 +57,9 @@ export function WorkerConversation({
   active,
   workspaceRoot,
   workspaceHome,
+  target,
 }: {
+  target?: { entry: string };
   workerId: string;
   state: WorkerConversationState;
   active: boolean;
@@ -121,6 +123,22 @@ export function WorkerConversation({
     return () => cancelAnimationFrame(raf);
   }, [items, refreshAtBottom]);
 
+  const visited = useRef<typeof target>(undefined);
+  useEffect(() => {
+    if (!target || visited.current === target || state.loading) return;
+    const row = Array.from(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])
+      .find(el => el.dataset.entry === target.entry);
+    if (!row && state.hasEarlier) {
+      state.loadEarlier();
+      return;
+    }
+    if (row) {
+      visited.current = target;
+      pinnedRef.current = false;
+      row.scrollIntoView?.({ block: 'center' });
+    }
+  }, [items, target, state]);
+
   let body: ReactNode;
   if (state.loading && items.length === 0) {
     body = (
@@ -154,11 +172,12 @@ export function WorkerConversation({
         )}
         {items.map((item, index) => {
           const next = items[index + 1];
-          return renderRow(item, next?.role !== 'assistant', {
+          return <div key={item.id} data-entry={item.id} className={target?.entry === item.id ? 'rounded-md ring-2 ring-primary' : undefined}>
+            {renderRow(item, next?.role !== 'assistant', {
             latestAssistant: item.id === lastAssistantId,
             userVariant: 'prompt',
             systemVariant: 'result',
-          });
+          })}</div>;
         })}
       </div>
     );

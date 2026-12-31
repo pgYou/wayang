@@ -891,6 +891,23 @@ describe('ClaudeCodeWorker', () => {
       return worker.getConversationList().readAll();
     }
 
+    it('reports the single Write receipt without retaining file contents in its operation', async () => {
+      mockQuery.mockReturnValue(asyncYield([
+        makeToolUseMessage({ calls: [{ id: 'w', name: 'Write', input: { file_path: 'a.ts' } }] }),
+        { ...makeToolResultUserMessage([{ toolUseId: 'w', content: 'ok' }]),
+          tool_use_result: { type: 'create', filePath: 'a.ts', content: 'body' } },
+        makeSuccessResult('Done'),
+      ]) as ReturnType<typeof mockQuery>);
+      const worker = createWorker();
+      const onTool = vi.fn();
+      worker.getState().reportTool = onTool;
+      await worker.run(makeTask(), {});
+      expect(onTool).toHaveBeenCalledTimes(2);
+      expect(onTool.mock.calls[1][0].fileOperations).toEqual([{ path: 'a.ts', operation: 'create' }]);
+      expect(conversationOf(worker).find(e => e.toolResults?.length).toolResults[0].fileOperations)
+        .toEqual([{ path: 'a.ts', operation: 'create' }]);
+    });
+
     it('records text and the tool call (with its result) on a single entry', async () => {
       mockQuery.mockReturnValue(asyncYield([
         makeToolUseMessage({

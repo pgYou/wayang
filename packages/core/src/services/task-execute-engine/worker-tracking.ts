@@ -15,6 +15,7 @@ import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 const ACTIVITY_TAIL_ENTRIES = 200;
 import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
 import { summarizeTranscript } from '../worker-transcript';
+import { liveReport } from './live-report';
 import type { WorkerState } from '../agents/worker-state';
 import { WorkerAgent } from '../agents/worker-agent';
 import type { PermissionResolutionStatus } from '../permission/permission-transport';
@@ -252,6 +253,21 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
       ...(task.rootTurnId === undefined && task.turnId !== undefined && { rootTurnId: task.turnId }),
       taskId: task.id,
     });
+    const state = this.getWorkerAgentState(workerId);
+    if (state?.conversation) {
+      try {
+        const running = [...this.taskState.get<TaskDetail[]>('tasks.running')];
+        const index = running.findIndex(t => t.id === task.id);
+        if (index >= 0) {
+          const live = liveReport(state, running[index], executionTurnId, executionReport => {
+            if (this.workerTaskMap.get(workerId) === task.id) this.updateActiveWorker(workerId, { executionReport });
+          });
+          this.reports.set(task.id, live);
+          running[index] = { ...running[index], reportSource: live.source };
+          this.taskState.set('tasks.running', running);
+        }
+      } catch (err) { this.logger.warn({ err }, 'Task report unavailable'); }
+    }
     return executionTurnId;
   }
 
@@ -287,6 +303,7 @@ export abstract class WorkerTrackingEngine extends TaskLifecycleEngine {
   protected moveToIdle(workerId: string, task: TaskDetail, summary: string): void {
     this.updateActiveWorker(workerId, {
       status: 'idle',
+      executionReport: undefined,
       lastStageSummary: summary,
       idleSinceMs: Date.now(),
     });

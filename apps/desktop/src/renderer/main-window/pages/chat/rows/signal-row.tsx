@@ -1,5 +1,6 @@
 import { useRowExpansion } from '../use-row-expansion';
-import { memo } from 'react';
+import { ReportContext } from '../workers/execution-report';
+import { memo, useContext } from 'react';
 import { ChevronRightIcon } from 'lucide-react';
 import { ESignalSubtype } from '@wayang-ai/protocol/types/conversation';
 import type { DisplayItem } from '@/renderer/shared/lib/display';
@@ -49,6 +50,9 @@ function labelFor(subtype?: string): string {
  */
 function GenericSignalRow({ item }: { item: DisplayItem }) {
   const [open, setOpen] = useRowExpansion(item.id);
+  const reports = useContext(ReportContext);
+  const task = item.taskId ? reports?.tasks.get(item.taskId) : undefined;
+  const report = task?.executionReport;
   const hasDetail = Boolean(item.content || item.permissionMeta);
 
   return (
@@ -79,6 +83,12 @@ function GenericSignalRow({ item }: { item: DisplayItem }) {
           />
         )}
       </div>
+      {report && task?.workerSessionId && ['worker_completed', 'worker_failed', 'task_cancelled'].includes(item.subtype ?? '') && (
+        <button className="mt-1 text-muted-foreground hover:underline" onClick={() => reports?.open(task.workerSessionId!, task.id)}>
+          {report.steps !== undefined && report.steps + ' 步 · ' + report.totals.calls + ' 次调用 · ' + report.totals.files + ' 个文件 · '}
+          查看执行报告 ↗
+        </button>
+      )}
       {open && (
         <div className="mt-2 border-t border-border/70 pt-2">
           {item.content && (

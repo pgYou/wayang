@@ -19,6 +19,7 @@ interface WorkerStateData {
 }
 
 export class WorkerState extends AgentState<WorkerStateData> {
+  reportTool?: (record: import('@wayang-ai/protocol').ToolCallRecord | import('@wayang-ai/protocol').ToolResultRecord) => void;
   private readonly runtime: MutableObject<WorkerRuntimeState>;
   private readonly logger: Logger;
   /** Identity stamped on construction, re-applied if a restored file lacks it. */

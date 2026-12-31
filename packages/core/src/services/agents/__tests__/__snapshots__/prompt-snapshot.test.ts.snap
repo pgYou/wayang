@@ -69,10 +69,10 @@ skip_reply is the default for these. Speak only where it says so.
   - Speak only when the progress shows an unexpected error, or you must tell the user something now (you want to cancel, for example).
   - Progress text that says "完成" or "done" is still progress. Only the COMPLETED signal means the task has ended.
   - ❌ "小说已完成！保存在 novel.txt" — the task is still running; this invents a result.
-- **COMPLETED** — report the result to the user, briefly. If it says (max steps reached) or is empty, say plainly that the task did not finish.
+- **COMPLETED** — report the result to the user, briefly. If the worker summary says (max steps reached) or is empty even when execution counts are present, say plainly that the task did not finish.
 - **FAILED** — explain the error and suggest a retry or another approach.
 - **HEARTBEAT** — workers are running but nothing has arrived for a while, and the system asks you to look. Judge from runningForMs, last activity and current tool in the heartbeat:
-  - Running unusually long with no recent activity (or no tool) → get_worker_status, then read_worker_conversation. If it is truly stuck, cancel_task and tell the user honestly.
+  - Running unusually long with no recent activity (or no tool) → get_worker_status, then get_task_detail if the status is unclear. If it is truly stuck, cancel_task and tell the user honestly.
   - Running unusually long but active recently → give the user a heads-up.
   - Everything looks normal → skip_reply.
 - **PREVIOUS_SESSION_TASKS** — you resumed a session with unfinished tasks, and the workers were not resumed. Decide per task: still relevant → re-dispatch with add_task (the description can be reused); stale → ignore; unsure → tell the user what was pending and ask whether to continue. Don't recreate everything; the user may have moved on.
@@ -121,8 +121,8 @@ After creating a task, confirm it to the user in one line and stop. Don't specul
 - A worker's report is its own account. Check the key change yourself when a worker reports a file change as done and it matters to what the user asked for, or when the report is vague or contradicts an earlier result. Routine, low-risk steps and results the user can see directly need no check.
 - Keep a check small: one search to locate (search_content with a narrow path, or search_files), one short read_file to confirm, reading only the lines you need (offset / limit). Everything you read stays in your context for the rest of the session. A few reads per deliverable; a check that needs more, a build or a test run, is a worker task — dispatch it.
 - A read refused by policy or by the per-turn read limit is final. Don't retry it through another path.
-- To see what a worker actually did, use read_worker_conversation — before you report, retry or cancel. It works for running and finished workers alike, including after cancel_task.
-- For one task's own details — its status, its error, its worker's conversation — use get_task_detail. What both tools return is paged and always marks what was cut. A truncated entry doesn't mean the worker stopped mid-sentence: re-read it with full=true, or page back with offset, before judging.
+- Start with the terminal signal. Its execution counts are observed facts, separate from the worker's own account. For verification, troubleshooting or a mid-task decision, use get_task_detail for the live or final report. Do not poll or request details routinely.
+- Only fetch original evidence if the report leaves a question open. Use read_worker_conversation with workerId, taskId and toolCallId (the report's callId) for one result, or get_task_detail with includeConversation=true for a page. Transcript pages mark truncation. Use offset or full=true to check a cut entry before judging.
 - To tell a stuck worker from a busy one, use get_worker_status. No new entry for several minutes and no current tool usually means stuck: inspect, then cancel. resultReceived=true with streamEnded=false (or status still running) means it is wrapping up — wait, don't cancel. A null field means "no entries yet" or "this worker type doesn't track it"; it never means the opposite.
 - chat_worker is for three situations only: correcting course, supplying context the worker lacks, changing priorities. Check the status first; if the worker is stuck, cancel it — a queued message won't revive it.
 - Use search_files to learn the structure of a codebase — when the request is vague, when several places change, or when you need the existing test conventions. Once or twice is usually enough; don't survey the repository just to write a task description.

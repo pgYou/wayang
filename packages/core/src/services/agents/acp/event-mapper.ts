@@ -205,11 +205,25 @@ function rawOutputText(rawOutput: unknown): string {
 
 /** Build the ToolResultRecord for a terminal snapshot (frozen §3 tool_call_update row). */
 export function snapshotToToolResultRecord(snapshot: AcpToolSnapshot, timestamp: string = nowISO()): ToolResultRecord {
+  const fileOperations: ToolResultRecord['fileOperations'] = [];
+  if (snapshot.status === 'completed' && snapshot.kind === 'delete' &&
+      snapshot.rawInput && typeof snapshot.rawInput === 'object' && 'path' in snapshot.rawInput &&
+      typeof snapshot.rawInput.path === 'string') {
+    fileOperations.push({ path: snapshot.rawInput.path, operation: 'delete' });
+  }
+  if (snapshot.status === 'completed' && snapshot.kind === 'edit' && Array.isArray(snapshot.content)) {
+    for (const block of snapshot.content) {
+      if (block?.type === 'diff' && typeof block.path === 'string' && typeof block.oldText === 'string') {
+        fileOperations.push({ path: block.path, operation: 'modify' });
+      }
+    }
+  }
   const failed = snapshot.status === 'failed';
   const output = flattenContentBlocks(snapshot.content) || rawOutputText(snapshot.rawOutput);
   return {
     toolCallId: snapshot.toolCallId,
     toolName: snapshotToolName(snapshot),
+    ...(fileOperations.length > 0 && { fileOperations }),
     output: {
       type: 'text',
       // Same double clamp as claude's toolResultBlockToRecord: the per-worker

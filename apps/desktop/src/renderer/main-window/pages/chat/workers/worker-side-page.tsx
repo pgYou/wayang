@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { ReportView } from './execution-report';
+import { useState, useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { BanIcon, CircleCheckIcon, CircleXIcon, XIcon } from 'lucide-react';
 import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
 import { Button } from '@/renderer/shared/components/ui/button';
@@ -20,6 +21,7 @@ export interface WorkerSidePageProps {
   workers: ActiveWorkerInfo[];
   /** 所有任务（含失败、取消的）：按 worker 找它对应的任务。 */
   tasks: TaskDetail[];
+  reportRequest?: { workerId: string; taskId: string };
 }
 
 /** 侧边页里的一个 tab：一个 worker 的会话。 */
@@ -36,7 +38,7 @@ const FALLBACK_EMOJI: Record<string, string> = { puppet: '🧸' };
 
 function buildTab(workerId: string, workers: ActiveWorkerInfo[], tasks: TaskDetail[]): WorkerTab | null {
   const active = workers.find((w) => w.workerId === workerId);
-  const task = active ? tasks.find((t) => t.id === active.taskId) : tasks.find((t) => t.workerSessionId === workerId);
+  const task = active ? tasks.find((t) => t.id === active.taskId) : [...tasks].reverse().find((t) => t.workerSessionId === workerId);
   if (!active && !task) return null;
   const workerType = active?.workerType ?? task?.workerType ?? 'puppet';
   const emojiByType = new Map(workers.map((w) => [w.workerType, w.emoji]));
@@ -44,7 +46,7 @@ function buildTab(workerId: string, workers: ActiveWorkerInfo[], tasks: TaskDeta
     workerId,
     title: active?.taskTitle ?? task?.title ?? workerId,
     emoji: active?.emoji ?? emojiByType.get(workerType) ?? FALLBACK_EMOJI[workerType] ?? '🤖',
-    running: Boolean(active) || task?.status === 'running',
+    running: active?.status === 'running' || task?.status === 'running',
     task,
   };
 }
@@ -61,13 +63,28 @@ const FINISHED_BANNER = {
  * 结束后变成横幅。只读：这里只能看和取消，不能对 worker 说话。
  * 宽度可拖拽（左缘把手）。
  */
-export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
+export function WorkerSidePage({ panel, workers, tasks, reportRequest }: WorkerSidePageProps) {
   const tabs = useMemo(
     () => panel.side.tabs.map((id) => buildTab(id, workers, tasks)).filter((tab): tab is WorkerTab => tab !== null),
     [panel.side.tabs, workers, tasks],
   );
   const active = tabs.find((tab) => tab.workerId === panel.side.activeTab) ?? tabs[0];
-  const running = active?.running ?? false;
+  const [stage, setStage] = useState<{ workerId: string; taskId: string }>();
+  const [view, setView] = useState<{ id: string; report: boolean }>();
+  const [target, setTarget] = useState<{ id: string; entry: string }>();
+  useEffect(() => {
+    if (!reportRequest) return;
+    setStage(reportRequest);
+    setView({ id: reportRequest.taskId, report: true });
+  }, [reportRequest]);
+  const stages = tasks.filter(t => t.workerSessionId === active?.workerId);
+  const task = stages.find(t => stage?.workerId === active?.workerId && t.id === stage?.taskId) ?? active?.task;
+  const running = task ? task.status === 'running' : active?.running ?? false;
+  const report = running ? workers.find(w => w.taskId === task?.id)?.executionReport : task?.executionReport;
+  useEffect(() => {
+    if (running && task) setView(prev => prev?.id === task.id ? prev : { id: task.id, report: false });
+  }, [running, task?.id]);
+  const showReport = !!report && (view && view.id === task?.id ? view.report : !running);
   const conversation = useWorkerConversation(active?.workerId ?? null);
   const now = useNow(running);
   // 工作区锚点（issue #130 / #129）：会话根给 WorkerConversation（范围字段补全绝对路径），
@@ -105,7 +122,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
     endResizeRef.current = up;
   };
 
-  const task = active?.task;
+
   const finished = task && !running ? FINISHED_BANNER[task.status as keyof typeof FINISHED_BANNER] : undefined;
 
   return (
@@ -147,19 +164,37 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
           {active && (
             <>
               {task ? (
-                <TaskDetailCard key={active.workerId} task={task} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
+                <TaskDetailCard key={task.id} task={task} now={now} defaultWorkspace={anchors?.defaultWorkerWorkspace} testId="task-detail" />
               ) : (
                 <p className="wayang-worker-side__notice" data-testid="worker-task-missing">
                   找不到这个 worker 对应的任务
                 </p>
               )}
+              {stages.length > 1 && <select aria-label="任务阶段" className="mx-3 bg-background text-xs"
+                value={task?.id} onChange={e => setStage({ workerId: active.workerId, taskId: e.target.value })}>
+                {stages.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+              </select>}
+              {task && report && <>
+                <div className="flex gap-4 border-b border-border px-4 text-xs">
+                  {['执行过程', '执行报告'].map((label, i) => <button key={label} aria-pressed={showReport === !!i}
+                    className="py-2 text-muted-foreground aria-pressed:border-b-2 aria-pressed:border-primary aria-pressed:text-foreground"
+                    onClick={() => { setTarget(undefined); setView({ id: task.id, report: !!i }); }}>{label}</button>)}
+                </div>
+                <div key={task.id} hidden={!showReport} className="min-h-0 flex-1 overflow-y-auto">
+                  <ReportView task={task} report={report} now={now} jump={entry => {
+                    setTarget({ id: task.id, entry });
+                    setView({ id: task.id, report: false });
+                  }} />
+                </div>
+              </>}
               {/* 会话区的最小可见高度：详情卡展开后限高、可收缩，这里兜住底部，详情再长列表也不会被挤没。 */}
-              <div className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
+              <div style={showReport ? { display: 'none' } : undefined} className="flex min-h-[160px] flex-1 flex-col" data-testid="worker-conversation-area">
                 {/* workerId 是会话区的身份：切 tab 换了 worker，跟随状态随之复位（见 WorkerConversation）。
                     会话根取任务 workspace，早于 workspace 机制的任务回退 controller 会话根；
                     home 另按锚点传入——`~` 入参的展开基准是用户 home，与根无关（issue #130）。 */}
                 <WorkerConversation
                   workerId={active.workerId}
+                  target={target && target.id === task?.id && !showReport ? target : undefined}
                   state={conversation}
                   active={running}
                   workspaceRoot={task?.workspace?.path ?? anchors?.controllerWorkspace}
@@ -186,7 +221,7 @@ export function WorkerSidePage({ panel, workers, tasks }: WorkerSidePageProps) {
               ) : finished ? (
                 <div className={cn('wayang-worker-banner', `wayang-worker-banner--${finished.tone}`)} data-testid="worker-finished-banner" data-tone={finished.tone}>
                   <finished.Icon />
-                  {finished.text}
+                  {stages.length > 1 ? finished.text.split('，')[0] : finished.text}
                 </div>
               ) : null}
             </>

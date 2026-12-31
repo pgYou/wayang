@@ -115,7 +115,9 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
       if (block.type === 'text') {
         textParts.push(block.text);
       } else if (block.type === 'tool_use') {
-        toolCalls.push(toolUseBlockToRecord(block as SdkToolUseBlock, ts));
+        const record = toolUseBlockToRecord(block as SdkToolUseBlock, ts);
+        this.state.reportTool?.(record);
+        toolCalls.push(record);
       }
     }
     const text = textParts.join('\n');
@@ -129,6 +131,7 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
       parentUuid: null,
       sessionId: this.ctx.sessionId,
       timestamp: ts,
+      ...(msg.message.model && { model: { model: msg.message.model } }),
       startedAt: ts,
       message: {
         role: 'assistant',
@@ -198,6 +201,14 @@ export class ClaudeWorkerStream extends ClaudeWorkerPermissionGate {
       }
       const call = owner.toolCalls!.find((tc) => tc.toolCallId === resultBlock.tool_use_id)!;
       const result = toolResultBlockToRecord(resultBlock, call.toolName, ts);
+      // The SDK attaches one receipt to the message, not to each block.
+      const receipt = msg.tool_use_result;
+      if (call.toolName === 'Write' && !result.isError && content.length === 1 &&
+          receipt && typeof receipt === 'object' && 'filePath' in receipt && typeof receipt.filePath === 'string' &&
+          'type' in receipt && (receipt.type === 'create' || receipt.type === 'update')) {
+        result.fileOperations = [{ path: receipt.filePath, operation: receipt.type === 'create' ? 'create' : 'modify' }];
+      }
+      this.state.reportTool?.(result);
       (owner.toolResults ??= []).push(result);
       // Close the matching call record (the entry is still unwritten, so this
       // is not a post-hoc mutation of persisted data).

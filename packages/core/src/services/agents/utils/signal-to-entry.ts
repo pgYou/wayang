@@ -5,6 +5,7 @@
  * lineage (rootTurnId / causationId / actor) onto each entry.
  */
 
+import { clampToolOutput } from './tool-output-clamp';
 import { generateId } from '../../../utils/id';
 import type {
   ControllerSignal,
@@ -86,7 +87,7 @@ const signalConverters: Record<string, SignalConverter> = {
       subtype: ESignalSubtype.WorkerCompleted,
       workerId: p.workerId, workerType: p.workerType, emoji: p.emoji,
       taskId: p.taskId, taskTitle: p.taskTitle,
-      content: p.summary ?? JSON.stringify(sig.payload),
+      content: p.executionBrief ? [clampToolOutput(p.summary ?? '', 2000), p.executionBrief].filter(Boolean).join('\n') : p.summary ?? JSON.stringify(sig.payload),
     };
   },
 
@@ -97,7 +98,7 @@ const signalConverters: Record<string, SignalConverter> = {
       subtype: ESignalSubtype.WorkerFailed,
       workerId: p.workerId, workerType: p.workerType, emoji: p.emoji,
       taskId: p.taskId, taskTitle: p.taskTitle,
-      content: p.error,
+      content: p.executionBrief ? clampToolOutput(p.error, 2000) + '\n' + p.executionBrief : p.error,
     };
   },
 
@@ -211,7 +212,7 @@ const signalConverters: Record<string, SignalConverter> = {
       subtype: ESignalSubtype.TaskCancelled,
       workerId: p.workerId, workerType: p.workerType, emoji: p.emoji,
       taskId: p.taskId, taskTitle: p.taskTitle ?? 'task_cancelled',
-      content: `[TASK CANCELLED] Task ${p.taskId}${p.taskTitle ? ` (${p.taskTitle})` : ''} was cancelled by the user/controller. This is not a failure — the task terminated as cancelled.`,
+      content: `[TASK CANCELLED] Task ${p.taskId}${p.taskTitle ? ` (${p.taskTitle})` : ''} was cancelled by the user/controller. This is not a failure — the task terminated as cancelled.` + (p.executionBrief ? '\n' + p.executionBrief : ''),
     };
   },
 
