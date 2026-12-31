@@ -80,9 +80,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     statuses = [];
     stateEvents = [];
     electronState.forkImpl = (_modulePath, argv) => {
-      const arg = argv[argv.indexOf('--session') + 1];
-      const server = new LoopbackServer(arg.startsWith('resume:') ? arg.slice(7) : `session-${servers.length + 1}`);
-      (server as unknown as { argv: string[] }).argv = argv;
+      const server = LoopbackServer.boot(argv, `session-${servers.length + 1}`);
       servers.push(server);
       if (readyMode === 'auto') setImmediate(() => server.notifyReady());
       else if (readyMode === 'no-session-id') setImmediate(() => server.notifyReady(null));
@@ -150,6 +148,9 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     // Resumed through activate on the existing fork — no extra fork, and the
     // live slices are subscribed like any resumed session.
     expect(servers).toHaveLength(1);
+    // The fork itself was started with a server-valid --session: `latest` is
+    // resolved here, never handed to the server (which rejects it fatally).
+    expect(servers[0].sessionArg).toBe('new');
     await vi.waitFor(() => expect(stateEvents.length).toBeGreaterThanOrEqual(Object.values(SLICE).length));
     expect(servers[0].subscribeRequests.map((r) => `${r.target}:${r.path}`)).toContain('engine:tasks.history');
     await host.stop();
@@ -229,6 +230,37 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     expect(servers[0].subscribeRequests).toHaveLength(0);
     await expect(host.listSkills()).rejects.toThrow(/暂不可用/);
     expect(log.warn).not.toHaveBeenCalledWith(expect.stringContaining('lookup failed'), expect.anything());
+  });
+
+  it.each([
+    ['latest', 'new'],
+    ['new', 'new'],
+    ['resume:session-1', 'resume:session-1'],
+  ])("forks with --session '%s' → '%s': only `new` | `resume:<id>` reach the server's argv", async (session, expectedArg) => {
+    options.session = session;
+    setup();
+    const host = makeHost();
+    await host.start();
+    expect(host.currentPhase).toBe('ready');
+    // Decided at fork time, before any RPC: `latest` is resolved by the host
+    // over the connection (GET_LATEST_SESSION + activate), never passed on.
+    expect(servers[0].sessionArg).toBe(expectedArg);
+    expect(servers[0].argv.indexOf('--session')).toBeGreaterThan(-1);
+    expect(servers).toHaveLength(1);
+    await host.stop();
+  });
+
+  it('a --session the server would reject is a fatal boot, never ready (the fixture guards argv like core)', async () => {
+    options.session = 'bogus';
+    setup();
+    const host = makeHost();
+    await expect(host.start()).rejects.toThrow(/exited before becoming ready \(code 1\)/);
+    expect(host.currentPhase).toBe('fatal');
+    expect(statuses.map((s) => s.phase)).toEqual(['crashed']);
+    // The server's fatal line is surfaced in the host's diagnostics.
+    expect(statuses[0].detail).toContain('Invalid --session "bogus"');
+    expect(servers[0].subscribeRequests).toHaveLength(0);
+    await host.stop();
   });
 
   it('drops a stale snapshot slice if a newer event arrived during the read', async () => {
@@ -320,8 +352,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     let forkCount = 1;
     electronState.forkImpl = (_m, argv) => {
       forkCount += 1;
-      const server = new LoopbackServer(`session-${forkCount}`);
-      (server as unknown as { argv: string[] }).argv = argv;
+      const server = LoopbackServer.boot(argv, `session-${forkCount}`);
       servers.push(server);
       // Never ready: dies right away — a failed restart attempt.
       setImmediate(() => server.emitExit(1));
@@ -369,8 +400,7 @@ describe('ServerProcessHost state machine (§2.9, 4.2 工作项④)', () => {
     const host = makeHost(testBackoff({ maxAttempts: 1 }));
     await host.start();
     electronState.forkImpl = (_m, argv) => {
-      const server = new LoopbackServer('session-2');
-      (server as unknown as { argv: string[] }).argv = argv;
+      const server = LoopbackServer.boot(argv, 'session-2');
       servers.push(server);
       // Never reports ready.
       return server.child;

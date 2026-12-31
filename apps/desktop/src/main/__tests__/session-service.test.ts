@@ -138,9 +138,7 @@ describe('SessionService (§2.2 typed surface + §2.9 wiring)', () => {
     electronState.handlers.clear();
     for (const fn of [windowControls.minimize, windowControls.toggleZoom, windowControls.close]) fn.mockClear();
     electronState.forkImpl = (_modulePath, argv) => {
-      const arg = argv[argv.indexOf('--session') + 1];
-      const server = new LoopbackServer(arg.startsWith('resume:') ? arg.slice(7) : `session-${servers.length + 1}`);
-      (server as unknown as { argv: string[] }).argv = argv;
+      const server = LoopbackServer.boot(argv, `session-${servers.length + 1}`);
       servers.push(server);
       setImmediate(() => server.notifyReady());
       return server.child;
