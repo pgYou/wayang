@@ -78,6 +78,7 @@ export interface TransportErrorEvent {
 export interface RpcTransport {
   readonly capabilities: TransportCapabilities;
   send(msg: RpcMessage): void;
+  sendAndFlush?(msg: RpcMessage): Promise<void>;
   onMessage(handler: (msg: RpcMessage) => void): void;
   /** Observe peer/IO failures. Returns an unsubscribe fn. */
   onError(handler: (event: TransportErrorEvent) => void): () => void;
@@ -125,6 +126,8 @@ export function createTransport(
   const markClosed = (reason: TransportErrorEvent['reason'], error?: Error): void => {
     if (closed) return;
     closed = true;
+    handler = null;
+    inbox.length = 0;
     // Every terminal transition is observable — including a clean peer EOF,
     // which callers must not mistake for "still connected".
     emitError({ reason, error });
@@ -135,6 +138,7 @@ export function createTransport(
   readable.on('data', (chunk: string | Buffer) => {
     const text = typeof chunk === 'string' ? chunk : chunk.toString('utf-8');
     for (const msg of codec.push(text)) {
+      if (closed) break;
       if (handler) handler(msg);
       else inbox.push(msg);
     }
@@ -159,6 +163,13 @@ export function createTransport(
       } catch (error) {
         markClosed('write_error', error instanceof Error ? error : new Error(String(error)));
       }
+    },
+
+    async sendAndFlush(msg) {
+      if (closed) return;
+      await new Promise<void>((resolve, reject) => {
+        writable.write(LineCodec.encode(msg), (err) => err ? reject(err) : resolve());
+      });
     },
 
     onMessage(next: (msg: RpcMessage) => void): void {

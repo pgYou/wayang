@@ -3,12 +3,12 @@
  * and attach an RPC client to its stdio.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
-import { RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
-import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
+import { ServerConnection } from '@wayang-ai/protocol/rpc/server-connection';
+import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
 import type { WorkspaceRef } from '@wayang-ai/core/infra/workspace-registry';
 import type { WayangConfig } from '@wayang-ai/protocol';
@@ -109,35 +109,51 @@ export async function connectRemoteServer(options: ConnectOptions): Promise<Remo
   });
 
   const transport = createStreamTransport(child.stdout!, child.stdin!);
-  const rpc = new RpcClient(transport);
-
-  await waitForReady(child, rpc, exited, () => stderrTail, options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS);
-
-  const store = new RemoteStateStore(rpc);
+  const connection = new ServerConnection(transport, {
+    serverId: 'cli-local',
+    resume: options.session === 'new' ? undefined : options.session.resume,
+    timeoutMs: options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS,
+  });
+  const { rpc, store } = connection;
+  let exitCode: number | null | undefined;
+  void exited.then(code => {
+    exitCode = code;
+    connection.close(new Error(`server exited before becoming ready (code ${code}).`));
+  });
+  try {
+    await connection.whenConfigured();
+    await rpc.request(METHOD.ACTIVATE_SESSION, options.session === 'new'
+      ? { mode: 'new' } : { mode: 'resume', sessionId: options.session.resume });
+    await connection.ready;
+  } catch (error) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (exitCode === undefined) {
+      // A failed boot may still hold a session lock. Give the server time to unwind.
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => child.kill('SIGKILL'), SHUTDOWN_GRACE_MS);
+      timer.unref();
+      void exited.then(() => clearTimeout(timer));
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    const exitDetail = exitCode !== undefined && !reason.includes('code ') ? ` (exit code ${exitCode ?? child.signalCode})` : '';
+    throw new Error(`Wayang ${reason}${exitDetail}\n${stderrTail}`);
+  }
   let stopping = false;
 
   const stop = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
-    try {
-      await Promise.race([
-        rpc.request(METHOD.SHUTDOWN),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('shutdown timeout')), SHUTDOWN_GRACE_MS)),
-      ]);
-    } catch {
-      // fall through to exit wait / kill
-    }
-    const exitOrKill = Promise.race([
-      exited,
-      new Promise<number | null>((resolve) => {
-        setTimeout(() => {
-          child.kill('SIGKILL');
-          resolve(null);
-        }, SHUTDOWN_GRACE_MS);
-      }),
-    ]);
-    await exitOrKill;
-    rpc.close();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>(resolve => {
+      timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve();
+      }, SHUTDOWN_GRACE_MS);
+    });
+    void rpc.request(METHOD.SHUTDOWN).catch(() => {});
+    await Promise.race([exited, deadline]);
+    clearTimeout(timer);
+    connection.close();
   };
 
   // Unexpected server death mid-session: surface and exit — the TUI cannot
@@ -151,37 +167,4 @@ export async function connectRemoteServer(options: ConnectOptions): Promise<Remo
 
   const remote = new RemoteSupervisor(rpc, store, options.workspaceDir, { stop }, options.workspaces);
   return { remote, stop };
-}
-
-function waitForReady(
-  child: ChildProcess,
-  rpc: RpcClient,
-  exited: Promise<number | null>,
-  getStderrTail: () => string,
-  timeoutMs: number,
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      offReady();
-      if (err) reject(err);
-      else resolve();
-    };
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      finish(new Error(`Wayang server did not become ready within ${timeoutMs}ms.\n${getStderrTail()}`));
-    }, timeoutMs);
-    const offReady = rpc.on(NOTIFY.READY, () => finish());
-    void exited.then((code) => {
-      // Defer one tick: a real child can emit 'exit' before its final stderr
-      // chunks flush, and without that grace the error would omit the
-      // server's actual fatal message.
-      setImmediate(() => {
-        finish(new Error(`Wayang server exited before becoming ready (code ${code}).\n${getStderrTail()}`));
-      });
-    });
-  });
 }

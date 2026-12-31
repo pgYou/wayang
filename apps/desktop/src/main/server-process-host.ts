@@ -1,43 +1,13 @@
-/**
- * ServerProcessHost — the utility-process lifecycle state machine with
- * self-healing (desktop-app-design §2.9, 4.2 域二工作项④).
- *
- * Absorbs the boot loop that used to live in connection.ts and upgrades the
- * domain-one one-shot crash resume into the full state machine:
- *
- *   starting → ready → degraded → restarting → fatal   (+ stopped on quit)
- *
- * - an unexpected exit of a READY server (exit while not stopping/switching)
- *   enters `degraded` (renderer sees `reconnecting`), waits an exponentially
- *   growing backoff, then `restarting` re-forks with `resume:<sessionId>`;
- *   a successful ready resets the attempt counter — consecutive failures up
- *   to `maxAttempts` land on `fatal` (renderer sees `crashed`, with the
- *   stderr tail as diagnostics);
- * - a crash before any ready, or an id-less ready, goes straight to `fatal`
- *   (no session to resume, no blind retries);
- * - the normal exit protocol is unchanged (SHUTDOWN RPC → 5s grace → kill)
- *   and the quit race is defused by the `stopping` flag swallowing exit
- *   events (never a reconnect during before-quit);
- * - the switch path (`switchSession`) gracefully stops the current server
- *   (its session state is preserved and still resumable), then boots with
- *   the given session argument (`new` or `resume:<target>`). A switch is a
- *   user action: it is neither degraded nor fatal and never counts against
- *   the self-heal backoff.
- *
- * Status events keep the legacy vocabulary (connecting / reconnecting /
- * ready / crashed) so the renderer contract is unchanged; the host phases
- * are visible through `phase` for the main-side layers.
- */
-
-import { utilityProcess, type UtilityProcess } from 'electron';
+/** Owns the local child and restart policy. Each boot uses a distinct ServerConnection. */
+import type { UtilityProcess } from 'electron';
+import { forkServer, gracefulStop } from './local-server';
 import { join } from 'node:path';
 import type { WayangConfig } from '@wayang-ai/protocol';
-import { messagePortToStreams, type MessagePortLike } from '@wayang-ai/protocol/rpc/message-port';
 import { createStreamTransport } from '@wayang-ai/protocol/rpc/transport';
-import { RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
-import { METHOD, NOTIFY } from '@wayang-ai/protocol/rpc/protocol';
+import { ServerConnection } from '@wayang-ai/protocol/rpc/server-connection';
+import { type RpcClient, RemoteStateStore } from '@wayang-ai/protocol/rpc/rpc-client';
+import { METHOD } from '@wayang-ai/protocol/rpc/protocol';
 import { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
-import { CONFIG_OBJECT_ENV } from '../shared/config-env';
 import {
   STATE_SLICE_PATHS,
   sliceKey,
@@ -48,10 +18,8 @@ import {
 } from '../shared/ipc-contract';
 import type { ListPage } from '@wayang-ai/protocol';
 import type { MainLogger } from './logger';
-import { createLineSplitter } from './log-lines';
 
 const READY_TIMEOUT_MS = 30_000;
-const SHUTDOWN_GRACE_MS = 5_000;
 
 /** Host lifecycle phases (§2.9); `stopped` is the clean-quit terminal. */
 export type HostPhase = 'starting' | 'ready' | 'degraded' | 'restarting' | 'fatal' | 'stopped';
@@ -111,53 +79,18 @@ export interface ServerProcessHostDeps {
   backoff?: BackoffPolicy;
 }
 
-/**
- * One live server attachment: the forked utility child plus the client stack
- * wired to it (rpc, state store, supervisor) and its exit signal. Rebuilt
- * from scratch on every (re)boot — a resume is a full re-fork, never a
- * half-repaired connection.
- *
- * The wiring exists from the fork on; `store` and `supervisor` only once the
- * server reported ready (they need a live RPC). Until then they are undefined —
- * readers go through the phase-guarded accessors rather than trusting the
- * object's shape.
- */
-interface ServerWiring {
+export interface ServerWiring {
   child: UtilityProcess;
   rpc: RpcClient;
   /** Set when the boot reaches ready. */
   store: RemoteStateStore | undefined;
   exited: Promise<number | null>;
-  ready: { sessionId?: string; sessionDir?: string };
+  connection: ServerConnection;
+  revisions: Map<string, number>;
   /** Set when the boot reaches ready. */
   supervisor: RemoteSupervisor | undefined;
   /** Latest stderr tail (crash/timeout diagnostics). */
   stderrTail: () => string;
-}
-
-/**
- * Electron's message direction is asymmetric: parent→child delivers
- * MessageEvent-shaped events, but child→parent (UtilityProcess 'message')
- * delivers the payload directly. The port adapter speaks the MessageEvent
- * shape, so translate here — protocol stays shape-agnostic.
- */
-function asMessagePort(child: UtilityProcess): MessagePortLike {
-  const shims = new Map<(event: { data: unknown }) => void, (message: unknown) => void>();
-  return {
-    postMessage: (data) => child.postMessage(data),
-    addListener: (event, listener) => {
-      const shim = (message: unknown): void => listener({ data: message });
-      shims.set(listener, shim);
-      child.addListener(event, shim);
-    },
-    removeListener: (event, listener) => {
-      const shim = shims.get(listener);
-      if (shim) {
-        child.removeListener(event, shim);
-        shims.delete(listener);
-      }
-    },
-  };
 }
 
 export class ServerProcessHost {
@@ -165,7 +98,6 @@ export class ServerProcessHost {
   private readonly config: WayangConfig;
   private readonly onStatus: ServerProcessHostDeps['onStatus'];
   private readonly sendState: ServerProcessHostDeps['sendState'];
-  private readonly log: MainLogger;
   private readonly backoff: BackoffPolicy;
 
   private hostLog: MainLogger;
@@ -177,6 +109,7 @@ export class ServerProcessHost {
   private switching = false;
   /** Consecutive failed self-heal attempts; reset by a successful ready. */
   private attempts = 0;
+  private generation = 0;
   private readySessionId: string | undefined;
   private wiring: ServerWiring | null = null;
   /**
@@ -192,7 +125,6 @@ export class ServerProcessHost {
     this.config = deps.config;
     this.onStatus = deps.onStatus;
     this.sendState = deps.sendState;
-    this.log = deps.log;
     this.backoff = deps.backoff ?? DEFAULT_BACKOFF;
     this.hostLog = deps.log.child('host');
     this.serverLog = deps.log.child('server');
@@ -210,12 +142,12 @@ export class ServerProcessHost {
 
   /** Live client stack; undefined unless a boot reached ready. */
   get supervisor(): RemoteSupervisor | undefined {
-    return this.phase === 'ready' ? (this.wiring?.supervisor) : undefined;
+    return this.phase === 'ready' && !this.switching ? (this.wiring?.supervisor) : undefined;
   }
 
   /** Live RPC client (respondPermission forward); undefined unless ready. */
   get rpc(): RpcClient | undefined {
-    return this.phase === 'ready' ? (this.wiring?.rpc) : undefined;
+    return this.phase === 'ready' && !this.switching ? (this.wiring?.rpc) : undefined;
   }
 
   /** True while a user-initiated session switch is in flight. */
@@ -233,8 +165,9 @@ export class ServerProcessHost {
     this.setPhase('starting');
     this.hostLog.info('connecting', { ...this.options, session: this.options.session });
     try {
-      await this.boot(this.options.session, false);
+      await this.boot(this.options.session);
     } catch (err) {
+      if (this.stopping || this.switching) return;
       // Pre-ready crash / timeout: fatal, no blind retries (§2.9).
       const message = err instanceof Error ? err.message : String(err);
       this.enterFatal(message);
@@ -243,11 +176,7 @@ export class ServerProcessHost {
   }
 
   /**
-   * Session switch (§2.9 switch path): gracefully stop the current server
-   * (its session state is preserved and remains resumable), then boot with
-   * `sessionArg` (`new` for a fresh session, `resume:<id>` for a target).
-   * A user action — never degraded/fatal semantics, never counted against
-   * the self-heal backoff. Resolves once the new session is ready.
+   * Replace the active session over the existing connection.
    */
   async switchSession(sessionArg: string): Promise<void> {
     if (this.stopping) throw new Error('host is stopping');
@@ -256,24 +185,38 @@ export class ServerProcessHost {
       throw new Error(`cannot switch sessions from phase ${this.phase}`);
     }
     this.switching = true;
+    this.generation++;
     this.hostLog.info('switching session', { sessionArg });
     try {
-      // The victim's exit is owned by the graceful stop (swallowed above), so
-      // the current session's state is left intact on disk.
-      const victim = this.wiring;
-      if (victim) await this.gracefulStop(victim);
-      if (this.stopping) return;
-      this.setPhase('starting');
-      this.onStatus('connecting', `switching session (${sessionArg})`);
-      await this.boot(sessionArg, true);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      const failure = new Error(`session switch to ${sessionArg} failed: ${message}`);
-      this.enterFatal(failure.message);
-      throw failure;
+      const wiring = this.wiring;
+      if (!wiring) throw new Error('Server unavailable');
+      try {
+        await this.activate(wiring, sessionArg);
+      } catch (error) {
+        // Validation can leave the old session intact; recovery can fail after it was released.
+        if (this.wiring === wiring && !this.stopping) {
+          const progress = await wiring.rpc.request<{ stage: string }>(METHOD.HELLO);
+          if (progress.stage === 'configLoaded') {
+            wiring.store?.dispose();
+            wiring.store = undefined;
+            wiring.supervisor = undefined;
+            this.readySessionId = undefined;
+            this.onStatus('ready');
+          }
+        }
+        throw error;
+      }
     } finally {
       this.switching = false;
     }
+  }
+
+  async listSkills() {
+    const wiring = this.wiring;
+    if (!wiring || this.stopping) throw new Error('Skills 暂不可用');
+    const skills = await wiring.connection.listSkills();
+    if (wiring !== this.wiring) throw new Error('Skills 来源已切换');
+    return skills;
   }
 
   /** Full snapshot sweep over the subscribed slices (§2.7 getInitialState). */
@@ -282,13 +225,17 @@ export class ServerProcessHost {
     if (this.phase !== 'ready' || !wiring) {
       throw new Error(`no live server for a snapshot (phase: ${this.phase})`);
     }
+    if (!wiring.store) return {};
+    const store = wiring.store;
+    const revisions = new Map(wiring.revisions);
     const entries = await Promise.all(
       STATE_SLICE_PATHS.map(async ([target, path]) => {
         const res = await wiring.rpc.request<{ data: unknown }>(METHOD.GET_SNAPSHOT, { target, path });
         return [sliceKey(target, path), res.data] as const;
       }),
     );
-    return Object.fromEntries(entries);
+    if (this.wiring !== wiring || wiring.store !== store) throw new Error('Server changed during snapshot');
+    return Object.fromEntries(entries.filter(([key]) => revisions.get(key) === wiring.revisions.get(key)));
   }
 
   /**
@@ -311,6 +258,7 @@ export class ServerProcessHost {
       subscription.subscribers += 1;
     } else {
       const unsubscribe = store.subscribe('worker', 'conversation', (event) => {
+        if (this.wiring !== wiring || wiring.store !== store || this.switching) return;
         this.sendState({
           target: workerConversationTarget(workerId),
           path: 'conversation',
@@ -321,6 +269,7 @@ export class ServerProcessHost {
       this.workerConversations.set(workerId, subscription);
     }
     const page = await wiring.rpc.request<ListPage>(METHOD.LIST_READ, { list: { worker: workerId }, limit });
+    if (this.wiring !== wiring || wiring.store !== store || this.switching) throw new Error('Session changed during subscription');
     return { key: workerConversationKey(workerId), page };
   }
 
@@ -367,7 +316,8 @@ export class ServerProcessHost {
     this.stopping = true;
     this.hostLog.info('stopping server');
     const victim = this.wiring;
-    if (victim) await this.gracefulStop(victim);
+    this.wiring = null;
+    if (victim) await gracefulStop(victim);
     this.setPhase('stopped');
   }
 
@@ -385,51 +335,51 @@ export class ServerProcessHost {
     this.onStatus('crashed', detail);
   }
 
-  private async boot(sessionArg: string, replay: boolean): Promise<ServerWiring> {
-    const child = utilityProcess.fork(join(__dirname, 'utility-entry.js'), [
-      '--config', this.options.configPath,
-      '--data-dir', this.options.dataDir,
-      '--workspace-dir', this.options.workspaceDir,
-      // Explicit injection surface (§2.5): the utility entry turns these into
-      // StoragePaths / WorkspacePolicy for serverMain; the legacy pair above
-      // mirrors contract members so there is no second semantic source.
-      '--log-dir', this.options.logDir,
-      '--cache-dir', this.options.cacheDir,
-      '--default-worker-workspace', this.options.defaultWorkerWorkspace,
-      '--session', sessionArg,
-      '--log-level', this.options.logLevel,
-    ], {
-      stdio: 'pipe',
-      serviceName: 'wayang-server',
-      env: { ...process.env, [CONFIG_OBJECT_ENV]: JSON.stringify(this.config) },
+  private async activate(wiring: ServerWiring, sessionArg: string): Promise<void> {
+    const session = await wiring.rpc.request<{ sessionId: string }>(METHOD.ACTIVATE_SESSION,
+      sessionArg === 'new' ? { mode: 'new' } : { mode: 'resume', sessionId: sessionArg.slice(7) });
+    if (this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    wiring.store?.dispose();
+    for (const sub of this.workerConversations.values()) sub.unsubscribe();
+    this.workerConversations.clear();
+    wiring.revisions.clear();
+    const store = wiring.store = new RemoteStateStore(wiring.rpc);
+    const pending: StateUpdate[] = [];
+    let bound = false;
+    for (const [target, path] of STATE_SLICE_PATHS) {
+      store.subscribe(target, path, event => {
+        if (this.wiring !== wiring || wiring.store !== store || this.stopping) return;
+        const key = sliceKey(target, path);
+        wiring.revisions.set(key, (wiring.revisions.get(key) ?? 0) + 1);
+        const update = { target, path, data: event.data };
+        if (bound) this.sendState(update);
+        else pending.push(update);
+      }, { emitEmpty: true });
+    }
+    await store.initialized();
+    if (this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    wiring.supervisor = new RemoteSupervisor(wiring.rpc, store, this.options.workspaceDir, {
+      stop: () => gracefulStop(wiring),
     });
+    bound = true;
+    this.readySessionId = session.sessionId;
+    this.attempts = 0;
+    this.onStatus('ready', undefined, session.sessionId);
+    for (const update of pending) this.sendState(update);
+  }
 
-    // The wayang server logs to its log dir, so its stdio carries only fatal
-    // output — echo to the console and persist to main.log. The tail feeds
-    // crash/timeout diagnostics.
-    let stderrTail = '';
-    const stderrLines = createLineSplitter((line) => this.serverLog.error(line));
-    child.stderr?.setEncoding('utf-8');
-    child.stderr?.on('data', (chunk: string) => {
-      process.stderr.write(`[server] ${chunk}`);
-      stderrTail = (stderrTail + chunk).slice(-4000);
-      stderrLines(chunk);
+  private async boot(sessionArg: string): Promise<ServerWiring> {
+    const { child, io, exited, stderrTail } = forkServer(this.options, this.config, sessionArg, this.serverLog);
+    const revisions = new Map<string, number>();
+    let dead = false;
+    let reachedReady = false;
+    const connection = new ServerConnection(createStreamTransport(io.stdin, io.stdout), {
+      serverId: 'desktop-local', configOnly: true, timeoutMs: READY_TIMEOUT_MS,
+      onClose: () => {
+        if (reachedReady && !dead && this.wiring === wiring) child.kill();
+      },
     });
-    const stdoutLines = createLineSplitter((line) => this.serverLog.debug(line));
-    child.stdout?.setEncoding('utf-8');
-    child.stdout?.on('data', (chunk: string) => {
-      process.stdout.write(`[server] ${chunk}`);
-      stdoutLines(chunk);
-    });
-
-    // The UtilityProcess object is structurally a message port for our framing,
-    // modulo Electron's event-shape asymmetry (see asMessagePort).
-    const io = messagePortToStreams(asMessagePort(child));
-    const rpc = new RpcClient(createStreamTransport(io.stdin, io.stdout));
-
-    const exited = new Promise<number | null>((resolve) => {
-      child.once('exit', (code) => resolve(code));
-    });
+    const { rpc } = connection;
 
     // Register before awaiting ready so a quit racing the boot can still
     // reach (and stop) the freshly forked child. store/supervisor follow once
@@ -439,9 +389,9 @@ export class ServerProcessHost {
       rpc,
       store: undefined,
       exited,
-      ready: {},
+      connection, revisions,
       supervisor: undefined,
-      stderrTail: () => stderrTail,
+      stderrTail,
     };
     this.wiring = wiring;
     // Worker-conversation subscriptions belong to the server they were made
@@ -449,58 +399,46 @@ export class ServerProcessHost {
     for (const subscription of this.workerConversations.values()) subscription.unsubscribe();
     this.workerConversations.clear();
 
-    // A boot death before ready is owned by the boot promise (it rejects);
-    // the exit listener only self-heals exits of servers that HAD reached
-    // ready, and never the ones owned by stop/switch.
-    let reachedReady = false;
-    void exited.then((code) => {
-      if (this.stopping || this.switching) return;
-      if (!reachedReady) return;
+    void exited.then(code => {
+      dead = true;
+      connection.close(new Error(`server exited before becoming ready (code ${code}).`));
+      if (this.wiring !== wiring || this.stopping || !reachedReady) return;
+      this.wiring = null;
       this.onUnexpectedExit(wiring, code);
     });
 
-    const ready = await this.waitForReady(rpc, exited, wiring.stderrTail, child, this.options.logDir);
-    reachedReady = true;
-    wiring.ready = ready;
-    this.readySessionId = ready.sessionId;
-    this.attempts = 0;
-
-    this.hostLog.info('server ready', {
-      sessionId: ready.sessionId,
-      sessionDir: ready.sessionDir,
-      serverLog: join(ready.sessionDir ?? '', 'wayang.log'),
-    });
-    // The renderer status bar waits for this to show 已连接 — without it the
-    // connection stays "connecting" forever even though the server is up.
-    this.setPhase('ready');
-    this.onStatus('ready', undefined, ready.sessionId);
-
-    const store = new RemoteStateStore(rpc);
-    wiring.store = store;
-    const supervisor = new RemoteSupervisor(rpc, store, this.options.workspaceDir, {
-      stop: () => this.gracefulStop(wiring),
-    });
-    wiring.supervisor = supervisor;
-
-    for (const [target, path] of STATE_SLICE_PATHS) {
-      store.subscribe(target, path, (event) => {
-        this.sendState({ target, path, data: (event as { data?: unknown }).data });
-      });
-    }
-
-    // Snapshot replay after a resume/switch boot (§2.7 replay, one source):
-    // the SUBSCRIBE handshake already carries each path's current value, but
-    // a server-side null fires no event — a GET_SNAPSHOT sweep pushes every
-    // slice once more through the same wayang:state channel so the renderer
-    // converges on the resumed session's state.
-    if (replay) {
-      for (const [target, path] of STATE_SLICE_PATHS) {
-        void rpc.request<{ data: unknown }>(METHOD.GET_SNAPSHOT, { target, path })
-          .then((res) => this.sendState({ target, path, data: res.data }))
-          .catch(() => { /* server gone: the exit path takes over */ });
+    await connection.whenConfigured().catch(async error => {
+      await new Promise(resolve => setImmediate(resolve));
+      if (this.wiring === wiring) {
+        this.wiring = null;
+        if (!dead && error.cause?.phase === 'config') {
+          // A reported boot failure is followed by server-side cleanup and exit.
+          const timer = setTimeout(() => child.kill(), 5000);
+          timer.unref();
+          void exited.then(() => clearTimeout(timer));
+        } else if (!dead) {
+          child.kill();
+        }
       }
+      throw new Error(`${error.message}\n${stderrTail()}\nServer-side logs: ${join(this.options.logDir, 'wayang.log')}`);
+    });
+    if (dead || this.wiring !== wiring || this.stopping) throw new Error('Superseded server connection');
+    if (sessionArg.startsWith('resume:')) {
+      try {
+        await this.activate(wiring, sessionArg);
+      } catch (error) {
+        if (this.wiring === wiring) {
+          this.wiring = null;
+          await gracefulStop(wiring);
+        }
+        throw error;
+      }
+    } else {
+      this.readySessionId = undefined;
+      this.onStatus('ready');
     }
-
+    reachedReady = true;
+    this.setPhase('ready');
     return wiring;
   }
 
@@ -522,9 +460,10 @@ export class ServerProcessHost {
    */
   private async selfHeal(code: number | null, tail: string): Promise<void> {
     const sessionId = this.readySessionId as string;
+    const generation = this.generation;
     let lastFailure = '';
     for (;;) {
-      if (this.stopping || this.switching) return;
+      if (this.stopping || this.switching || generation !== this.generation) return;
       if (this.attempts >= this.backoff.maxAttempts) {
         this.enterFatal(
           `server exited again after ${this.attempts} restart attempts (code ${code})` +
@@ -540,16 +479,16 @@ export class ServerProcessHost {
         'reconnecting',
         `server exited (code ${code}) — resuming session ${sessionId} (attempt ${attempt}/${this.backoff.maxAttempts})`,
       );
-      this.wiring?.rpc.close();
+
 
       await this.delay(this.backoffDelayMs(attempt));
-      if (this.stopping || this.switching) return;
+      if (this.stopping || this.switching || generation !== this.generation) return;
       this.setPhase('restarting');
       try {
-        await this.boot(`resume:${sessionId}`, true);
+        await this.boot(`resume:${sessionId}`);
         return; // ready: the counter was reset inside boot.
       } catch (err) {
-        if (this.stopping || this.switching) return;
+        if (this.stopping || this.switching || generation !== this.generation) return;
         const message = err instanceof Error ? err.message : String(err);
         lastFailure = message;
         this.hostLog.warn('restart attempt failed', { attempt, error: message });
@@ -566,66 +505,5 @@ export class ServerProcessHost {
 
   private delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  private async gracefulStop(wiring: ServerWiring): Promise<void> {
-    try {
-      await Promise.race([
-        wiring.rpc.request(METHOD.SHUTDOWN),
-        new Promise((_r, reject) => setTimeout(() => reject(new Error('shutdown timeout')), SHUTDOWN_GRACE_MS)),
-      ]);
-    } catch {
-      /* fall through to exit wait / kill */
-    }
-    await Promise.race([
-      wiring.exited,
-      new Promise<number | null>((resolve) => {
-        setTimeout(() => {
-          wiring.child.kill();
-          resolve(null);
-        }, SHUTDOWN_GRACE_MS);
-      }),
-    ]);
-    wiring.rpc.close();
-  }
-
-  private waitForReady(
-    rpc: RpcClient,
-    exited: Promise<number | null>,
-    stderrTail: () => string,
-    child: UtilityProcess,
-    logDir: string,
-  ): Promise<{ sessionId?: string; sessionDir?: string }> {
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      let readyInfo: { sessionId?: string; sessionDir?: string } = {};
-      const finish = (err?: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (err) reject(err);
-        else resolve(readyInfo);
-      };
-      const timer = setTimeout(() => {
-        child.kill();
-        // The injected logDir (§2.5) is where the server's session log lands
-        // — point whoever reads this at both evidence sources (stderr tail +
-        // the log file).
-        finish(new Error(
-          `server did not become ready within ${READY_TIMEOUT_MS}ms.\n${stderrTail()}` +
-          `\nServer-side logs (if it booted): ${join(logDir, 'wayang.log')}`,
-        ));
-      }, READY_TIMEOUT_MS);
-      rpc.on(NOTIFY.READY, (params) => {
-        readyInfo = {
-          sessionId: typeof params.sessionId === 'string' ? params.sessionId : undefined,
-          sessionDir: typeof params.sessionDir === 'string' ? params.sessionDir : undefined,
-        };
-        finish();
-      });
-      void exited.then((code) => {
-        setImmediate(() => finish(new Error(`server exited before becoming ready (code ${code}).\n${stderrTail()}`)));
-      });
-    });
   }
 }

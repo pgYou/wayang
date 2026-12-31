@@ -3,7 +3,7 @@ import { ArrowDownIcon, Settings2Icon } from 'lucide-react';
 import { useConnectionStatus, useBusy, useCompacting, useCompactionQueued, usePendingInquiry, useContextUsage, useActiveWorkers, useAllTasks, useTasks } from '@/renderer/shared/lib/store';
 import { router } from '@/renderer/shared/lib/router';
 import { wayang } from '@/renderer/shared/lib/wayang-api';
-import { submitInput } from '@/renderer/shared/lib/session-lazy';
+import { beginNewSession, isLazyNewPending, submitInput } from '@/renderer/shared/lib/session-lazy';
 import { describeSendFailure, pendingOutbox } from '@/renderer/shared/lib/pending-outbox';
 import { AppHeader } from '@/renderer/shared/components/shared/app-header';
 import { ChatArea } from './chat-area';
@@ -55,7 +55,7 @@ export function ChatPage() {
 
   return (
     // skill 列表：composer 的 `/` 候选面板和用户气泡里的引用块共用（issue 128 2.6）。
-    <SkillCatalogProvider sessionKey={connection.sessionId}>
+    <SkillCatalogProvider sessionKey={connection.sessionId} phase={connection.phase}>
     <div className="flex h-full bg-background">
       {/* 左块：header + 对话区。worker 侧边页在它右边通到窗口顶，所以 header 只包住这一块。 */}
       <div className="relative flex min-w-0 flex-1 flex-col">
@@ -99,6 +99,7 @@ export function ChatPage() {
                     // issue #158 §2.1：同步生成 UUID 并写入本地待发表——正文在第一次异步等待前上屏；
                     // 点击时的 busy/compacting 只决定这条消息的初始展示（待处理分区还是普通尾部行）。
                     // 条目归当前视图/会话身份（懒创建期是本地视图 id），ChatArea 按身份过滤。
+                    if (!connection.sessionId && !isLazyNewPending()) beginNewSession();
                     const uuid = crypto.randomUUID();
                     pendingOutbox.add({ uuid, text, queued: busy || compacting, scope: pendingOutbox.scopeFor(connection.sessionId) });
                     // 发送失败（rejected / conflict / unknown）——审查追加，维护者简化设计「发失败能不能把

@@ -38,6 +38,7 @@ export class LoopbackServer {
   /** Config hot-update RPCs (§2.4 eight fine-grained methods) as received. */
   readonly updateRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   shutdownRequests = 0;
+  snapshotGate?: Promise<void>;
   /** Manual compaction requests (issue 128), as received. */
   compactionRequests = 0;
   /** When set, perform_compaction answers only once this resolves (a compaction that is still running / queued). */
@@ -84,6 +85,18 @@ export class LoopbackServer {
 
     const io = messagePortToStreams(serverPort);
     this.rpc = new RpcServer(createStreamTransport(io.stdin, io.stdout));
+    this.rpc.register(METHOD.HELLO, () => ({
+      protocolVersion: 1, serverVersion: '1', serverId: 'desktop-local', instanceId: this.sessionId,
+      stage: 'initiated', capabilities: Object.values(METHOD),
+    }));
+    this.rpc.register(METHOD.ACTIVATE_SESSION, p => {
+      if (String(p.sessionId).startsWith('missing')) throw new Error('unknown session ' + p.sessionId);
+      return { sessionId: p.sessionId ?? this.sessionId };
+    });
+    this.rpc.register(METHOD.LIST_SESSIONS, () => [{
+      sessionId: 'target-1', title: 'help me ship the desktop app', createdAt: 1730000000000, lastActiveAt: 1730000100000,
+    }]);
+    this.rpc.register(METHOD.LIST_SKILLS, () => [{ name: 'deploy', description: 'Deploy the release' }]);
     this.rpc.register(METHOD.SUBSCRIBE, (params) => {
       this.subscribeRequests.push({
         target: String(params.target),
@@ -101,7 +114,8 @@ export class LoopbackServer {
       this.unsubscribeRequests.push(String(params.subscriptionId));
       return {};
     });
-    this.rpc.register(METHOD.GET_SNAPSHOT, (params) => {
+    this.rpc.register(METHOD.GET_SNAPSHOT, async (params) => {
+      await this.snapshotGate;
       this.snapshotRequests.push({ target: String(params.target), path: String(params.path) });
       return { data: { fixture: true, target: params.target, path: params.path } };
     });
@@ -155,9 +169,13 @@ export class LoopbackServer {
     this.rpc.notify(NOTIFY.STATE_EVENT, { subscriptionId, target, path, data, ...(workerId !== undefined && { workerId }) });
   }
 
-  /** Announce readiness; a null id reproduces an id-less ready frame. */
+  notifyConfigured(): void {
+    this.rpc.notify(NOTIFY.READY, { stage: 'configLoaded', instanceId: this.sessionId });
+  }
+
   notifyReady(sessionId: string | null = this.sessionId): void {
-    const params: Record<string, unknown> = { sessionDir: `/sessions/${this.sessionId}` };
+    this.notifyConfigured();
+    const params: Record<string, unknown> = { stage: 'sessionStarted', instanceId: this.sessionId, workspaceDir: '/ws', sessionDir: `/sessions/${this.sessionId}` };
     if (sessionId !== null) params.sessionId = sessionId;
     this.rpc.notify(NOTIFY.READY, params);
   }

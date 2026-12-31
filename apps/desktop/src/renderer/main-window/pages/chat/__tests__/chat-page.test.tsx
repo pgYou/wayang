@@ -76,6 +76,7 @@ describe('ChatPage — worker panel', () => {
     };
     container = document.createElement('div');
     document.body.appendChild(container);
+    wayangStore.applyStatus({ phase: 'ready', sessionId: 'active-session' });
     root = createRoot(container);
     // 草稿在 UI store 里：页面必须包在 StoreProvider 里渲染（与 App.tsx 的接线一致）。
     act(() => {

@@ -21,10 +21,7 @@ import { parseConfigUpdateRequest, type ConfigUpdateResult } from '@wayang-ai/pr
 import { METHOD, type SubmitInputResult } from '@wayang-ai/protocol/rpc/protocol';
 import type { RpcClient } from '@wayang-ai/protocol/rpc/rpc-client';
 import type { RemoteSupervisor } from '@wayang-ai/core/client/remote-supervisor';
-import { listSessions, getSession, sessionDisplayTitle, type SessionMeta } from '@wayang-ai/core/infra/session-helpers';
 import { applyConfigUpdate, ConfigUpdateService } from '@wayang-ai/core/services/config/config-update';
-import { SkillRegistry } from '@wayang-ai/core/services/skills/registry';
-import { resolveSkillDirs } from '@wayang-ai/core/services/skills/skill-dir';
 import {
   IPC,
   IPC_INVOKE_CHANNELS,
@@ -144,14 +141,8 @@ export class SessionService {
   }
 
   /** Session index (§4.2 工作项⑤): core's conversation index, time + summary. */
-  listSessions(): SessionIndexEntry[] {
-    const metas = listSessions(this.deps.options.dataDir);
-    return metas.map((meta: SessionMeta) => ({
-      sessionId: meta.sessionId,
-      title: sessionDisplayTitle(meta),
-      createdAt: meta.createdAt,
-      lastActiveAt: meta.lastActiveAt,
-    }));
+  listSessions(): Promise<SessionIndexEntry[]> {
+    return this.requireRpc().request(METHOD.LIST_SESSIONS);
   }
 
   /** New session (§2.2): graceful stop → fresh boot. */
@@ -164,10 +155,6 @@ export class SessionService {
   /** Switch to a target session (§2.2): validated, then `resume:<id>` boot. */
   async switchSession(sessionId: string): Promise<{ sessionId: string }> {
     const host = this.requireHost();
-    const found = getSession(this.deps.options.dataDir, sessionId);
-    if (!found) {
-      throw new Error(`unknown session ${sessionId} — nothing to switch to under ${this.deps.options.dataDir}`);
-    }
     await host.switchSession(`resume:${sessionId}`);
     return { sessionId: this.requireSessionId() };
   }
@@ -309,17 +296,11 @@ export class SessionService {
     return { applied: plan.ops.map((op) => op.method), restartRequired: plan.restartRequired, booted: false };
   }
 
-  /**
-   * skill 列表（issue 128 2.6）：和 Supervisor 建注册表用同一个函数、同一组入参，列出来的
-   * 就是 agent 能加载的。不经过 server，所以懒新会话在首条消息之前也能回答。
-   */
   async listSkills(): Promise<ListSkillsResult> {
-    const envelope = await this.configStore().load();
-    const dirs = resolveSkillDirs(this.deps.options.dataDir, this.deps.options.workspaceDir, envelope?.wayangConfig.skillsDirs);
-    const skills = new SkillRegistry(dirs)
-      .list()
-      .map(({ name, description }) => ({ name, description }));
-    skills.sort((a, b) => a.name.localeCompare(b.name));
+    const host = this.host;
+    if (!host) throw new Error('Skills 暂不可用');
+    const skills = await host.listSkills();
+    if (this.host !== host) throw new Error('Skills 来源已切换');
     return { skills };
   }
 
@@ -344,7 +325,7 @@ export class SessionService {
    * take effect here): graceful stop (session preserved) → re-read envelope →
    * resume the CURRENT session with the new config.
    */
-  async restartServer(): Promise<{ sessionId: string }> {
+  async restartServer(): Promise<{ sessionId?: string }> {
     const host = this.requireHost();
     const sessionId = host.currentSessionId;
     const envelope = await this.configStore().load();
@@ -363,7 +344,7 @@ export class SessionService {
     } catch (err) {
       throw new Error(`重启失败：${err instanceof Error ? err.message : String(err)}`);
     }
-    return { sessionId: this.requireSessionId() };
+    return { sessionId: nextHost.currentSessionId };
   }
 
   private emitStatus(status: ConnectionStatus): void {
@@ -396,6 +377,7 @@ export class SessionService {
     // structured outcome (or refusal kind) back to the renderer. Same RPC
     // method as every other client.
     typedHandle(IPC.sendInput, router, async ([text, uuid]) => {
+      if (!this.requireHost().currentSessionId) await this.newSession();
       const rpc = this.requireRpc();
       if (uuid === undefined) {
         await rpc.request(METHOD.SUBMIT_INPUT, { text });

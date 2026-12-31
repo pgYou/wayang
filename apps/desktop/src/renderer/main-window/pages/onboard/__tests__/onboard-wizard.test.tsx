@@ -210,6 +210,7 @@ describe('OnboardWizard', () => {
     expect(queryByTestId('model-add-dialog')).not.toBeNull();
     typeInto(controlFor('显示名称'), 'fast');
     typeInto(controlFor('模型 ID'), 'gpt-x');
+    act(() => { controlFor('模型 ID').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
     await submitDialog();
     await settle();
     expect(openDialog()).toBeNull();
@@ -307,6 +308,7 @@ describe('OnboardWizard', () => {
     act(() => root!.render(<Harness initial={initial} onComplete={vi.fn()} onCancel={vi.fn()} />));
     click(rowButton('model-edit', 'main'));
     typeInto(controlFor('模型 ID'), 'glm-5.4');
+    act(() => { controlFor('模型 ID').dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
     // Advance notice: the model ID changes, so both roles bound to it swap to what the
     // new model remembers — nothing yet, i.e. cleared.
     expect(byTestId('model-role-settings-notice').textContent).toContain('Controller、Puppet');

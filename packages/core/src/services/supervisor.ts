@@ -15,6 +15,7 @@ import type { ControllerReadLimit } from './agents/utils/turn-read-budget';
 
 /** Parameters for Supervisor initialization. */
 export interface SupervisorOptions {
+  skills?: SkillRegistry;
   config: WayangConfig;
   workspaceDir: string;
   logLevel?: string;
@@ -146,88 +147,95 @@ export class Supervisor {
     this.sessionLock = new SessionLock(this.sessionManager.sessionDir);
     const lockResult = this.sessionLock.acquire();
 
-    // Deployment facts (design 4.2): host-injected values win; the CLI
-    // defaults assign the just-resolved session dir / the launch workspace.
-    // Nothing here derives a parent from a child path — reverse derivation is
-    // banned in core.
-    const paths: SystemContextPaths = {
-      storage: resolveSessionStoragePaths(dataDir ?? '', this.sessionManager.sessionDir, options.storagePaths),
-      workspace: resolveSessionWorkspacePolicy(dataDir ?? '', workspaceDir, options.workspacePolicy),
-    };
+    let context: SystemContext | undefined;
+    try {
+      // Deployment facts (design 4.2): host-injected values win; the CLI
+      // defaults assign the just-resolved session dir / the launch workspace.
+      // Nothing here derives a parent from a child path — reverse derivation is
+      // banned in core.
+      const paths: SystemContextPaths = {
+        storage: resolveSessionStoragePaths(dataDir ?? '', this.sessionManager.sessionDir, options.storagePaths),
+        workspace: resolveSessionWorkspacePolicy(dataDir ?? '', workspaceDir, options.workspacePolicy),
+      };
 
-    // Create system context (logger, providers, hooks, abort controller)
-    this.ctx = new SystemContext(
-      config,
-      this.sessionManager.sessionId,
-      this.sessionManager.sessionDir,
-      logLevel,
-      paths,
-    );
-
-    // ctx.persistence exists from here on: build the session state on it. A new
-    // session's first meta write happens in bind (the directory itself was
-    // created by the lock above); a resumed session writes nothing until restore().
-    this.sessionManager.bind(this.ctx.persistence, workspaceDir);
-
-    if (lockResult.staleTakeover) {
-      // The previous owner died without releasing (SIGKILL, power loss). We
-      // replaced its lock after the heartbeat expired — worth warning about,
-      // since that session's last run ended abnormally.
-      this.ctx.logger.warn(
-        { sessionDir: this.sessionManager.sessionDir },
-        'Took over a stale session lock left by an abnormally terminated process',
+      // Create system context (logger, providers, hooks, abort controller)
+      this.ctx = context = new SystemContext(
+        config,
+        this.sessionManager.sessionId,
+        this.sessionManager.sessionDir,
+        logLevel,
+        paths,
       );
+
+      // ctx.persistence exists from here on: build the session state on it. A new
+      // session's first meta write happens in bind (the directory itself was
+      // created by the lock above); a resumed session writes nothing until restore().
+      this.sessionManager.bind(this.ctx.persistence, workspaceDir);
+
+      if (lockResult.staleTakeover) {
+        // The previous owner died without releasing (SIGKILL, power loss). We
+        // replaced its lock after the heartbeat expired — worth warning about,
+        // since that session's last run ended abnormally.
+        this.ctx.logger.warn(
+          { sessionDir: this.sessionManager.sessionDir },
+          'Took over a stale session lock left by an abnormally terminated process',
+        );
+      }
+
+      this.ctx.logger.info(
+        { controllerEndpoint: this.ctx.controllerModel.baseURL, controllerModel: this.ctx.controllerModel.modelName },
+        'Provider config',
+      );
+
+      // Create services
+      this.signalQueue = new SignalQueue(this.ctx);
+
+      // Shared skill registry (global + project + config dirs). The global dir
+      // lives under the wayang DATA dir (follows `--wayang-root`), not the
+      // process home.
+      this.skills = options.skills ?? new SkillRegistry(
+        resolveSkillDirs(this.ctx.storagePaths.dataDir, workspaceDir, config.skillsDirs),
+        this.ctx.logger,
+      );
+
+      // Workspace accumulation: a task accepted for a workspace the session has
+      // not touched yet is appended to `meta.workspaces` (idempotent by canonical
+      // path). Without this, only SessionManager.create ever wrote the list, so a
+      // session that dispatched into a second directory could not be found by
+      // `getLatestSessionForWorkspace` and the picker showed a single workspace.
+      this.engine = new TaskExecuteEngine(this.ctx, this.signalQueue, this.skills, {
+        onTaskWorkspace: (workspace) => {
+          this.sessionManager.addWorkspace(workspace);
+        },
+      });
+      this.controllerAgent = ControllerAgent.create({
+        ctx: this.ctx,
+        model: this.ctx.controllerModel,
+        config,
+        engine: this.engine,
+        signalQueue: this.signalQueue,
+        skills: this.skills,
+        // Read budget contract (issue #122 §2.5): verbatim pass-through; unset
+        // lets the agent assembly apply core's default.
+        controllerReadLimit: options.controllerReadLimit,
+      });
+
+      this.controllerLoop = new ControllerLoop(
+        this.ctx,
+        this.signalQueue,
+        this.controllerAgent,
+        {
+          getRunningCount: () => this.engine.getRunningCount(),
+          getActiveWorkers: () => this.engine.getActiveWorkers(),
+          getPendingCount: () => this.engine.list('pending').length,
+          getWorkerActivity: (workerId: string) => this.engine.getWorkerActivity(workerId),
+        },
+      );
+    } catch (error) {
+      this.sessionLock.release();
+      void context?.closeLogger().catch(() => {});
+      throw error;
     }
-
-    this.ctx.logger.info(
-      { controllerEndpoint: this.ctx.controllerModel.baseURL, controllerModel: this.ctx.controllerModel.modelName },
-      'Provider config',
-    );
-
-    // Create services
-    this.signalQueue = new SignalQueue(this.ctx);
-
-    // Shared skill registry (global + project + config dirs). The global dir
-    // lives under the wayang DATA dir (follows `--wayang-root`), not the
-    // process home.
-    this.skills = new SkillRegistry(
-      resolveSkillDirs(this.ctx.storagePaths.dataDir, workspaceDir, config.skillsDirs),
-      this.ctx.logger,
-    );
-
-    // Workspace accumulation: a task accepted for a workspace the session has
-    // not touched yet is appended to `meta.workspaces` (idempotent by canonical
-    // path). Without this, only SessionManager.create ever wrote the list, so a
-    // session that dispatched into a second directory could not be found by
-    // `getLatestSessionForWorkspace` and the picker showed a single workspace.
-    this.engine = new TaskExecuteEngine(this.ctx, this.signalQueue, this.skills, {
-      onTaskWorkspace: (workspace) => {
-        this.sessionManager.addWorkspace(workspace);
-      },
-    });
-    this.controllerAgent = ControllerAgent.create({
-      ctx: this.ctx,
-      model: this.ctx.controllerModel,
-      config,
-      engine: this.engine,
-      signalQueue: this.signalQueue,
-      skills: this.skills,
-      // Read budget contract (issue #122 §2.5): verbatim pass-through; unset
-      // lets the agent assembly apply core's default.
-      controllerReadLimit: options.controllerReadLimit,
-    });
-
-    this.controllerLoop = new ControllerLoop(
-      this.ctx,
-      this.signalQueue,
-      this.controllerAgent,
-      {
-        getRunningCount: () => this.engine.getRunningCount(),
-        getActiveWorkers: () => this.engine.getActiveWorkers(),
-        getPendingCount: () => this.engine.list('pending').length,
-        getWorkerActivity: (workerId: string) => this.engine.getWorkerActivity(workerId),
-      },
-    );
   }
 
   // --- Lifecycle ---

@@ -11,7 +11,7 @@ import type { SendInputResult } from '@/shared/ipc-contract';
  * 「新对话」——它取自首条 user 消息）；不触碰 server。
  *
  * `submitInput`：所有用户输入的统一入口。pending 时先 `newSession`
- * （main 侧 graceful stop → fresh boot）+ `rehydrate`（空快照确认），
+ * （复用已连接的 Server）+ `rehydrate`（空快照确认），
  * 再 `sendInput`。失败时重新置回 pending（下次输入重试创建）。
  *
  * 本地待发表的身份跟着视图走（issue #158）：懒创建期是本地视图 id，会话
@@ -19,6 +19,7 @@ import type { SendInputResult } from '@/shared/ipc-contract';
  */
 
 let lazyNewPending = false;
+let activation: Promise<void> | undefined;
 
 /** 进入懒新会话态：本地清空，server 不动。 */
 export function beginNewSession(): void {
@@ -46,19 +47,17 @@ export function cancelLazyNewSession(): void {
  * `uuid`（issue #158）由调用方在点击时同步生成，随请求一起发出；返回结构化接收结果。
  */
 export async function submitInput(text: string, uuid?: string): Promise<SendInputResult> {
-  if (lazyNewPending) {
-    lazyNewPending = false;
-    try {
+  if (lazyNewPending && !activation) {
+    activation = (async () => {
       const { sessionId } = await wayang.newSession();
-      await wayangStore.rehydrate();
-      // rehydrate 之后 store 的会话身份已是新会话，此时改绑：待发项从本地视图 id
-      // 换到会话 id，ChatArea 的过滤键同步变化，不闪。
-      pendingOutbox.bindLocalView(sessionId);
-    } catch (err) {
-      // 创建失败：不吞错重置标记，让下一次输入重试；本次输入随异常上抛。
-      lazyNewPending = true;
-      throw err;
-    }
+      try {
+        await wayangStore.rehydrate();
+      } finally {
+        pendingOutbox.bindLocalView(sessionId);
+        lazyNewPending = false;
+      }
+    })().finally(() => { activation = undefined; });
   }
+  await activation;
   return wayang.sendInput(text, uuid);
 }

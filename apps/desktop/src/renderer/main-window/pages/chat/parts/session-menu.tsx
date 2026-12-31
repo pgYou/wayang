@@ -155,6 +155,9 @@ export function SessionMenu({ disabled }: SessionMenuProps) {
                     {entry.sessionId === selected?.sessionId && <Badge className="ml-auto">已选中</Badge>}
                   </span>
                   <span className="text-xs text-muted-foreground">
+                    {entry.preview?.map((message, index) => (
+                      <span className="line-clamp-1" key={index}>{message.role === 'user' ? '你' : '助手'}：{message.text}</span>
+                    ))}
                     最近活跃 {formatTime(entry.lastActiveAt)} · 创建于 {formatTime(entry.createdAt)}
                   </span>
                 </button>

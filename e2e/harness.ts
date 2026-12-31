@@ -129,9 +129,13 @@ export async function setupE2E(script: ScriptEntry[], options: E2EOptions = {}):
   const transport = createStreamTransport(child.stdout! as never, child.stdin! as never);
   const client = new RpcClient(transport);
   const store = new RemoteStateStore(client);
-
-  const ready = new Promise<Record<string, unknown>>((resolve) => {
-    client.on(NOTIFY.READY, (params) => resolve(params));
+  const target = options.session?.startsWith('resume:')
+    ? { mode: 'resume', sessionId: options.session.slice(7) }
+    : { mode: 'new' };
+  const ready = new Promise<Record<string, unknown>>((resolve, reject) => {
+    client.on(NOTIFY.READY, params => {
+      if (params.stage === 'configLoaded') client.request<Record<string, unknown>>(METHOD.ACTIVATE_SESSION, target).then(resolve, reject);
+    });
   });
   const readyParams = await Promise.race([
     ready,

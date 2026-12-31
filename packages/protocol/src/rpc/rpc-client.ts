@@ -61,7 +61,7 @@ export class RpcClient {
     });
   }
 
-  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> {
+  request<T = unknown>(method: string, params?: Record<string, unknown>, onResponse?: (value: T) => void): Promise<T> {
     // Once the channel is gone no reply can ever arrive, and `send` silently
     // drops frames on a closed transport — reject immediately instead of
     // leaving the caller waiting forever.
@@ -71,7 +71,13 @@ export class RpcClient {
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
-        resolve: (v) => resolve(v as T),
+        resolve: (v) => {
+          // Register subscriptions before the codec dispatches the next frame.
+          try {
+            onResponse?.(v as T);
+            resolve(v as T);
+          } catch (err) { reject(err); }
+        },
         reject,
       });
       this.transport.send({ id, method, params });
@@ -95,6 +101,7 @@ export class RpcClient {
   }
 
   close(): void {
+    this.notificationHandlers.clear();
     this.transport.close();
   }
 
@@ -121,6 +128,8 @@ export class RpcClient {
 export interface RemoteSubscribeOptions {
   /** For the `worker` target: which worker instance's state. */
   workerId?: string;
+  /** A reconnecting view must clear its previous value even when the path is unset. */
+  emitEmpty?: boolean;
   /** For a list field: how many entries the opening tail page carries. */
   limit?: number;
 }
@@ -136,6 +145,7 @@ interface SubscriptionEntry {
   listeners: Set<(event: StateEvent) => void>;
   /** Guard against subscribe responses arriving after local teardown. */
   settled: boolean;
+  ready?: Promise<void>;
 }
 
 /** Owns all remote subscriptions of one client, keyed by target:path. */
@@ -143,8 +153,15 @@ export class RemoteStateStore {
   private entries = new Map<string, SubscriptionEntry>();
   private byId = new Map<string, SubscriptionEntry>();
 
+  private readonly offEvents: () => void;
+
+  dispose(): void {
+    this.offEvents();
+    for (const [key, entry] of this.entries) this.teardown(entry, key);
+  }
+
   constructor(private readonly rpc: RpcClient) {
-    rpc.on(NOTIFY.STATE_EVENT, (params) => {
+    this.offEvents = rpc.on(NOTIFY.STATE_EVENT, (params) => {
       const entry = this.byId.get(String(params.subscriptionId));
       if (!entry) return;
       entry.data = params.data;
@@ -160,13 +177,18 @@ export class RemoteStateStore {
     options: RemoteSubscribeOptions = {},
   ): () => void {
     const key = subscriptionKey(target, path, options);
-    let entry = this.entries.get(key);
-    if (!entry) {
-      entry = { subscriptionId: '', target, path, options, key, data: undefined, listeners: new Set(), settled: false };
-      this.entries.set(key, entry);
-      this.connect(entry, key);
-    }
+    const existing = this.entries.get(key);
+    const entry: SubscriptionEntry = existing ?? {
+      subscriptionId: '', target, path, options, key, data: undefined, listeners: new Set(), settled: false,
+    };
     entry.listeners.add(callback);
+    if (!existing) {
+      this.entries.set(key, entry);
+      entry.ready = this.connect(entry, key);
+      void entry.ready.catch(() => {
+        this.teardown(entry, key);
+      });
+    }
     return () => {
       entry.listeners.delete(callback);
       if (entry.listeners.size === 0) this.teardown(entry, key);
@@ -177,21 +199,28 @@ export class RemoteStateStore {
     return this.entries.get(subscriptionKey(target, path, options))?.data;
   }
 
-  private connect(entry: SubscriptionEntry, key: string): void {
-    this.rpc
+  async initialized(): Promise<void> {
+    await Promise.all([...this.entries.values()].map(entry => entry.ready));
+  }
+
+  private async connect(entry: SubscriptionEntry, key: string): Promise<void> {
+    await this.rpc
       .request<{ subscriptionId: string; data: unknown }>(METHOD.SUBSCRIBE, {
         target: entry.target,
         path: entry.path,
         ...(entry.options.workerId !== undefined && { workerId: entry.options.workerId }),
         ...(entry.options.limit !== undefined && { limit: entry.options.limit }),
-      })
-      .then((res) => {
+      }, (res) => {
         // Local listeners may have gone away (or a retry happened) while in flight.
-        if (this.entries.get(key) !== entry || !res?.subscriptionId) return;
+        if (!res?.subscriptionId || !('data' in res)) throw new Error('Invalid subscribe response');
+        if (this.entries.get(key) !== entry) {
+          void this.rpc.request(METHOD.UNSUBSCRIBE, { subscriptionId: res.subscriptionId }).catch(() => {});
+          return;
+        }
         entry.subscriptionId = res.subscriptionId;
         entry.settled = true;
         this.byId.set(res.subscriptionId, entry);
-        // null is the server's encoding of "path not set" — nothing to apply.
+        // null encodes an unset path.
         if (res.data !== null && res.data !== undefined) {
           entry.data = res.data;
         }
@@ -199,18 +228,15 @@ export class RemoteStateStore {
           this.teardown(entry, key);
           return;
         }
-        if (entry.data !== undefined) {
+        if (entry.data !== undefined || entry.options.emitEmpty) {
           const event: StateEvent = { type: 'set', path: entry.path, data: entry.data, prev: undefined };
           for (const listener of entry.listeners) listener(event);
         }
-      })
-      .catch(() => {
-        // Failed subscription: drop so a later subscribe attempt can retry.
-        if (this.entries.get(key) === entry) this.entries.delete(key);
       });
   }
 
   private teardown(entry: SubscriptionEntry, key: string): void {
+    if (this.entries.get(key) !== entry) return;
     this.entries.delete(key);
     if (!entry.settled || !entry.subscriptionId) return;
     this.byId.delete(entry.subscriptionId);

@@ -202,7 +202,8 @@ async function run(scenario: Scenario, name: string, workers: number, cpuProfile
   const serverIn = new PassThrough();
   const serverOut = new PassThrough();
   const client = new RpcClient(createStreamTransport(serverOut, serverIn));
-  const ready = new Promise<void>((resolve) => client.on(NOTIFY.READY, () => resolve()));
+  client.on('ready', p => { if (p.stage === 'configLoaded') void client.request('activate_session', { mode: 'new' }); });
+  const ready = new Promise<void>((resolve) => client.on(NOTIFY.READY, (p) => p.stage === 'sessionStarted' && resolve()));
   void runWayangServer(
     { config, dataDir, workspaceDir, session: { mode: 'new' }, logLevel: 'silent' },
     { stdin: serverIn, stdout: serverOut },
