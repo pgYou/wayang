@@ -18,9 +18,9 @@ import { MarkdownContent } from '../markdown/markdown-content';
 import { useComposerHeight } from './use-composer-height';
 
 interface AskPanelProps {
-  /** The pending ask_user_question call; the question on screen is `questions[index]`. */
+  /** The pending ask_user_question call. */
   pending: PendingInquiry;
-  /** One answer for the question on screen — typed, picked, or `[SKIPPED]`. */
+  /** Called once per question, in order, when the last one is answered or the panel is closed. */
   onAnswer: (answer: string) => void;
 }
 
@@ -41,20 +41,40 @@ function defaultIndexAmong(values: string[], defaultValue: string | undefined): 
 
 /**
  * ask_user_question 的回答面板：占输入栏的位置（fixed 在 sender 区域，不受滚动影响），
- * 一次调用里的多道题逐题显示。右上角是进度和关闭；关闭 = 剩下的题全部跳过。
+ * 一次调用里的多道题逐题显示。右上角是进度和关闭；关闭 = 已答的照送、剩余全部跳过。
  * 选项竖排、一整行一个，select 的最后一项固定是「其他（自行输入）」。
+ * 答案先暂存在本地，答完最后一题才一次性按序送出：core 的 resolveInquiry 只进不退，
+ * 送出即不可改，所以「上一步」回改只能在送出前提供。
  * 面板高度和 Composer 走同一套测量（useComposerHeight）：对话列表底部留白据此算。
  */
 export function AskPanel({ pending, onAnswer }: AskPanelProps) {
-  const question = pending.questions[pending.index];
-  const total = pending.questions.length;
+  const { questions } = pending;
+  const total = questions.length;
+  const [answers, setAnswers] = useState<string[]>([]);
+  // 换题全由本地驱动：送出前 pending.index 一直是 0，面板随 pendingInquiry 置 null 卸载，新一轮自然从 0 起。
+  const [viewIndex, setViewIndex] = useState(0);
   // ref 回调：面板渲染出来就 observe，卸下就 disconnect（question 为空时不渲染，ref 收到 null）。
   const panelHeightRef = useComposerHeight();
+  const question = questions[viewIndex];
   if (!question) return null;
 
-  // 关闭 = 剩下的题（含当前这题）全部跳过。答案一题一送、按顺序到达。
+  const send = (final: string[]): void => {
+    for (const answer of final) onAnswer(answer);
+  };
+  // 答完最后一题才送：此前都只是改本地暂存（重答即覆盖）。
+  const answerLocal = (answer: string): void => {
+    const next = [...answers];
+    next[viewIndex] = answer;
+    if (viewIndex + 1 < total) {
+      setAnswers(next);
+      setViewIndex(viewIndex + 1);
+      return;
+    }
+    send(next);
+  };
+  // controller 要收齐每题一条才 settle：没答的（含当前题）补 [SKIPPED]。
   const skipRest = (): void => {
-    for (let i = pending.index; i < total; i += 1) onAnswer(INQUIRE_SKIPPED_ANSWER);
+    send(questions.map((_, i) => answers[i] ?? INQUIRE_SKIPPED_ANSWER));
   };
 
   return (
@@ -68,29 +88,39 @@ export function AskPanel({ pending, onAnswer }: AskPanelProps) {
         <div className="flex items-center gap-2">
           <Badge>需要你回答</Badge>
           <span data-testid="ask-progress" className="font-mono text-xs text-muted-foreground">
-            {pending.index + 1}/{total}
+            {viewIndex + 1}/{total}
           </span>
           <IconButton label="跳过剩余问题并关闭" data-testid="ask-close" className="ml-auto" onClick={skipRest}>
             <XIcon />
           </IconButton>
         </div>
         {/* 换题即重挂：输入态、焦点都不跨题残留。 */}
-        <AskQuestion key={pending.index} question={question} onAnswer={onAnswer} onSkip={() => onAnswer(INQUIRE_SKIPPED_ANSWER)} />
+        <AskQuestion
+          key={viewIndex}
+          question={question}
+          onAnswer={answerLocal}
+          onSkip={() => answerLocal(INQUIRE_SKIPPED_ANSWER)}
+          onBack={viewIndex > 0 ? () => setViewIndex(viewIndex - 1) : undefined}
+        />
       </div>
     </div>
   );
 }
 
-function AskQuestion({ question, onAnswer, onSkip }: { question: InquireQuestion; onAnswer: (answer: string) => void; onSkip: () => void }) {
-  // Esc 跳过当前题：焦点落在面板里任意控件上时都生效。
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    onSkip();
-  };
-
+function AskQuestion({
+  question,
+  onAnswer,
+  onSkip,
+  onBack,
+}: {
+  question: InquireQuestion;
+  onAnswer: (answer: string) => void;
+  onSkip: () => void;
+  /** Only from the second question on — there is nothing to go back to on the first. */
+  onBack?: () => void;
+}) {
   return (
-    <div className="flex flex-col gap-3" onKeyDown={onKeyDown}>
+    <div className="flex flex-col gap-3">
       {/* controller 写的问题里常有加粗、代码、列表，按 Markdown 渲染。 */}
       <div data-testid="ask-question" className="text-sm">
         <MarkdownContent content={question.message} />
@@ -104,7 +134,12 @@ function AskQuestion({ question, onAnswer, onSkip }: { question: InquireQuestion
       {question.type === 'select' && <SelectChoices question={question} onAnswer={onAnswer} />}
       {question.type === 'text' && <FreeInput submit={onAnswer} initial={question.default} />}
 
-      <div>
+      <div className="flex items-center gap-2">
+        {onBack && (
+          <Button variant="ghost" size="sm" data-testid="ask-back" onClick={onBack}>
+            上一步
+          </Button>
+        )}
         <Button variant="ghost" size="sm" data-testid="ask-skip" onClick={onSkip}>
           跳过
         </Button>
@@ -113,7 +148,7 @@ function AskQuestion({ question, onAnswer, onSkip }: { question: InquireQuestion
   );
 }
 
-/** 一竖排选项行：点一行即作答；`default` 指向的那行用灰底标出并获得焦点（Enter 即选）。 */
+/** 一竖排选项行：点一行即作答；`default` 指向的那行用灰底标出。 */
 function OptionList({
   values,
   defaultValue,
@@ -132,12 +167,16 @@ function OptionList({
         <Button
           key={value}
           variant="outline"
-          autoFocus={i === defaultIndex}
           data-testid="ask-option"
           data-option={value}
           data-default={i === defaultIndex ? 'true' : undefined}
-          // default 那行只用灰底标出（实心主色在一竖排选项里太重）；Enter 即选靠的是焦点。
-          className={cn('h-8 w-full justify-start px-3 font-normal', i === defaultIndex && 'bg-grey-2 hover:bg-grey-3')}
+          // Button 基类是 h-8 + whitespace-nowrap，长选项会画出边框外：行高随文案走，min-h-8 守住单行高度
+          //（py-1 在 4px 网格上；.5 档被 ui-discipline 测试禁掉）。
+          // default 那行只用灰底标出（实心主色在一竖排选项里太重）。
+          className={cn(
+            'h-auto min-h-8 w-full justify-start px-3 py-1 text-left font-normal whitespace-normal break-words',
+            i === defaultIndex && 'bg-grey-2 hover:bg-grey-3',
+          )}
           onClick={() => onPick(value)}
         >
           {children(value)}
@@ -149,17 +188,46 @@ function OptionList({
 
 function SelectChoices({ question, onAnswer }: { question: InquireQuestion; onAnswer: (answer: string) => void }) {
   const [other, setOther] = useState(false);
-  // 「其他」被选中：原地换成输入框，答案带 [Other] 前缀回给 controller。
-  if (other) return <FreeInput label={INQUIRE_OTHER_OPTION} submit={(text) => onAnswer(formatCustomAnswer(text))} />;
+  const [draft, setDraft] = useState('');
+  // 答案带 [Other] 前缀回给 controller，好和预设项的选中区分开。
+  const submitOther = (): void => {
+    const trimmed = draft.trim();
+    if (trimmed) onAnswer(formatCustomAnswer(trimmed));
+  };
+  // 与 FreeInput 同一习惯（Enter 提交、Shift+Enter 换行、组字中不提交）。
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    submitOther();
+  };
 
   const choices = buildSelectChoices(question.options ?? [], question.allowOther);
   const presetDefault = isOtherChoice(choices[defaultIndexAmong(choices, question.default)])
     ? undefined
     : question.default;
   return (
-    <OptionList values={choices} defaultValue={presetDefault} onPick={(choice) => (isOtherChoice(choice) ? setOther(true) : onAnswer(choice))}>
-      {(choice) => choice}
-    </OptionList>
+    <div className="flex flex-col gap-2">
+      <OptionList values={choices} defaultValue={presetDefault} onPick={(choice) => (isOtherChoice(choice) ? setOther((open) => !open) : onAnswer(choice))}>
+        {(choice) => choice}
+      </OptionList>
+      {/* 「其他」固定是最后一行：输入框紧跟列表即紧跟该行，其余选项保持可见可点。 */}
+      {other && (
+        <div className="flex items-end gap-2">
+          <Textarea
+            data-testid="ask-input"
+            autoFocus
+            value={draft}
+            placeholder="输入你的回答…"
+            aria-label={INQUIRE_OTHER_OPTION}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <Button data-testid="ask-other-submit" className="h-9" onClick={submitOther} disabled={!draft.trim()}>
+            确认
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
