@@ -2,7 +2,7 @@ import type { TaskDetail, ControllerSignal, InquireQuestion, ActiveWorkerInfo, W
 import type { PermissionConfig } from '@wayang-ai/protocol/types/config';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
-import { SKIP_REPLY_TOOL_NAME } from '@wayang-ai/shared/tool-names';
+import { FINISH_TURN_TOOL_NAME } from '@wayang-ai/shared/tool-names';
 import type { Logger } from '../../infra/logger';
 import { resolveSensitiveDirs } from '../../infra/permission/permission-config';
 import { addTaskTool } from './add-task';
@@ -14,7 +14,7 @@ import { readWorkerConversationTool } from './read-worker-conversation';
 import { getWorkerStatusTool } from './get-worker-status';
 import { updateTaskTool } from './update-task';
 import { querySignalsTool } from './query-signals';
-import { skipReplyTool } from './skip-reply';
+import { finishTurnTool } from './finish-turn';
 import { bashTool } from './bash';
 import { runProcessTool } from './run-process';
 import { readFileTool } from './read-file';
@@ -215,7 +215,7 @@ export function createControllerTools(deps: ControllerToolDeps) {
     }),
     update_task: updateTaskTool({ updateTask: deps.updateTask }),
     query_signals: querySignalsTool({ querySignals: deps.queryMessages }),
-    [SKIP_REPLY_TOOL_NAME]: skipReplyTool(),
+    [FINISH_TURN_TOOL_NAME]: finishTurnTool(),
     read_notebook: readNotebookTool({ getNotebook: deps.getNotebook }),
     update_notebook: updateNotebookTool({ setNotebook: deps.setNotebook }),
     search_files: searchFilesTool({

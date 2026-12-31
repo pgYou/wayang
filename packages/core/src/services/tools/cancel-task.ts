@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 
 export interface CancelTaskDeps {
   /** Cancel a task by id — returns true if found and cancelled. */
@@ -14,13 +15,13 @@ export function cancelTaskTool(deps: CancelTaskDeps) {
     parameters: z.object({
       taskId: z.string().describe('Task ID to cancel'),
     }),
-    execute: safeExecute('cancel_task', async ({ taskId }) => {
+    execute: controllerExecute('cancel_task', async ({ taskId }) => {
       if (deps.abortWorker) {
         deps.abortWorker(taskId);
       }
       const cancelled = deps.cancelTask(taskId);
-      if (!cancelled) return `Task ${taskId} not found or already completed`;
-      return `Task ${taskId} cancelled`;
+      if (!cancelled) return failure(`Task ${taskId} not found or already completed`);
+      return success(`Task ${taskId} cancelled`);
     }),
   });
 }

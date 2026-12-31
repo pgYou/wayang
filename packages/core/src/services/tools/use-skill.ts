@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import type { SkillRegistry } from '../skills/registry';
 import type { SkillContent } from '../skills/types';
 
@@ -35,14 +36,14 @@ export function useSkillTool(deps: { registry: SkillRegistry }) {
     parameters: z.object({
       name: z.string().describe('Skill name, exactly as shown in the "Skills" section'),
     }),
-    execute: safeExecute('use-skill', async ({ name }) => {
+    execute: controllerExecute('use-skill', async ({ name }) => {
       const content = deps.registry.get(name);
       if (!content) {
         const available = deps.registry.list().map((s) => s.name).sort();
         const hint = available.length ? ` Available skills: ${available.join(', ')}` : '';
-        return `[ERROR] use-skill: skill "${name}" not found.${hint}`;
+        return failure(`[ERROR] use-skill: skill "${name}" not found.${hint}`);
       }
-      return formatSkillContent(content);
+      return success(formatSkillContent(content));
     }),
   });
 }

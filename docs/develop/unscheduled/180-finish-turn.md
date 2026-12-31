@@ -1,6 +1,6 @@
 # #180 Controller 同一步收尾
 
-[Issue #180](https://github.com/pgYou/wayang/issues/180) · 待排期 · 仅交付技术方案，尚未实施
+[Issue #180](https://github.com/pgYou/wayang/issues/180) · 待排期 · [实现 PR #202](https://github.com/pgYou/wayang/pull/202) · 待评审
 
 ## 目标与决策
 
@@ -29,7 +29,7 @@ interface ToolExecutionOutcome {
 
 工具在业务结果确定处产生上述状态和原有模型可读文本。扩展 Controller 工具包装层，在返回文本时按当前 Turn、Step 和 SDK 的 toolCallId 记录状态。文本继续走既有截断、记录、显示和回放链路。状态只在内存中用于本次判断，取消、异常、换轮时清理，不写入历史协议。使用每轮独立的记录对象，拒收上轮迟到的回调。
 
-- 所有注册的 Controller 工具都要审计成功与失败分支，包括只读工具。正常空查询也可以是成功。未适配的纯文本结果视为未知，不能隐式推断成功。新增工具通过统一类型和注册测试保证提供明确结果。
+- 所有注册的 Controller 工具都要审计成功与失败分支，包括只读工具。正常空查询也可以是成功。未适配的纯文本结果视为未知，不能隐式推断成功。新增工具应使用 controllerExecute，其回调必须返回明确业务结果。绕过包装层的调用缺少结果，Runtime 会否决收尾。
 - `respond_permission` 只有 `resolved` 成功，`respond_inquiry` 只有 `answered` 成功。`chat_worker` 的 `queued` 和 `delivered` 均成功，目标已退出或未运行则失败。
 - `update_task` 必须提供实际更新参数且底层返回 true。`update_notebook` 在状态更新成功后确认。若未来接入 #178，需模型立即处理的警告可显式设 `allowTurnFinish: false`。
 - 抛错、参数校验失败、SDK tool-error、缺失或无法唯一匹配的结果均否决。成功且未设置可选字段时允许。调用失败不能用显式 true 覆盖。
@@ -54,4 +54,11 @@ interface ToolExecutionOutcome {
 - 用可控模型回放相同的单条和多条纯审批样本，对比现有两次请求与改造后一次请求。计入完整 Turn，记录请求数、输入 token、缓存读取量和耗时。真实模型另测主动调用比例，注明模型和样本量，不承诺固定节省比例。
 - 覆盖上表、逆序及并行工具返回、显式否决、失败文本、工具结果缺失、跨步补答、过期无需重试、同轮用户输入、下一轮信号隔离。断言每项副作用只发生一次。
 - 回放旧 skip_reply、新 finish_turn 和混合正文历史，验证桌面端、摘要与下一轮模型上下文均保留业务记录且没有孤立工具结果。
-- 实施时先验证 SDK 停止条件和否决反馈，再接入全部 Controller 工具并切换提示词与展示。与 #198 核对共享提示词、工具注册处改动，与 #196 核对消息交付状态。方案阶段不调整版本号或 CHANGELOG。
+- 集成时与 #198 核对共享提示词、工具注册处改动，与 #196 核对消息交付状态。待排期阶段不调整版本号或 CHANGELOG。
+
+## 实施记录
+
+- `tools/controller-result.ts` 保持工具文本协议，在本次调用的 options 上附加私有状态。TurnFinish 和 ToolCallRecorder 共享业务结果。业务失败、未知结果和显式否决均阻止同一步收尾。旧工具名仅用于历史兼容。
+- `agents/controller-agent/turn-finish.ts` 每轮创建一次。每步完成后替换结果表，未响应的审批和问答跨步保留。否决原因只追加到下一次请求的系统提示词，基础提示词保持不变。
+- `agents/__tests__/turn-finish.test.ts` 使用真实 AI SDK 流式循环与可控模型。1 条及 3 条审批均对比了单独收尾和同一步收尾，模型请求数均由 2 降到 1。测试另从 ControllerAgent.run 入口验证用户输入与 queued 消息的静默收尾和落盘记录。
+- 模拟模型每次请求固定报告 100 个输入 token，仅验证用量累加，不能据此估算生产节省比例。未对外部模型实测主动调用率、缓存命中和时延。

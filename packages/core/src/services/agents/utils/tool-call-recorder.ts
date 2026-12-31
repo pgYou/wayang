@@ -14,6 +14,7 @@
 import type { ToolRecordStatus } from '@wayang-ai/protocol';
 import type { Logger } from '../../../infra/logger';
 import type { Tool } from 'ai';
+import { outcomeSlot, type OutcomeSlot } from '../../tools/controller-result';
 import { nowISO } from '../../../utils/time';
 
 /** Live record of one tool execution. */
@@ -104,15 +105,18 @@ export function recordToolCalls(
     const original = def.execute;
     wrapped[name] = {
       ...def,
-      execute: async (args: unknown, options?: { toolCallId?: string }) => {
+      execute: async (args: unknown, options?: { toolCallId?: string; [outcomeSlot]?: OutcomeSlot }) => {
         const toolCallId = options?.toolCallId
           ?? `${name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         recorder.start(toolCallId, name);
         try {
           const result = await original(args, options);
-          // safeExecute (used by all Wayang tools) converts thrown errors into
-          // "[ERROR] ..." result strings — treat those as failed executions.
-          if (typeof result === 'string' && result.startsWith(TOOL_ERROR_PREFIX)) {
+          const outcome = options?.[outcomeSlot]?.result;
+          // Controller business status takes precedence over arbitrary output
+          // (a file may even contain "[ERROR]"). Legacy tools only have text.
+          const failed = outcome ? !outcome.success :
+            typeof result === 'string' && result.startsWith(TOOL_ERROR_PREFIX);
+          if (failed) {
             recorder.finish(toolCallId, 'failed', 'ToolError');
           } else {
             recorder.finish(toolCallId, 'succeeded');

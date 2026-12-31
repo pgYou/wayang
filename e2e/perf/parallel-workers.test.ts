@@ -24,7 +24,7 @@ import { runWayangServer } from '../../packages/core/dist/server/wayang-server.j
  * #121 压测：并行 worker 时 core 卡不卡、一步输出完多久才看得到。
  *
  * 进程内起真实的 wayang server（Supervisor、controller、puppet worker 都是真的），LLM 换成
- * 一个有状态的假模型：controller 第一轮派 N 个任务、之后一律 skip_reply；每个 worker 跑
+ * 一个有状态的假模型：controller 第一轮派 N 个任务、之后一律 finish_turn；每个 worker 跑
  * 固定几步，每步流式输出一段文字再调一个工具（update_progress 或 bash），最后 done。
  * 脚本扮演桌面客户端：订阅 controller 对话，给每个出现的 worker 订阅对话，每 100ms 发一次
  * GET_STATUS 量 RPC 往返。
@@ -111,7 +111,7 @@ function startModel(scenario: Scenario, workers: number) {
                 name: 'add_task',
                 args: { title: workerTitle(i + 1), description: `${workerTitle(i + 1)}: run the scripted steps`, priority: 'normal' },
               }))
-            : scenario.controllerStreams ? [] : [{ name: 'skip_reply', args: {} }];
+            : scenario.controllerStreams ? [] : [{ name: 'finish_turn', args: {} }];
         } else {
           requestKinds.other = (requestKinds.other ?? 0) + 1;
           text = 'SUMMARY';

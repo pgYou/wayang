@@ -3,7 +3,8 @@ import type { ActiveWorkerInfo, TaskDetail } from '@wayang-ai/protocol';
 import type { ConversationEntry } from '@wayang-ai/protocol/types/conversation';
 import type { AppendOnlyList } from '../../infra/persistence/append-only-list';
 import { isValidWorkerId } from '../../infra/persistence/file-persistence-manager';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import {
   MAX_TRANSCRIPT_RESULT_CHARS,
   buildTranscriptHeader,
@@ -58,24 +59,24 @@ export function readWorkerConversationTool(deps: ReadWorkerConversationDeps) {
       type: z.enum(FILTER_TYPES).optional()
         .describe('Only entries of this type; "tool" = assistant entries that made tool calls'),
     }),
-    execute: safeExecute('read_worker_conversation', async ({ workerId, limit, offset, maxChars, full, type }) => {
+    execute: controllerExecute('read_worker_conversation', async ({ workerId, limit, offset, maxChars, full, type }) => {
       const now = deps.now?.() ?? Date.now();
       if (!isValidWorkerId(workerId)) {
-        return `Invalid worker id "${workerId}" — worker ids are alphanumeric with dashes/underscores only.`;
+        return failure(`Invalid worker id "${workerId}" — worker ids are alphanumeric with dashes/underscores only.`);
       }
 
       const list = deps.resolveConversation(workerId);
       if (list === undefined) {
         const known = (deps.listWorkers?.().some((w) => w.workerId === workerId) ?? false)
           || (deps.listTasks?.().some((t) => t.workerSessionId === workerId || t.workerTranscriptId === workerId) ?? false);
-        return known
+        return failure(known
           ? `Worker ${workerId} exists but its conversation cannot be located.`
-          : `Unknown worker ${workerId}: no active worker and no task references it.`;
+          : `Unknown worker ${workerId}: no active worker and no task references it.`);
       }
 
       const entries = list.readAll();
       if (entries.length === 0) {
-        return `Worker ${workerId} exists but has not written any conversation entries yet.`;
+        return success(`Worker ${workerId} exists but has not written any conversation entries yet.`);
       }
 
       const isFull = full === true;
@@ -116,7 +117,7 @@ export function readWorkerConversationTool(deps: ReadWorkerConversationDeps) {
       const notice = buildTruncationNotice(meta);
       if (notice) lines.push(notice);
       lines.push(`[transcript-meta] ${JSON.stringify(meta)}`);
-      return lines.join('\n');
+      return success(lines.join('\n'));
     }, { maxResultChars: MAX_TRANSCRIPT_RESULT_CHARS }),
   });
 }

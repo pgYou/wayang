@@ -14,7 +14,7 @@ import type {
   WorkerInquirySignalPayload,
 } from '@wayang-ai/protocol/types/signal';
 import { getSignalField } from '@wayang-ai/protocol/types/signal';
-import { SKIP_REPLY_TOOL_NAME } from './tool-names';
+import { isTurnMarker } from './tool-names';
 
 /** A section within an assistant step. */
 export interface DisplaySection {
@@ -98,8 +98,8 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
     case EEntryType.Assistant: {
       // Hide a skip_reply entry that has no text; a mixed entry (text +
       // skip_reply) renders its text (issue #96).
-      const hasSkipReply = entry.toolCalls?.some(tc => tc.toolName === SKIP_REPLY_TOOL_NAME);
-      if (hasSkipReply && !entry.message.content?.trim()) return null;
+      const onlyMarkers = entry.toolCalls?.length && entry.toolCalls.every(tc => isTurnMarker(tc.toolName));
+      if (onlyMarkers && !entry.message.content?.trim()) return null;
 
       const sections: DisplaySection[] = [];
 
@@ -118,7 +118,7 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
       // Tool calls
       for (const tc of entry.toolCalls ?? []) {
         // skip_reply's tool call is a turn terminator, not something to render.
-        if (tc.toolName === SKIP_REPLY_TOOL_NAME) continue;
+        if (isTurnMarker(tc.toolName)) continue;
         sections.push({
           kind: 'tool_call',
           id: tc.toolCallId,
@@ -129,7 +129,7 @@ export function entryToDisplayItem(entry: ConversationEntry): DisplayItem | null
 
       // Tool results (paired by toolCallId)
       for (const tr of entry.toolResults ?? []) {
-        if (tr.toolName === SKIP_REPLY_TOOL_NAME) continue;
+        if (isTurnMarker(tr.toolName)) continue;
         sections.push({
           kind: 'tool_result',
           id: tr.toolCallId,

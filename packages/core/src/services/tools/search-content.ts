@@ -3,7 +3,8 @@ import type { ExecFileException } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import { expandHome } from './permission-rules';
 import { createControllerReadGate } from './controller-read-gate';
 
@@ -113,7 +114,7 @@ export function searchContentTool(deps: {
         .optional()
         .describe('File pattern to include (e.g. "*.ts", "*.py")'),
     }),
-    execute: safeExecute('search_content', async ({ query, path, include }) => {
+    execute: controllerExecute('search_content', async ({ query, path, include }) => {
       // `~` / `$HOME` expand against the PROCESS home — the same anchor the
       // permission gate judges (`expandHome`), so the search runs on the path
       // that was approved.
@@ -122,7 +123,7 @@ export function searchContentTool(deps: {
         // Layer 1: the search directory goes through the shared read gate.
         const requested = path as string; // required in the controller form
         const verdict = gate({ action: 'search', requested, path: requested });
-        if (!verdict.allowed) return verdict.message;
+        if (!verdict.allowed) return failure(verdict.message);
         searchDir = verdict.path;
       } else {
         searchDir = path ? resolve(workspace, expandHome(path).path) : workspace;
@@ -146,8 +147,8 @@ export function searchContentTool(deps: {
       } catch (err) {
         const e = err as GrepExecError;
         // grep exits with code 1 when no matches found — not a real error.
-        if (grepExitCode(e) === 1) return 'No matches found';
-        return grepErrorMessage(e);
+        if (grepExitCode(e) === 1) return success('No matches found');
+        return failure(grepErrorMessage(e));
       }
 
       // Layer 2 (controller form): every hit FILE passes the gate again — a
@@ -164,7 +165,7 @@ export function searchContentTool(deps: {
         });
       }
 
-      if (lines.length === 0) return 'No matches found';
+      if (lines.length === 0) return success('No matches found');
 
       // Result caps (§2.3): 200 lines or 6000 chars, whichever hits first.
       const notes: string[] = [];
@@ -178,7 +179,7 @@ export function searchContentTool(deps: {
         body = body.slice(0, maxResultChars);
         notes.push(`[Truncated: showing ${maxResultChars} of ${shown.join('\n').length} chars. Narrow the search (path / include / query).]`);
       }
-      return notes.length > 0 ? `${body}\n\n${notes.join('\n')}` : body;
+      return success(notes.length > 0 ? `${body}\n\n${notes.join('\n')}` : body);
     }),
   });
 }

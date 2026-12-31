@@ -522,17 +522,11 @@ describe('ContextManager', () => {
       const sent = cm.getMessages();
       const assistantMessage = sent.find((m) => m.role === 'assistant') as { content: unknown };
 
-      // issue #96: a mixed step replays [text, tool-call] — the breakdown
-      // classifies exactly what getMessages() sends.
-      expect(assistantMessage.content).toEqual([
-        expect.objectContaining({ type: 'text', text: 'fabricated reply body' }),
-        expect.objectContaining({ type: 'tool-call', toolName: 'skip_reply' }),
-      ]);
-
+      expect(assistantMessage.content).toBe('fabricated reply body');
       const bd = cm.getContextBreakdown();
       expect(bd.assistant).toBe(estimateTokens('fabricated reply body'));
-      expect(bd.toolCalls).toBe(estimateTokens('{"reason":"duplicate"}'));
-      expect(bd.toolResults).toBe(estimateTokens('skipped'));
+      expect(bd.toolCalls).toBe(0);
+      expect(bd.toolResults).toBe(0);
     });
 
     it('should count synthesized orphan tool results as tool result payloads', () => {

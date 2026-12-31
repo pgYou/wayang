@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import type { WorkerMessageDelivery } from '../task-execute-engine';
 
 export interface ChatWorkerToolDeps {
@@ -20,24 +21,24 @@ export function chatWorkerTool(deps: ChatWorkerToolDeps) {
       workerId: z.string().describe('ID of the target worker'),
       message: z.string().describe('Message to send to the worker'),
     }),
-    execute: safeExecute('chat_worker', async ({ workerId, message }) => {
+    execute: controllerExecute('chat_worker', async ({ workerId, message }) => {
       const status = deps.sendMessageToWorker(workerId, message);
       if (status === 'not_running') {
-        return `[ERROR] Worker ${workerId} is not running (it may have just finished). ` +
-          `Use get_worker_status("${workerId}") or read_worker_conversation("${workerId}") to inspect what it produced.`;
+        return failure(`[ERROR] Worker ${workerId} is not running (it may have just finished). ` +
+          `Use get_worker_status("${workerId}") or read_worker_conversation("${workerId}") to inspect what it produced.`);
       }
       if (status === 'finished') {
-        return `[ERROR] Worker ${workerId} has already finished; message not delivered. ` +
-          `Use read_worker_conversation("${workerId}") / get_task_detail to inspect its output.`;
+        return failure(`[ERROR] Worker ${workerId} has already finished; message not delivered. ` +
+          `Use read_worker_conversation("${workerId}") / get_task_detail to inspect its output.`);
       }
       if (status === 'queued') {
-        return `Message queued for worker ${workerId} — QUEUED only, not delivered yet: the worker reads it at its ` +
+        return success(`Message queued for worker ${workerId} — QUEUED only, not delivered yet: the worker reads it at its ` +
           `next step (puppet), turn boundary (third-party — the current turn, including any running tool call, ` +
           `finishes first) or next stage start (idle). A stuck worker will never reach that point. ` +
           `Verify with get_worker_status("${workerId}") (lastActivityAt / currentTool); ` +
-          `if it looks stuck, use cancel_task instead of waiting for this message.`;
+          `if it looks stuck, use cancel_task instead of waiting for this message.`);
       }
-      return `Message delivered to worker ${workerId} — it will be read at the worker's next step.`;
+      return success(`Message delivered to worker ${workerId} — it will be read at the worker's next step.`);
     }),
   });
 }

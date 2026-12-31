@@ -1,6 +1,7 @@
 import fg from 'fast-glob';
 import { z } from 'zod';
-import { defineTool, safeExecute } from './common';
+import { defineTool } from './common';
+import { controllerExecute, success, failure } from './controller-result';
 import { normalizePath } from '../../infra/permission/policy';
 import { expandHome } from './permission-rules';
 import { createControllerReadGate } from './controller-read-gate';
@@ -59,7 +60,7 @@ export function searchFilesTool(deps: {
         .optional()
         .describe('Base directory for search (default: workspace root)'),
     }),
-    execute: safeExecute('search_files', async ({ pattern, path }) => {
+    execute: controllerExecute('search_files', async ({ pattern, path }) => {
       // `~` / `$HOME` expand against the PROCESS home BEFORE normalization —
       // the same anchor the permission gate judges (`expandHome`) — so
       // `search_files(path: '~/x')` searches what a shell would call `~/x`,
@@ -71,7 +72,7 @@ export function searchFilesTool(deps: {
         // target (so it never discloses where a symlink points).
         const requested = path ?? workspace;
         const verdict = gate({ action: 'search', requested, path: requested });
-        if (!verdict.allowed) return verdict.message;
+        if (!verdict.allowed) return failure(verdict.message);
         basePath = verdict.path;
       } else {
         const expandedPath = path !== undefined ? expandHome(path).path : undefined;
@@ -89,12 +90,12 @@ export function searchFilesTool(deps: {
         ignore: ['node_modules', '.git'],
       });
 
-      if (entries.length === 0) return 'No files matched the pattern';
+      if (entries.length === 0) return success('No files matched the pattern');
       if (gate && entries.length > CONTROLLER_MAX_RESULT_ENTRIES) {
         const shown = entries.slice(0, CONTROLLER_MAX_RESULT_ENTRIES);
-        return `${shown.join('\n')}\n\n[Truncated: showing ${CONTROLLER_MAX_RESULT_ENTRIES} of ${entries.length} matches. Narrow the pattern or set path to a subdirectory.]`;
+        return success(`${shown.join('\n')}\n\n[Truncated: showing ${CONTROLLER_MAX_RESULT_ENTRIES} of ${entries.length} matches. Narrow the pattern or set path to a subdirectory.]`);
       }
-      return entries.join('\n');
+      return success(entries.join('\n'));
     }),
   });
 }

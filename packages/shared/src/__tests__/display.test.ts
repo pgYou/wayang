@@ -87,6 +87,16 @@ describe('entryToDisplayItem', () => {
     expect(item.sections).toEqual([{ kind: 'reasoning', id: 'reasoning', text: 'weighing the options' }]);
   });
 
+  it('hides only the finish marker in a silent business step', () => {
+    const entry = makeAssistantEntry('', {
+      toolCalls: ['finish_turn', 'update_task'].map(toolName => ({ toolName, toolCallId: toolName, arguments: '{}' })),
+      toolResults: ['update_task', 'finish_turn'].map(toolName => ({
+        toolName, toolCallId: toolName, output: { type: 'text', value: 'ok' },
+      })),
+    });
+    expect(entryToDisplayItem(entry)?.sections?.map(s => s.toolName)).toEqual(['update_task', 'update_task']);
+  });
+
   it('should return null for skip_reply entries with no text', () => {
     const entry = makeAssistantEntry('', {
       toolCalls: [{ toolCallId: 'tc-1', toolName: 'skip_reply', arguments: '{}' }],
