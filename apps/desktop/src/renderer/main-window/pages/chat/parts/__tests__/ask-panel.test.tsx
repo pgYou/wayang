@@ -167,12 +167,20 @@ describe('AskPanel', () => {
   });
 
   it('confirm answers Yes / No (界面写「是 / 否」); default marks the one it names', () => {
-    render(pending([{ message: '继续？', type: 'confirm', default: 'No' }]));
+    // 两道 confirm：答完即收起，单题连点两次只送第一条，所以 Yes / No 各在一题里验。
+    render(pending([
+      { message: '继续？', type: 'confirm', default: 'No' },
+      { message: '再继续？', type: 'confirm', default: 'Yes' },
+    ]));
     const [yes, no] = allByTestId('ask-option', container);
     expect([yes.textContent, no.textContent]).toEqual(['是', '否']);
     expect([yes.hasAttribute('data-default'), no.hasAttribute('data-default')]).toEqual([false, true]);
     click(no);
-    click(yes);
+    // 第一题只暂存在本地，什么都不送。
+    expect(answers).toEqual([]);
+    const [yes2, no2] = allByTestId('ask-option', container);
+    expect([yes2.hasAttribute('data-default'), no2.hasAttribute('data-default')]).toEqual([true, false]);
+    click(yes2);
     expect(answers).toEqual(['No', 'Yes']);
   });
 
@@ -254,6 +262,23 @@ describe('AskPanel', () => {
     expect(answers).toEqual(['灰度分批', INQUIRE_SKIPPED_ANSWER, '先这么办']);
   });
 
+  it('once the last answer is sent the panel folds at once — 跳过 / 关闭 / an option clicked afterwards do not reach onAnswer again', () => {
+    render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }]));
+    // 第二题（末题）在屏时的节点，送出后拿来连点。
+    const skip = byTestId('ask-skip', container);
+    const close = byTestId('ask-close', container);
+    const option = allByTestId('ask-option', container)[0];
+    click(allByTestId('ask-option', container)[0]);
+    click(allByTestId('ask-option', container)[0]);
+    expect(answers).toEqual(['一次性迁移', 'Yes']);
+    // 送出即收起：面板已经不在，随后的连点（旧节点已游离，到不了 React 的根监听）不再多送一条。
+    expect(queryByTestId('ask-panel', container)).toBeNull();
+    click(skip);
+    click(close);
+    click(option);
+    expect(answers).toEqual(['一次性迁移', 'Yes']);
+  });
+
   it('a skipped question can still be answered properly after going back', () => {
     render(pending([{ message: 'A', type: 'text' }, { message: '继续？', type: 'confirm' }]));
     click(byTestId('ask-skip', container));
@@ -271,7 +296,7 @@ describe('AskPanel', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('Space / Enter / Escape on an option do nothing — only a click answers', () => {
+  it('options carry no keydown handler — Space / Enter / Escape on one (and Escape on the panel) send nothing and stay on the question', () => {
     render(pending([select({ allowOther: false }), { message: '继续？', type: 'confirm' }]));
     const option = allByTestId('ask-option', container)[0];
     keydown(option, ' ');

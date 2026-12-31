@@ -52,6 +52,8 @@ export function AskPanel({ pending, onAnswer }: AskPanelProps) {
   const total = questions.length;
   const [answers, setAnswers] = useState<string[]>([]);
   // 换题全由本地驱动：送出前 pending.index 一直是 0，面板随 pendingInquiry 置 null 卸载，新一轮自然从 0 起。
+  // 注意：answers / viewIndex 这些本地态的重置全靠组件随 pendingInquiry 置 null 卸载再重挂，
+  // 前提是 core 顺序调用 ask_user_question——同一批并行两次 ask 不会走卸载，本地态会残留到下一轮。
   const [viewIndex, setViewIndex] = useState(0);
   // ref 回调：面板渲染出来就 observe，卸下就 disconnect（question 为空时不渲染，ref 收到 null）。
   const panelHeightRef = useComposerHeight();
@@ -59,6 +61,10 @@ export function AskPanel({ pending, onAnswer }: AskPanelProps) {
   if (!question) return null;
 
   const send = (final: string[]): void => {
+    // 送出闩锁：先把视图推到题外（questions[viewIndex] 为 undefined → 面板 return null），
+    // 不等 pendingInquiry 置 null 卸载就立即收起，末题答完后的连点（跳过 / 关闭 / 选项）不会再触发 onAnswer。
+    // final 在调用前已算好，闩锁不改变送出内容。
+    setViewIndex(total);
     for (const answer of final) onAnswer(answer);
   };
   // 答完最后一题才送：此前都只是改本地暂存（重答即覆盖）。
