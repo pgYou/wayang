@@ -434,12 +434,42 @@ export class ServerProcessHost {
         throw error;
       }
     } else {
-      this.readySessionId = undefined;
-      this.onStatus('ready');
+      // `latest` resumes the most recently active session when there is one;
+      // otherwise (fresh install, lookup or activation failure) it boots
+      // sessionless exactly like `new` — the startup default must never be fatal.
+      const resumeArg = sessionArg === 'latest' ? await this.latestResumeArg(wiring) : undefined;
+      let activated = false;
+      if (resumeArg) {
+        try {
+          await this.activate(wiring, resumeArg);
+          activated = true;
+        } catch (error) {
+          if (this.wiring !== wiring || this.stopping) throw error;
+          this.hostLog.warn('latest session could not be resumed — booting without a session', { resumeArg, error: String(error) });
+          wiring.store?.dispose();
+          wiring.store = undefined;
+        }
+      }
+      if (!activated) {
+        this.readySessionId = undefined;
+        this.onStatus('ready');
+      }
     }
     reachedReady = true;
     this.setPhase('ready');
     return wiring;
+  }
+
+  /** `resume:<id>` of the most recently active session; undefined when there is none or the lookup fails. */
+  private async latestResumeArg(wiring: ServerWiring): Promise<string | undefined> {
+    try {
+      // The server answers the bare session id (core lifecycle.test: 's1') or null.
+      const latest = await wiring.rpc.request<string | null>(METHOD.GET_LATEST_SESSION);
+      return latest ? `resume:${latest}` : undefined;
+    } catch (error) {
+      this.hostLog.warn('latest session lookup failed — booting without a session', { error: String(error) });
+      return undefined;
+    }
   }
 
   private onUnexpectedExit(wiring: ServerWiring, code: number | null): void {
