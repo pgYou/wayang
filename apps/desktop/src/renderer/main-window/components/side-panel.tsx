@@ -1,6 +1,6 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/renderer/shared/components/ui/dropdown-menu';
 import { useEffect, useState, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { PanelRightIcon, PlusIcon, XIcon } from 'lucide-react';
+import { PlusIcon, XIcon } from 'lucide-react';
 import { Button } from '@/renderer/shared/components/ui/button';
 import type { useSidePanel } from './use-side-panel';
 import { IconButton } from '@/renderer/shared/components/ui/icon-button';
@@ -18,8 +18,17 @@ export function clampSideWidth(width: number, windowWidth: number): number {
 
 export function SideToggle({ open, toggle }: { open: boolean; toggle: () => void }) {
   return (
-    <IconButton label={open ? '收起侧边页' : '展开侧边页'} size="icon-sm" quiet={false} data-testid="side-toggle" aria-expanded={open} onClick={toggle}>
-      <PanelRightIcon className="size-[18px]" strokeWidth={2} />
+    <IconButton
+      label={open ? '收起侧边页' : '展开侧边页'}
+      preset="header"
+      data-testid="side-toggle"
+      aria-expanded={open}
+      onClick={toggle}
+    >
+      <svg aria-hidden="true" className="size-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinecap="round">
+        <rect x="1.5" y="1.5" width="13" height="13" rx="2.75" />
+        <path d={open ? 'M10.5 1.5v13' : 'M12 4.75v6.5'} />
+      </svg>
     </IconButton>
   );
 }
@@ -54,7 +63,7 @@ function SideHome({ entries }: { entries: HomeEntry[] }) {
             <h3 className="text-sm font-semibold">{entry.title}</h3>
             <p className="mt-1 text-xs text-muted-foreground">{entry.description}</p>
           </div>
-          <Button variant="secondary" size="xs" className="rounded-full" data-testid={entry.testId} onClick={entry.open}>打开</Button>
+          <Button variant="secondary" size="default" className="shrink-0 rounded-full px-4" data-testid={entry.testId} onClick={entry.open}>打开</Button>
         </div>
       ))}
     </div>
@@ -191,7 +200,7 @@ export function SidePanel({ panel, tabs, home }: {
               })}
             </div>
             {active && (
-              <IconButton label="返回侧边页首页" size="icon-sm" quiet={false} data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
+              <IconButton label="返回侧边页首页" preset="header" data-testid="side-home-button" onClick={() => panel.selectTab(null)}>
                 <PlusIcon className="size-5" strokeWidth={2.25} />
               </IconButton>
             )}

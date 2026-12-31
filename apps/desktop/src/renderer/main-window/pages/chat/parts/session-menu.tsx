@@ -5,6 +5,7 @@ import { wayang } from '@/renderer/shared/lib/wayang-api';
 import { wayangStore } from '@/renderer/shared/lib/store';
 import { beginNewSession, cancelLazyNewSession } from '@/renderer/shared/lib/session-lazy';
 import { Badge } from '@/renderer/shared/components/ui/badge';
+import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/renderer/shared/components/ui/dialog';
 import {
@@ -90,9 +91,9 @@ export function SessionMenu({ disabled, onNewSession }: SessionMenuProps) {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" data-testid="session-menu-trigger" aria-label="会话菜单" disabled={disabled}>
+          <IconButton preset="header" data-testid="session-menu-trigger" label="会话菜单" disabled={disabled}>
             <EllipsisIcon />
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>会话</DropdownMenuLabel>

@@ -12,6 +12,7 @@ import { useAtBottom } from './use-at-bottom';
 import { Composer } from './parts/composer';
 import { AskPanel } from './parts/ask-panel';
 import { SessionMenu } from './parts/session-menu';
+import { IconButton } from '@/renderer/shared/components/ui/icon-button';
 import { Button } from '@/renderer/shared/components/ui/button';
 import { WorkerIndicator } from './workers/worker-indicator';
 import { WorkerPanel } from './workers/worker-panel';
@@ -45,9 +46,9 @@ export const ChatPage = observer(function ChatPage() {
           right={
             <>
               <WorkerIndicator panel={panel} count={activeWorkers.length} />
-              <Button size="icon-sm" variant="ghost" aria-label="打开设置" title="设置" onClick={() => router.navigate('/settings')}>
+              <IconButton preset="header" label="打开设置" title="设置" onClick={() => router.navigate('/settings')}>
                 <Settings2Icon />
-              </Button>
+              </IconButton>
               <SessionMenu disabled={busy} onNewSession={() => sessionView.sideTabs.reset()} />
               {!panel.sideOpen && (
                 <>
