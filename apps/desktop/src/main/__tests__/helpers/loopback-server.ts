@@ -28,7 +28,10 @@ export interface FakeChild {
 
 export class LoopbackServer {
   readonly child: FakeChild;
-  readonly argv: string[] = [];
+  /** The fork's argv exactly as the host passed it to utilityProcess.fork. */
+  readonly argv: string[];
+  /** The `--session` value this server was forked with (`new` | `resume:<id>`). */
+  readonly sessionArg: string;
   readonly subscribeRequests: Array<{ target: string; path: string; workerId?: string; limit?: number }> = [];
   readonly unsubscribeRequests: string[] = [];
   readonly snapshotRequests: Array<{ target: string; path: string }> = [];
@@ -43,13 +46,50 @@ export class LoopbackServer {
   compactionRequests = 0;
   /** When set, perform_compaction answers only once this resolves (a compaction that is still running / queued). */
   compactionGate: Promise<void> | null = null;
+  /** What GET_LATEST_SESSION answers: the bare session id, or null (fresh install). */
+  latestSession: string | null = null;
+  /** When set, GET_LATEST_SESSION rejects with it (a failing lookup RPC). */
+  latestSessionError: Error | null = null;
+  /** When set, GET_LATEST_SESSION answers only once this resolves (a lookup still in flight). */
+  latestSessionGate: Promise<void> | null = null;
+  /** GET_LATEST_SESSION requests as received. */
+  latestSessionRequests = 0;
   private readonly serverListeners = new Set<(event: { data: unknown }) => void>();
   private readonly childListeners = new Set<(message: unknown) => void>();
   private readonly exitListeners: Array<(code: number | null) => void> = [];
   private readonly rpc: RpcServer;
   private exited = false;
+  /** Set when the fork's `--session` is invalid: the server dies before READY, like the real one. */
+  private fatal = false;
 
-  constructor(readonly sessionId: string) {
+  /**
+   * Boot from the fork's argv the way the real utility entry does. `--session`
+   * is validated like core's parseSessionArg (`new` | `resume:<id>`): any other
+   * value is a fatal exit (code 1) before READY is ever sent, so a host that
+   * leaks a host-only decision (e.g. `latest`) into argv fails the boot here
+   * as it does in production — the fixture no longer accepts whatever it gets.
+   *
+   * @param newSessionId the session id a `new` boot reports
+   */
+  static boot(argv: string[], newSessionId: string): LoopbackServer {
+    const sessionArg = argv[argv.indexOf('--session') + 1] ?? '';
+    const resumeId = sessionArg.startsWith('resume:') ? sessionArg.slice('resume:'.length) : undefined;
+    const server = new LoopbackServer(resumeId || newSessionId, argv, sessionArg);
+    if (sessionArg !== 'new' && !resumeId) {
+      server.fatal = true;
+      // Async so the host has registered its exit listener (forkServer) and
+      // stderr reader; the fatal line lands in its stderrTail diagnostics.
+      setImmediate(() => {
+        server.writeStderr(`[loopback-server] fatal: Invalid --session "${sessionArg}" (expected "new" or "resume:<id>")\n`);
+        server.emitExit(1);
+      });
+    }
+    return server;
+  }
+
+  private constructor(readonly sessionId: string, argv: string[], sessionArg: string) {
+    this.argv = argv;
+    this.sessionArg = sessionArg;
     const serverPort: MessagePortLike = {
       // child→parent frames arrive as raw payloads on the parent side.
       postMessage: (data) => {
@@ -96,6 +136,12 @@ export class LoopbackServer {
     this.rpc.register(METHOD.LIST_SESSIONS, () => [{
       sessionId: 'target-1', title: 'help me ship the desktop app', createdAt: 1730000000000, lastActiveAt: 1730000100000,
     }]);
+    this.rpc.register(METHOD.GET_LATEST_SESSION, async () => {
+      this.latestSessionRequests++;
+      await this.latestSessionGate;
+      if (this.latestSessionError) throw this.latestSessionError;
+      return this.latestSession;
+    });
     this.rpc.register(METHOD.LIST_SKILLS, () => [{ name: 'deploy', description: 'Deploy the release' }]);
     this.rpc.register(METHOD.SUBSCRIBE, (params) => {
       this.subscribeRequests.push({
@@ -170,10 +216,13 @@ export class LoopbackServer {
   }
 
   notifyConfigured(): void {
+    // A server that died on its argv never reaches READY, however it is driven.
+    if (this.fatal) return;
     this.rpc.notify(NOTIFY.READY, { stage: 'configLoaded', instanceId: this.sessionId });
   }
 
   notifyReady(sessionId: string | null = this.sessionId): void {
+    if (this.fatal) return;
     this.notifyConfigured();
     const params: Record<string, unknown> = { stage: 'sessionStarted', instanceId: this.sessionId, workspaceDir: '/ws', sessionDir: `/sessions/${this.sessionId}` };
     if (sessionId !== null) params.sessionId = sessionId;

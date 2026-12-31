@@ -53,8 +53,8 @@ Wayang is a multi-agent orchestration platform — a CLI tool that coordinates m
 
 - feat 分支从对应产品的 release 线切：桌面 UI → `release/desktop/x.y.z`；控制器 / CLI / 核心库 → `release/cli/x.y.z`。需要同时推进多个需求时用独立 worktree 隔离工作区（见「工作区布局」）。
 - 跨产品变更（一个需求同时改桌面与 CLI / 核心），还是遵守 feat -> release -> main 的代码合流路线。比如迭代 desktop 时 需要修改core，不可避免的影响、改动。整体改动依然随 release/desktop/xxx 合流。但是不 release分支合入main后，不发cli版本。
-- 需求开发完成、跑完门槛后，直接在本地把 feat 分支合入对应产品的 release 线并推送，例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`。
-- 合入 release 线。风险较小的feat改动走本地合并，不开 feat → release 的 PR（issue 关联与进度跟踪统一放在版本规划时开好的那一个 release → main PR 上，见「版本规划」）；大需求、需要评审的场景 （改动大的feat -> release，不确定可以询问user意见）以及 release 线最终合回 main（release → main）才走 PR 合并。
+- 需求开发完成、跑完门槛后：风险小的改动，与维护者确认后可在本地把 feat 分支合入对应产品的 release 线并推送（例如 `git checkout release/cli/1.0.1 && git merge --no-ff feat/xxx && git push`）；其余情况推送 feat 分支并开 PR（base = 对应 release 线），由维护者合并。风险大小拿不准就问维护者。
+- issue 关联与进度跟踪统一放在版本规划时开好的那一个 release → main PR 上（见「版本规划」）；feat → release 的 PR（如有）不写 Fixes / Refs 关键字。release 线合回 main 一律走 PR。
 - 开发前先确定验收标准；实现后跑完门槛（`pnpm run lint`、`pnpm exec vitest run`、`pnpm run build`）再合入 release。
 - release 收口：按「版本准备」对一次 diff，只给有变更的组保留 bump（最终没变更的组撤回）；版本号与对应 CHANGELOG 段落按实际交付校准、门槛全绿后，把版本规划时开好的那一个 PR（`release/cli/x.y.z` → `main` 或 `release/desktop/x.y.z` → `main`）更新到位并取消 Draft，交维护者 review。
 - 不要过度验证，小改动不跑全量验证。多轮改动 每一轮只跑局部必要验证（或者完全不用验证，比如改文案、注释等），全改完一起跑大范围验证。

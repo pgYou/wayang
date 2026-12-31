@@ -2,11 +2,10 @@
 // read / write / inert / exec / network / dynamic / unknown, and the historic
 // "no path candidate → allow" fallback is replaced by a gate that allows only
 // what the capability tables justify: reads inside the allowed directories,
-// writes whose resolved targets stay inside the workspace, side-effect-free
+// writes whose resolved targets the path policy allows, side-effect-free
 // verbs in a bare segment.
 
 import { resolve as resolvePath } from 'node:path';
-import { isPathWithin } from '../../../infra/permission/policy';
 import {
   CMDSUBST_PLACEHOLDER,
   isDiscardRedirectTarget,
@@ -134,12 +133,26 @@ function relativeInputTargets(segment: ShellSegment): string[] {
   return targets;
 }
 
-/** Is `abs` the workspace itself or somewhere underneath it? */
-function insideWorkspace(scope: WorkerAccessScope, abs: string): boolean {
-  // The policy's own containment check is segment-boundary aware (`/a/b`
-  // never matches `/a/bc`), so the write-scope boundary keeps its exact
-  // semantics — including the `/workspace` vs `/workspace-x` trap.
-  return isPathWithin(resolvePath(scope.workspace), abs);
+/**
+ * Judge a RELATIVE write target, already resolved against the command's cwd
+ * (#183): it goes through the same `decidePath` an absolute spelling gets, so
+ * a `globalAllowedDirs` / `taskAllowedDirs` directory is not refused merely
+ * for being spelled relatively. `allow` → silent; a sensitive-list hit → the
+ * policy's own verdict (its priority over every allow rule is unchanged, and
+ * `sensitiveMode: 'deny'` stays a deny); anything else → the `write-scope`
+ * ask with the caller's copy. No `askPaths`: approval memory must not widen.
+ */
+function relativeWriteAsk(
+  scope: WorkerAccessScope,
+  abs: string,
+  reason: string,
+): ToolAccessDecision | undefined {
+  const verdict = decidePath(scope, abs, 'write');
+  if (verdict.decision === 'allow') return undefined;
+  if (verdict.decision === 'deny' || verdict.matchedRule === 'sensitive-list') {
+    return toToolDecision(verdict, 'write');
+  }
+  return ask('write-scope', reason);
 }
 
 /** Classify a word list from its first non-assignment word (the command). */
@@ -315,11 +328,11 @@ function ask(matchedRule: ToolAccessDecision['matchedRule'], reason: string): To
  * line with an inner command never reaches this gate — its ask must not be
  * outranked by, or carry the `askPaths` of, a path-candidate ask the approval
  * memory could reuse. What this gate adds is everything else: dynamic
- * constructs, out-of-workspace write / read targets, exec / network classes
- * and unknown verbs (a head word no capability table knows).
+ * constructs, write / read targets the path policy refuses, exec / network
+ * classes and unknown verbs (a head word no capability table knows).
  *
- * Ordering across segments: a dynamic construct or an out-of-workspace write
- * target (the two shapes that say something specific about WHAT runs) wins
+ * Ordering across segments: a dynamic construct or a write target the policy
+ * refuses (the two shapes that say something specific about WHAT runs) wins
  * over a read path ask, which wins over the capability classes exec → network
  * → unknown. All of them are asks; the order only picks the reason.
  */
@@ -351,12 +364,12 @@ export function evaluateCapabilityGate(
       const operands = relativeOperands(head !== undefined ? head.words : wordTexts(segment));
       for (const operand of operands) {
         const abs = resolvePath(cursor, operand);
-        if (!insideWorkspace(scope, abs)) {
-          return ask(
-            'write-scope',
-            `write target "${operand}" resolves outside the workspace (${abs}) — controller approval is required`,
-          );
-        }
+        const writeAsk = relativeWriteAsk(
+          scope,
+          abs,
+          `write target "${operand}" resolves outside the workspace (${abs}) — controller approval is required`,
+        );
+        if (writeAsk !== undefined) return writeAsk;
       }
       continue;
     }
@@ -422,10 +435,10 @@ function unknownCapabilityReason(
  * The write-scope check for output redirection targets (issue #51 layer 2),
  * called from the redirection tier of `evaluateBashCommand`. Relative targets
  * were never path candidates, so they are resolved against the cwd cursor
- * here: every target inside the workspace → `undefined` (the capability gate
- * allows the write); any target escaping it → a `write-scope` ask. Absolute
- * and `~` spellings were already judged by the candidate sweep and are left
- * to the verdict that sweep produced.
+ * here and judged by `relativeWriteAsk` (#183): every target the policy
+ * allows → `undefined`; otherwise the ask / deny it returns. Absolute and `~`
+ * spellings were already judged by the candidate sweep and are left to the
+ * verdict that sweep produced.
  */
 export function redirectWriteScopeAsk(
   scope: WorkerAccessScope,
@@ -435,12 +448,12 @@ export function redirectWriteScopeAsk(
   for (const target of targets) {
     if (target.startsWith('/') || target.startsWith('~')) continue;
     const abs = resolvePath(cursor, target);
-    if (!insideWorkspace(scope, abs)) {
-      return ask(
-        'write-scope',
-        `output redirection target "${target}" resolves outside the workspace (${abs}) — controller approval is required`,
-      );
-    }
+    const writeAsk = relativeWriteAsk(
+      scope,
+      abs,
+      `output redirection target "${target}" resolves outside the workspace (${abs}) — controller approval is required`,
+    );
+    if (writeAsk !== undefined) return writeAsk;
   }
   return undefined;
 }
