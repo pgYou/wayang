@@ -189,7 +189,7 @@ describe('WayangServer over RPC', () => {
 
     // --- shutdown asks the process to exit (mocked here) ---
     await waitFor(() => exitSpy.mock.calls.length > 0, 'process.exit called after shutdown');
-  }, 15_000);
+  });
 
   it('rejects unknown subscribe targets and missing params', async () => {
     provider.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -202,7 +202,7 @@ describe('WayangServer over RPC', () => {
     } finally {
       await dispose();
     }
-  }, 15_000);
+  });
 
   it('fails fast when resuming a nonexistent session', async () => {
     const serverIn = new PassThrough();

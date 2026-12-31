@@ -256,7 +256,7 @@ describe('config hot-update over RPC — updateProvider', () => {
     } finally {
       await dispose();
     }
-  }, 30_000);
+  }, 30_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 });
 
 // --- add + rebind: the "new chain at next spawn" acceptance flow ---
@@ -315,7 +315,7 @@ describe('config hot-update over RPC — add + rebind worker (design 4.1 验收)
     } finally {
       await dispose();
     }
-  }, 30_000);
+  }, 30_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 });
 
 // --- a running worker keeps its snapshot; the NEXT spawn switches ---
@@ -386,7 +386,7 @@ describe('config hot-update over RPC — worker next-spawn boundary', () => {
     } finally {
       await dispose();
     }
-  }, 30_000);
+  }, 30_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 });
 
 // --- updateControllerModel: the model NAME switches at the next turn ---
@@ -402,7 +402,7 @@ describe('config hot-update over RPC — updateControllerModel', () => {
 
     try {
       await submit(client, 'turn on old model');
-      await wait('turn 1 done', () => conversation().includes('before switch.'), 30_000);
+      await wait('turn 1 done', () => conversation().includes('before switch.'));
       expect(since(providerA, a0)[0].model).toBe('old-model');
 
       await client.request(METHOD.ADD_PROVIDER, {
@@ -418,14 +418,14 @@ describe('config hot-update over RPC — updateControllerModel', () => {
       expect(config.controller.model).toBe('m2');
 
       await submit(client, 'turn on new model');
-      await wait('turn 2 done', () => conversation().includes('after switch.'), 30_000);
+      await wait('turn 2 done', () => conversation().includes('after switch.'));
       expect(since(providerB, b0)).toHaveLength(1);
       expect(since(providerB, b0)[0].model).toBe('new-model');
       expect(since(providerA, a0)).toHaveLength(1);
     } finally {
       await dispose();
     }
-  }, 30_000);
+  }, 30_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 });
 
 // --- rejections: structure over the wire ---
@@ -445,7 +445,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('addModel strictly refuses a duplicate key', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -458,7 +458,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('removeProvider is refused with the reference list (models entries + direct bindings)', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -487,7 +487,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('removeModel is refused while a binding names the key, then succeeds once unbound', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -513,7 +513,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('removeProvider succeeds for an unreferenced provider added at runtime', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -530,7 +530,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('a patch failing the shared validator rejects with the validator message and no partial write', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -552,7 +552,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('unknown update targets are not-found; non-whitelisted fields are parser-rejected', async () => {
     providerA.reset([{ match: isControllerRequest, text: 'ok.' }]);
@@ -571,7 +571,7 @@ describe('config hot-update over RPC — rejections carry structured payloads', 
     } finally {
       await dispose();
     }
-  }, 15_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 });
 
 // --- #153: role-level reasoning effort rides the two existing binding
@@ -603,7 +603,7 @@ describe('config hot-update over RPC — reasoningEffort (#153)', () => {
     } finally {
       await dispose();
     }
-  }, 30_000);
+  }, 15_000); // 测试强度纪律：外层需 ≥ 内层 wait 预算 + dispose，保留原因见 PR 正文
 
   it('effort-only updates: the next turn / next spawn sends `reasoning_effort` and replay records it', async () => {
     providerA.reset([
